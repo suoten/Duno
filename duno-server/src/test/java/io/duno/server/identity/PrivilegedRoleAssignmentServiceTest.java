@@ -25,6 +25,7 @@ class PrivilegedRoleAssignmentServiceTest {
 
     @Test
     void assignsPrivilegedRoleWhenTargetHasNoConflictingRole() {
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(10L))).thenReturn(1);
         when(jdbc.queryForObject(anyString(), eq(Long.class), anyLong())).thenReturn(42L);
         when(jdbc.queryForList(anyString(), eq(String.class), anyLong())).thenReturn(java.util.List.of());
         when(jdbc.queryForObject(anyString(), eq(Long.class), eq("sys_admin"))).thenReturn(7L);
@@ -32,5 +33,14 @@ class PrivilegedRoleAssignmentServiceTest {
         assertDoesNotThrow(() -> service.assign(10L, 42L, "sys_admin"));
 
         verify(jdbc).update(contains("INSERT INTO duno_user_role"), eq(42L), eq(7L), eq(10L));
+    }
+
+    @Test
+    void rejectsActorWithoutActiveSecurityAdministratorRole() {
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(10L))).thenReturn(0);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IdentityAccessDeniedException.class,
+                () -> service.assign(10L, 42L, "sys_admin"));
+        verify(jdbc, never()).update(anyString(), any(), any(), any());
     }
 }
