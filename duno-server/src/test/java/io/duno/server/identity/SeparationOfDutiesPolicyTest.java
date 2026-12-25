@@ -21,14 +21,25 @@ class SeparationOfDutiesPolicyTest {
     }
 
     @Test
+    void allowsMultipleOrdinaryRolesWithoutTreatingThemAsPrivileged() {
+        assertTrue(policy.validateExclusiveRoles(List.of("operator", "report_viewer")).isEmpty());
+    }
+
+    @Test
+    void allowsOrdinaryRolesAlongsideOnePrivilegedRole() {
+        assertDoesNotThrow(() -> policy.assertCanAssign(
+                List.of("operator", "report_viewer"), "sys_admin"));
+    }
+
+    @Test
     void rejectsChangingExistingPrivilegedRole() {
         assertThrows(SeparationOfDutiesViolationException.class,
-                () -> policy.assertCanAssign("user-1", List.of("sec_admin"), "sys_admin"));
+                () -> policy.assertCanAssign(List.of("sec_admin", "operator"), "sys_admin"));
     }
 
     @Test
     void rejectsUnknownRequestedRole() {
         assertThrows(IllegalArgumentException.class,
-                () -> policy.assertCanAssign("user-1", List.of(), "root"));
+                () -> policy.assertCanAssign(List.of(), "root"));
     }
 }
