@@ -3,6 +3,8 @@ package io.duno.server.api;
 import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -11,6 +13,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleValidation(
             MethodArgumentNotValidException exception, HttpServletRequest request) {
@@ -28,8 +32,10 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleUnexpected(
             Exception exception, HttpServletRequest request) {
+        String traceId = traceId(request);
+        log.error("Unhandled request failure; traceId={}", traceId, exception);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ApiResponse.failure(
-                "INTERNAL_ERROR", "服务器内部错误", traceId(request)));
+                "INTERNAL_ERROR", "服务器内部错误", traceId));
     }
 
     private String traceId(HttpServletRequest request) {
