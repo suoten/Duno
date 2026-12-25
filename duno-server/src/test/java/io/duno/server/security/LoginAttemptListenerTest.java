@@ -28,8 +28,8 @@ class LoginAttemptListenerTest {
         listener.onAuthenticationFailure(new AuthenticationFailureBadCredentialsEvent(
                 authentication, new BadCredentialsException("invalid credentials")));
 
-        verify(jdbc).update(contains("failed_login_count = failed_login_count + 1"),
-                (Object) 5, (Object) "alice");
+        verify(jdbc).update((String) contains("failed_login_count = failed_login_count + 1"),
+                (Object) org.mockito.ArgumentMatchers.eq(5), (Object) org.mockito.ArgumentMatchers.eq("alice"));
     }
 
     @Test
@@ -38,7 +38,8 @@ class LoginAttemptListenerTest {
 
         listener.onAuthenticationSuccess(new AuthenticationSuccessEvent(authentication));
 
-        verify(jdbc).update(contains("failed_login_count = 0"), (Object) "alice");
+        verify(jdbc).update((String) contains("failed_login_count = 0"),
+                (Object) org.mockito.ArgumentMatchers.eq("alice"));
     }
 
     @Test
