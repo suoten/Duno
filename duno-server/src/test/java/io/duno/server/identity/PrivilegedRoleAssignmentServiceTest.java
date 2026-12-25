@@ -31,6 +31,6 @@ class PrivilegedRoleAssignmentServiceTest {
 
         assertDoesNotThrow(() -> service.assign(10L, 42L, "sys_admin"));
 
-        verify(jdbc).update(contains("INSERT INTO duno_user_role"), 42L, 7L, 10L);
+        verify(jdbc).update(contains("INSERT INTO duno_user_role"), eq(42L), eq(7L), eq(10L));
     }
 }
