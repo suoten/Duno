@@ -69,6 +69,10 @@ npm run dev
 
 本地数据库默认值仅用于开发环境，不得用于生产部署。生产环境必须通过受控密钥管理注入数据库凭据，并在认证、授权、初始化和安全测试闭环完成前限制服务访问。
 
+生产环境启用 `production` profile（`SPRING_PROFILES_ACTIVE=production`），并通过受控密钥管理提供 `DUNO_DATABASE_URL`、`DUNO_DATABASE_USERNAME` 和 `DUNO_DATABASE_PASSWORD`；生产 profile 不提供数据库连接默认值，缺少配置时应用应启动失败。认证、授权、初始化和安全测试闭环完成前，必须限制服务访问。
+
+每个请求的 `X-Trace-Id` 由服务端生成，不信任客户端提交的同名请求头，避免伪造日志关联标识。
+
 ## 当前已提交的实现边界
 
 - Spring Boot 工程、PostgreSQL/Flyway 基础和健康检查。
