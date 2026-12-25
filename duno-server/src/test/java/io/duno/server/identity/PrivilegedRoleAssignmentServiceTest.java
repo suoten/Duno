@@ -7,6 +7,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -25,11 +26,7 @@ class PrivilegedRoleAssignmentServiceTest {
 
     @Test
     void assignsPrivilegedRoleWhenTargetHasNoConflictingRole() {
-        when(jdbc.queryForObject(anyString(), eq(Long.class), anyLong())).thenReturn(42L);
-        when(jdbc.queryForList(anyString(), eq(String.class), any(Object[].class)))
-                .thenAnswer(invocation -> invocation.<String>getArgument(0).contains("FROM duno_user u")
-                        ? java.util.List.of("sec_admin") : java.util.List.of());
-        when(jdbc.queryForObject(anyString(), eq(Long.class), eq("sys_admin"))).thenReturn(7L);
+        stubSuccessfulAssignmentLookups();
 
         assertDoesNotThrow(() -> service.assign(10L, 42L, "sys_admin"));
 
@@ -38,10 +35,21 @@ class PrivilegedRoleAssignmentServiceTest {
 
     @Test
     void rejectsActorWithoutActiveSecurityAdministratorRole() {
-        doReturn(java.util.List.of()).when(jdbc).queryForList(anyString(), eq(String.class), any(Object[].class));
+        doAnswer(invocation -> 0)
+                .when(jdbc).queryForObject(contains("COUNT(*)"), eq(Integer.class), any(Object[].class));
 
-        org.junit.jupiter.api.Assertions.assertThrows(IdentityAccessDeniedException.class,
+        assertThrows(IdentityAccessDeniedException.class,
                 () -> service.assign(10L, 42L, "sys_admin"));
         verify(jdbc, never()).update(anyString(), any(), any(), any());
+        verify(jdbc, never()).queryForObject(contains("FOR UPDATE"), eq(Long.class), any(Object[].class));
+    }
+
+    private void stubSuccessfulAssignmentLookups() {
+        doAnswer(invocation -> 1)
+                .when(jdbc).queryForObject(contains("COUNT(*)"), eq(Integer.class), any(Object[].class));
+        doAnswer(invocation -> 42L)
+                .when(jdbc).queryForObject(contains("FOR UPDATE"), eq(Long.class), any(Object[].class));
+        doAnswer(invocation -> 7L)
+                .when(jdbc).queryForObject(contains("privileged_sod"), eq(Long.class), any(Object[].class));
     }
 }
