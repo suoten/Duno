@@ -1,0 +1,40 @@
+package io.duno.server.api;
+
+import jakarta.servlet.http.HttpServletRequest;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class GlobalExceptionHandlerTest {
+    private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+    @Test
+    void unexpectedFailureReturnsGenericMessageAndTraceId() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE, "trace-123");
+        IllegalStateException internal = new IllegalStateException("database password leaked");
+
+        var response = handler.handleUnexpected(internal, request);
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("INTERNAL_ERROR", response.getBody().code());
+        assertEquals("服务器内部错误", response.getBody().message());
+        assertEquals("trace-123", response.getBody().traceId());
+        assertFalse(response.getBody().message().contains("database password"));
+    }
+
+    @Test
+    void missingTraceAttributeUsesUnknownFallback() {
+        HttpServletRequest request = new MockHttpServletRequest();
+
+        var response = handler.handleUnexpected(new RuntimeException("internal"), request);
+
+        assertNotNull(response.getBody());
+        assertEquals("unknown", response.getBody().traceId());
+    }
+}
