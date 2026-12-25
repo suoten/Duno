@@ -1,0 +1,32 @@
+spring:
+  application:
+    name: duno
+  jackson:
+    time-zone: UTC
+
+server:
+  port: ${DUNO_SERVER_PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: false
+
+info:
+  app:
+    name: Duno
+    description: Secure enterprise application foundation
+
+logging:
+  level:
+    root: INFO
+    io.duno: INFO
