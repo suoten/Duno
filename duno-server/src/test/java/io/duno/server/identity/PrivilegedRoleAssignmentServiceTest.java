@@ -26,8 +26,9 @@ class PrivilegedRoleAssignmentServiceTest {
     @Test
     void assignsPrivilegedRoleWhenTargetHasNoConflictingRole() {
         when(jdbc.queryForObject(anyString(), eq(Long.class), anyLong())).thenReturn(42L);
-        doReturn(java.util.List.of("sec_admin")).when(jdbc).queryForList(anyString(), eq(String.class), any(Object[].class));
-        doReturn(java.util.List.of()).when(jdbc).queryForList(anyString(), eq(String.class), any(Object[].class));
+        when(jdbc.queryForList(anyString(), eq(String.class), any(Object[].class)))
+                .thenAnswer(invocation -> invocation.<String>getArgument(0).contains("FROM duno_user u")
+                        ? java.util.List.of("sec_admin") : java.util.List.of());
         when(jdbc.queryForObject(anyString(), eq(Long.class), eq("sys_admin"))).thenReturn(7L);
 
         assertDoesNotThrow(() -> service.assign(10L, 42L, "sys_admin"));
