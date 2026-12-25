@@ -46,6 +46,17 @@ jobs:
             echo "Applying $migration"
             psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --file "$migration"
           done
+      - name: Verify RBAC migration baseline
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          permission_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_permission")
+          grant_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_role_permission")
+          position_table=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT to_regclass('public.duno_position') IS NOT NULL AND to_regclass('public.duno_user_position') IS NOT NULL")
+          test "$permission_count" -eq 12
+          test "$grant_count" -eq 12
+          test "$position_table" = "t"
       - name: Verify
         run: mvn --batch-mode --no-transfer-progress clean verify
 
