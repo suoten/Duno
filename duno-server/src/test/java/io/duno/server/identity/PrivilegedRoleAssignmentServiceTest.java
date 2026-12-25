@@ -44,6 +44,21 @@ class PrivilegedRoleAssignmentServiceTest {
         verify(jdbc, never()).queryForObject(contains("FOR UPDATE"), eq(Long.class), any(Object[].class));
     }
 
+    @Test
+    void repeatedAssignmentOfSamePrivilegedRoleIsIdempotent() {
+        doAnswer(invocation -> 1)
+                .when(jdbc).queryForObject(contains("COUNT(*)"), eq(Integer.class), any(Object[].class));
+        doAnswer(invocation -> 42L)
+                .when(jdbc).queryForObject(contains("FOR UPDATE"), eq(Long.class), any(Object[].class));
+        doReturn(java.util.List.of("sys_admin"))
+                .when(jdbc).queryForList(contains("ORDER BY r.role_code"), eq(String.class), any(Object[].class));
+
+        assertDoesNotThrow(() -> service.assign(10L, 42L, "sys_admin"));
+
+        verify(jdbc, never()).update(contains("INSERT INTO duno_user_role"), any(), any(), any());
+        verify(jdbc, never()).queryForObject(contains("privileged_sod"), eq(Long.class), any(Object[].class));
+    }
+
     private void stubSuccessfulAssignmentLookups() {
         doAnswer(invocation -> 1)
                 .when(jdbc).queryForObject(contains("COUNT(*)"), eq(Integer.class), any(Object[].class));
