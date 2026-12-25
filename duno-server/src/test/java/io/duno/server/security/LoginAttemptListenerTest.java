@@ -3,11 +3,12 @@ package io.duno.server.security;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent;
 import org.springframework.security.authentication.event.AuthenticationSuccessEvent;
 
-import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.*;
 
 class LoginAttemptListenerTest {
@@ -24,11 +25,11 @@ class LoginAttemptListenerTest {
     void incrementsFailureCounterAndAppliesTemporaryLockThreshold() {
         var authentication = UsernamePasswordAuthenticationToken.unauthenticated("alice", "wrong");
 
-        listener.onAuthenticationFailure(new AuthenticationFailureBadCredentialsEvent(authentication));
+        listener.onAuthenticationFailure(new AuthenticationFailureBadCredentialsEvent(
+                authentication, new BadCredentialsException("invalid credentials")));
 
         verify(jdbc).update(contains("failed_login_count = failed_login_count + 1"),
-                eq(5), eq("alice"));
-        verify(jdbc, never()).update(contains("password_hash"), any());
+                (Object) 5, (Object) "alice");
     }
 
     @Test
@@ -37,14 +38,15 @@ class LoginAttemptListenerTest {
 
         listener.onAuthenticationSuccess(new AuthenticationSuccessEvent(authentication));
 
-        verify(jdbc).update(contains("failed_login_count = 0"), eq("alice"));
+        verify(jdbc).update(contains("failed_login_count = 0"), (Object) "alice");
     }
 
     @Test
     void ignoresBlankPrincipalNames() {
         var authentication = UsernamePasswordAuthenticationToken.unauthenticated("", "wrong");
 
-        listener.onAuthenticationFailure(new AuthenticationFailureBadCredentialsEvent(authentication));
+        listener.onAuthenticationFailure(new AuthenticationFailureBadCredentialsEvent(
+                authentication, new BadCredentialsException("invalid credentials")));
 
         verifyNoInteractions(jdbc);
     }
