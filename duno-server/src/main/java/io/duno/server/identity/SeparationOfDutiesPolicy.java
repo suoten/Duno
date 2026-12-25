@@ -19,8 +19,7 @@ public class SeparationOfDutiesPolicy {
         return Set.copyOf(roles);
     }
 
-    public void assertCanAssign(String targetUserId, Collection<String> existingRoleCodes,
-                                String requestedRoleCode) {
+    public void assertCanAssign(Collection<String> existingRoleCodes, String requestedRoleCode) {
         PrivilegedRole requested = PrivilegedRole.fromCode(requestedRoleCode)
                 .orElseThrow(() -> new IllegalArgumentException("未知的三员分立角色"));
         Set<PrivilegedRole> existing = validateExclusiveRoles(existingRoleCodes);
