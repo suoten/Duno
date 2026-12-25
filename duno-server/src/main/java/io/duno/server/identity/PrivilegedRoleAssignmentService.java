@@ -1,6 +1,7 @@
 package io.duno.server.identity;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -34,6 +35,17 @@ public class PrivilegedRoleAssignmentService {
 
     @Transactional
     public void assign(long actorUserId, long targetUserId, String requestedRoleCode) {
+        Integer actorAuthorized = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                  FROM duno_user u
+                  JOIN duno_user_role ur ON ur.user_id = u.id
+                  JOIN duno_role r ON r.id = ur.role_id
+                 WHERE u.id = ? AND u.status = 'ACTIVE' AND r.role_code = 'sec_admin'
+                """, Integer.class, actorUserId);
+        if (actorAuthorized == null || actorAuthorized != 1) {
+            throw new AccessDeniedException("仅启用状态的安全保密管理员可以分配三员分立角色");
+        }
+
         // Serialize concurrent assignments for the same account.
         jdbc.queryForObject(
                 "SELECT id FROM duno_user WHERE id = ? FOR UPDATE",
@@ -70,12 +82,8 @@ public class PrivilegedRoleAssignmentService {
         auditTransaction.executeWithoutResult(status -> jdbc.update("""
                 INSERT INTO duno_security_event
                     (event_type, actor_user_id, subject_user_id, detail_json)
-                VALUES ('PERM_SOD_VIOLATION', ?, ?, CAST(? AS jsonb))
-                """, actorUserId, targetUserId,
-                "{\"requestedRoleCode\":\"" + escapeJson(requestedRoleCode) + "\"}"));
+                VALUES ('PERM_SOD_VIOLATION', ?, ?, jsonb_build_object('requestedRoleCode', ?))
+                """, actorUserId, targetUserId, requestedRoleCode));
     }
 
-    private String escapeJson(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
 }
