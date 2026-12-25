@@ -1,7 +1,7 @@
 package io.duno.server.identity;
 
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.access.AccessDeniedException;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -43,7 +43,7 @@ public class PrivilegedRoleAssignmentService {
                  WHERE u.id = ? AND u.status = 'ACTIVE' AND r.role_code = 'sec_admin'
                 """, Integer.class, actorUserId);
         if (actorAuthorized == null || actorAuthorized != 1) {
-            throw new AccessDeniedException("仅启用状态的安全保密管理员可以分配三员分立角色");
+            throw new IdentityAccessDeniedException("仅启用状态的安全保密管理员可以分配三员分立角色");
         }
 
         // Serialize concurrent assignments for the same account.
