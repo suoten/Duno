@@ -10,6 +10,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.util.UUID;
 
+/**
+ * Creates a server-controlled request correlation identifier.
+ * Client-supplied values are not trusted as canonical log identifiers.
+ */
 @Component
 public class TraceIdFilter extends OncePerRequestFilter {
     public static final String TRACE_ID_ATTRIBUTE = TraceIdFilter.class.getName() + ".TRACE_ID";
@@ -18,9 +22,7 @@ public class TraceIdFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
-        String supplied = request.getHeader(TRACE_ID_HEADER);
-        String traceId = supplied != null && supplied.matches("[A-Za-z0-9._-]{1,64}")
-                ? supplied : UUID.randomUUID().toString().replace("-", "");
+        String traceId = UUID.randomUUID().toString().replace("-", "");
         request.setAttribute(TRACE_ID_ATTRIBUTE, traceId);
         response.setHeader(TRACE_ID_HEADER, traceId);
         filterChain.doFilter(request, response);
