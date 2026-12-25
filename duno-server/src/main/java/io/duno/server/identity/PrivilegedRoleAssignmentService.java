@@ -67,6 +67,11 @@ public class PrivilegedRoleAssignmentService {
             throw violation;
         }
 
+        // Repeating an existing assignment is a safe no-op, not a duplicate-key failure.
+        if (existingRoles.contains(requestedRoleCode)) {
+            return;
+        }
+
         Long roleId = jdbc.queryForObject(
                 "SELECT id FROM duno_role WHERE role_code = ? AND privileged_sod = TRUE",
                 Long.class,
