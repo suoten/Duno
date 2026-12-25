@@ -5,4 +5,7 @@
   <parent><groupId>io.duno</groupId><artifactId>duno</artifactId><version>0.1.0</version></parent>
   <artifactId>duno-core</artifactId>
   <name>Duno Core</name>
+  <dependencies>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
+  </dependencies>
 </project>
