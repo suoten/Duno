@@ -1,6 +1,7 @@
 package io.duno.server.api;
 
 import io.duno.core.api.ApiResponse;
+import io.duno.server.identity.IdentityAccessDeniedException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -15,6 +16,13 @@ public class GlobalExceptionHandler {
             MethodArgumentNotValidException exception, HttpServletRequest request) {
         return ResponseEntity.badRequest().body(ApiResponse.failure(
                 "VALIDATION_ERROR", "请求参数校验失败", traceId(request)));
+    }
+
+    @ExceptionHandler(IdentityAccessDeniedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAccessDenied(
+            IdentityAccessDeniedException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.failure(
+                "ACCESS_DENIED", exception.getMessage(), traceId(request)));
     }
 
     @ExceptionHandler(Exception.class)
