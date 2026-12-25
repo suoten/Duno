@@ -21,6 +21,9 @@ public class PermissionAuthorizationService {
 
     @Transactional(readOnly = true)
     public void requireCurrentUserPermission(String permissionCode) {
+        if (permissionCode == null || permissionCode.isBlank()) {
+            throw new IllegalArgumentException("权限编码不能为空");
+        }
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication.getName() == null
