@@ -48,6 +48,12 @@ class PermissionAuthorizationServiceTest {
     }
 
     @Test
+    void rejectsBlankPermissionCodeBeforeDatabaseLookup() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.requireCurrentUserPermission("  "));
+    }
+
+    @Test
     void rejectsUnauthenticatedRequestBeforeDatabaseLookup() {
         assertThrows(IdentityAccessDeniedException.class,
                 () -> service.requireCurrentUserPermission("identity.user.read"));
