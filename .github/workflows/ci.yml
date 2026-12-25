@@ -13,6 +13,20 @@ jobs:
   backend:
     name: Backend build and tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: duno_migration_test
+          POSTGRES_USER: duno
+          POSTGRES_PASSWORD: duno_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U duno -d duno_migration_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -21,6 +35,17 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Validate PostgreSQL migrations
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          for migration in duno-server/src/main/resources/db/migration/V*.sql; do
+            echo "Applying $migration"
+            psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --file "$migration"
+          done
       - name: Verify
         run: mvn --batch-mode --no-transfer-progress clean verify
 
