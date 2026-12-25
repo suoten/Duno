@@ -28,7 +28,7 @@ Duno 从空仓库独立建设，采用模块化单体架构，目标是让安全
 | --- | --- |
 | `duno-core` | 通用响应、错误码与基础类型 |
 | `duno-server` | Spring Boot 应用入口与健康检查 |
-| `duno-web` | 管理端前端 |
+| `duno-web` | Vue 3 + TypeScript 管理端前端 |
 | `deploy` | 容器与部署配置 |
 | `docs` | 架构、开发与版本文档 |
 
@@ -55,6 +55,28 @@ mvn -pl duno-server -am spring-boot:run
 ```
 
 健康检查：`GET http://localhost:8080/actuator/health`
+
+## 本地开发
+
+详细步骤见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。启动 PostgreSQL：
+
+```bash
+docker compose up -d postgres
+```
+
+启动后端：
+
+```bash
+mvn -pl duno-server -am spring-boot:run
+```
+
+启动前端：
+
+```bash
+cd duno-web
+npm install
+npm run dev
+```
 
 ## 安全说明
 
