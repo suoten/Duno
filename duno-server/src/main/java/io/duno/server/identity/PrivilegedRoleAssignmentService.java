@@ -61,7 +61,7 @@ public class PrivilegedRoleAssignmentService {
                 """, String.class, targetUserId);
 
         try {
-            policy.assertCanAssign(Long.toString(targetUserId), existingRoles, requestedRoleCode);
+            policy.assertCanAssign(existingRoles, requestedRoleCode);
         } catch (SeparationOfDutiesViolationException violation) {
             recordViolation(actorUserId, targetUserId, requestedRoleCode);
             throw violation;
