@@ -32,7 +32,7 @@ class PermissionAuthorizationServiceTest {
     @Test
     void usesAuthenticatedPrincipalAndRequiresDatabaseGrant() {
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken("alice", "n/a"));
+                new UsernamePasswordAuthenticationToken("alice", "n/a", List.of(new SimpleGrantedAuthority("ROLE_USER"))));
         when(jdbc.queryForObject(anyString(), eq(Integer.class),
                 eq("alice"), eq("identity.user.read"))).thenReturn(1);
 
@@ -44,7 +44,7 @@ class PermissionAuthorizationServiceTest {
     @Test
     void rejectsWhenPermissionIsNotGranted() {
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken("alice", "n/a"));
+                new UsernamePasswordAuthenticationToken("alice", "n/a", List.of(new SimpleGrantedAuthority("ROLE_USER"))));
         when(jdbc.queryForObject(anyString(), eq(Integer.class),
                 eq("alice"), eq("identity.user.manage"))).thenReturn(0);
 
