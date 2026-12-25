@@ -3,6 +3,7 @@ package io.duno.server.identity;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -11,7 +12,8 @@ class SeparationOfDutiesPolicyTest {
 
     @Test
     void acceptsSinglePrivilegedRole() {
-        assertEquals(1, policy.validateExclusiveRoles(List.of("sys_admin")).size());
+        assertEquals(Set.of(PrivilegedRole.SYS_ADMIN),
+                policy.validateExclusiveRoles(List.of("sys_admin")));
     }
 
     @Test
@@ -27,8 +29,8 @@ class SeparationOfDutiesPolicyTest {
 
     @Test
     void allowsOrdinaryRolesAlongsideOnePrivilegedRole() {
-        assertDoesNotThrow(() -> policy.assertCanAssign(
-                List.of("operator", "report_viewer"), "sys_admin"));
+        assertEquals(Set.of(PrivilegedRole.SYS_ADMIN),
+                policy.validateExclusiveRoles(List.of("operator", "report_viewer", "sys_admin")));
     }
 
     @Test
