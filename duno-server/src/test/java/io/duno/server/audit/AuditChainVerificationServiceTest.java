@@ -19,9 +19,9 @@ class AuditChainVerificationServiceTest {
     private final AuditChainVerificationService service = new AuditChainVerificationService(jdbc, authorization);
 
     @Test
-    void requiresAuditReadPermissionBeforeQuerying() {
+    void requiresDedicatedChainVerificationPermissionBeforeQuerying() {
         doThrow(new IdentityAccessDeniedException("denied"))
-                .when(authorization).requireCurrentUserPermission(PermissionCodes.Audit.EVENT_READ);
+                .when(authorization).requireCurrentUserPermission(PermissionCodes.Audit.CHAIN_VERIFY);
         assertThrows(IdentityAccessDeniedException.class, service::verify);
         verifyNoInteractions(jdbc);
     }

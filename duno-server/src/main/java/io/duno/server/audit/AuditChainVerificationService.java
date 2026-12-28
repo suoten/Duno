@@ -23,7 +23,7 @@ public class AuditChainVerificationService {
 
     @Transactional(readOnly = true)
     public VerificationResult verify() {
-        authorization.requireCurrentUserPermission(PermissionCodes.Audit.EVENT_READ);
+        authorization.requireCurrentUserPermission(PermissionCodes.Audit.CHAIN_VERIFY);
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT chain_position, previous_hash, event_hash,
                        duno_audit_event_digest(id, event_type, actor_user_id, subject_user_id,
