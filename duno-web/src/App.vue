@@ -939,6 +939,7 @@ type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
 type ModelMigrationRecord = { id: number; modelId: number; fromRelease: number; targetDraftVersion: number; tableName: string; planSha256: string; integrityVerified: boolean; created: boolean; snapshot: string }
 type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: number; planSha256: string; decision: 'APPROVED' | 'REJECTED'; decidedBy: number; decidedAt: string; expiresAt: string | null; decisionNote: string; valid: boolean }
 type ModelMigrationPreflight = { recordId: number; modelId: number; planSha256: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; reviewReady: boolean; executionEnabled: boolean; blockers: string[] }
+type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
 type ModelMigrationPlan = {
   fromRelease: number; draftVersion: number; tableName: string
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
@@ -967,6 +968,8 @@ const modelMigrationApprovals = ref<ModelMigrationApproval[]>([])
 const modelMigrationDecisionBusy = ref<number | null>(null)
 const modelMigrationPreflightBusy = ref<number | null>(null)
 const modelMigrationPreflights = ref<Record<number, ModelMigrationPreflight>>({})
+const modelMigrationTasks = ref<ModelMigrationTask[]>([])
+const modelMigrationTaskBusy = ref<number | null>(null)
 const modelMigrationRecording = ref(false)
 const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
@@ -992,6 +995,7 @@ function resetModelDraft() {
   modelMigrationRecords.value = []
   modelMigrationApprovals.value = []
   modelMigrationPreflights.value = {}
+  modelMigrationTasks.value = []
   modelPreview.value = null
   modelReleases.value = []
   modelDraftId.value = null
@@ -1160,6 +1164,33 @@ async function loadModelMigrationRecords() {
   const approvalBody = await approvalResponse.json() as ApiEnvelope<ModelMigrationApproval[]>
   if (!approvalResponse.ok || !approvalBody.success) throw new Error(approvalBody.message || '迁移审批记录读取失败。')
   modelMigrationApprovals.value = approvalBody.data
+  const taskResponse = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/migration-tasks', {
+    credentials: 'same-origin', headers: { Accept: 'application/json' },
+  })
+  const taskBody = await taskResponse.json() as ApiEnvelope<ModelMigrationTask[]>
+  if (!taskResponse.ok || !taskBody.success) throw new Error(taskBody.message || '迁移任务读取失败。')
+  modelMigrationTasks.value = taskBody.data
+}
+async function prepareModelMigrationTask(recordId: number) {
+  if (modelMigrationTaskBusy.value !== null) return
+  modelMigrationTaskBusy.value = recordId
+  dataModelError.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/models/migration-records/' + recordId + '/tasks', {
+      method: 'POST', credentials: 'same-origin', headers,
+    })
+    const body = await response.json() as ApiEnvelope<ModelMigrationTask>
+    if (!response.ok || !body.success) throw new Error(body.message || '迁移任务准备失败。')
+    await loadModelMigrationRecords()
+    dataModelMessage.value = body.data.created
+      ? '迁移任务已准备。当前仅建立任务与审计记录，不会执行 SQL。'
+      : '该迁移计划已有任务，已返回原任务（幂等处理）。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '迁移任务准备失败。'
+  } finally {
+    modelMigrationTaskBusy.value = null
+  }
 }
 async function preflightModelMigration(recordId: number) {
   if (modelMigrationPreflightBusy.value !== null) return
@@ -1872,6 +1903,14 @@ watch(securityTab, (tab) => {
                     <span v-if="modelMigrationPreflights[record.id].blockers.length">{{ modelMigrationPreflights[record.id].blockers.join('；') }}</span>
                     <span v-if="!modelMigrationPreflights[record.id].executionEnabled">真实 DDL 执行当前未开放；预检通过不代表已经执行。</span>
                   </div>
+                  <div v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)" class="security-note">
+                    任务 #{{ modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id }} · 已准备 · SQL 执行关闭
+                  </div>
+                  <button v-else-if="modelMigrationPreflights[record.id]?.reviewReady" class="secondary-button" type="button"
+                    :disabled="modelMigrationTaskBusy !== null"
+                    @click="prepareModelMigrationTask(record.id)">
+                    {{ modelMigrationTaskBusy === record.id ? '准备中…' : '创建迁移任务（不执行 SQL）' }}
+                  </button>
                   <template v-if="modelMigrationApprovals.find(item => item.migrationRecordId === record.id)">
                     <span v-if="modelMigrationApprovals.find(item => item.migrationRecordId === record.id)?.decision === 'REJECTED'">已拒绝</span>
                     <span v-else>{{ modelMigrationApprovals.find(item => item.migrationRecordId === record.id)?.valid ? '批准有效' : '批准已失效（版本变化、过期或完整性异常）' }}</span>
