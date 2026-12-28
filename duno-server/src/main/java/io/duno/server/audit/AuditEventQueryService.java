@@ -58,7 +58,7 @@ public class AuditEventQueryService {
             return new AuditEvent(rs.getLong("id"), rs.getString("event_type"),
                     actor, subject, rs.getString("detail_json"),
                     occurredAt == null ? null : occurredAt.toInstant());
-        }, normalizedType, normalizedType, size, Math.multiplyExact(page, size));
+        }, normalizedType, normalizedType, size, Math.multiplyExact((long) page, size));
         return new AuditPage(events, total == null ? 0 : total, page, size);
     }
 
