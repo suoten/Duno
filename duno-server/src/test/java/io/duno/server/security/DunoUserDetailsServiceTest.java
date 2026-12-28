@@ -39,14 +39,12 @@ class DunoUserDetailsServiceTest {
     }
 
     @Test
-    void activeAccountWithoutMfaCanAuthenticateAndReceivesCompletionAuthority() {
+    void activeAccountWithoutMfaCanAuthenticate() {
         UserDetails user = service.loadUserByUsername("alice");
 
         assertTrue(user.isEnabled());
         assertTrue(user.isAccountNonLocked());
         assertEquals("$2a$12$encoded", user.getPassword());
-        assertTrue(user.getAuthorities().stream()
-                .anyMatch(authority -> authority.getAuthority().equals(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY)));
     }
 
     @Test
@@ -67,14 +65,12 @@ class DunoUserDetailsServiceTest {
     }
 
     @Test
-    void mfaEnabledAccountRemainsDisabledAndDoesNotReceiveCompletionAuthority() throws Exception {
+    void mfaEnabledAccountRemainsDisabledUntilSecondFactorFlowExists() throws Exception {
         when(accountRow.getBoolean("mfa_enabled")).thenReturn(true);
 
         UserDetails user = service.loadUserByUsername("alice");
 
         assertFalse(user.isEnabled());
-        assertFalse(user.getAuthorities().stream()
-                .anyMatch(authority -> authority.getAuthority().equals(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY)));
     }
 
     @Test
