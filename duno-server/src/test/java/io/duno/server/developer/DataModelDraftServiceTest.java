@@ -199,6 +199,27 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationTaskInspectionAlwaysFailsClosedUntilDdlExecutionIsImplemented() {
+        var validPrepared = DataModelDraftService.migrationTaskInspectionBlockers(
+                true, true, true, "PREPARED", false);
+        assertEquals(1, validPrepared.size());
+        assertEquals("平台尚未开放真实 DDL 执行", validPrepared.get(0));
+
+        var invalid = DataModelDraftService.migrationTaskInspectionBlockers(
+                false, false, false, "CANCELLED", false);
+        assertTrue(invalid.contains("迁移任务与原始计划快照摘要不一致"));
+        assertTrue(invalid.contains("迁移审批不存在、已失效或已过期"));
+        assertTrue(invalid.contains("模型草稿或已发布版本已变化"));
+        assertTrue(invalid.contains("任务当前状态不是 PREPARED"));
+        assertTrue(invalid.contains("平台尚未开放真实 DDL 执行"));
+
+        var unsafeSwitch = DataModelDraftService.migrationTaskInspectionBlockers(
+                true, true, true, "PREPARED", true);
+        assertTrue(unsafeSwitch.contains("检测到执行开关异常开启"));
+        assertTrue(unsafeSwitch.contains("平台尚未开放真实 DDL 执行"));
+    }
+
+    @Test
     void migrationTaskEventPaginationHasBoundedLimitsAndNonNegativeCursor() {
         assertTrue(DataModelDraftService.isMigrationTaskEventPageValid(0, 1));
         assertTrue(DataModelDraftService.isMigrationTaskEventPageValid(42, 100));

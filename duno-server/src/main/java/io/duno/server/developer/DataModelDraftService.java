@@ -499,6 +499,56 @@ public class DataModelDraftService {
     }
 
     @Transactional(readOnly = true)
+    public MigrationTaskInspection inspectMigrationTask(long taskId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        return jdbc.query("""
+                SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256 AS task_plan_sha256,
+                       t.status AS task_status, t.execution_enabled,
+                       r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
+                       r.target_draft_version, r.from_release,
+                       a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       m.status AS model_status, m.version AS model_version,
+                       m.published_version
+                  FROM duno_data_model_migration_task t
+                  JOIN duno_data_model_migration_record r ON r.id = t.migration_record_id
+                  JOIN duno_data_model m ON m.id = t.model_id
+                  LEFT JOIN duno_data_model_migration_approval a
+                    ON a.migration_record_id = r.id
+                 WHERE t.id = ?
+                """, rs -> {
+                    if (!rs.next()) throw new IllegalArgumentException("迁移任务不存在");
+                    String taskDigest = rs.getString("task_plan_sha256");
+                    String recordDigest = rs.getString("record_plan_sha256");
+                    String snapshot = rs.getString("plan_snapshot");
+                    boolean integrity = taskDigest != null && taskDigest.equals(recordDigest)
+                            && verifyMigrationPlanSnapshot(snapshot, recordDigest);
+                    java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
+                    Instant expiresAt = expiry == null ? null : expiry.toInstant();
+                    int modelVersion = rs.getInt("model_version");
+                    int targetVersion = rs.getInt("target_draft_version");
+                    int publishedVersion = rs.getInt("published_version");
+                    int fromRelease = rs.getInt("from_release");
+                    boolean approvalValid = recordDigest != null
+                            && recordDigest.equals(rs.getString("approval_hash"))
+                            && isMigrationApprovalUsable(rs.getString("decision"), snapshot,
+                                    recordDigest, expiresAt, rs.getString("model_status"),
+                                    modelVersion, targetVersion, publishedVersion,
+                                    fromRelease, Instant.now());
+                    boolean draftCurrent = "DRAFT".equals(rs.getString("model_status"))
+                            && modelVersion == targetVersion && publishedVersion == fromRelease;
+                    String status = rs.getString("task_status");
+                    boolean executionEnabled = rs.getBoolean("execution_enabled");
+                    List<String> blockers = migrationTaskInspectionBlockers(
+                            integrity, approvalValid, draftCurrent, status, executionEnabled);
+                    return new MigrationTaskInspection(rs.getLong("id"),
+                            rs.getLong("migration_record_id"), rs.getLong("model_id"),
+                            taskDigest, status, integrity, approvalValid, draftCurrent,
+                            executionEnabled, false, blockers);
+                }, taskId);
+    }
+
+    @Transactional(readOnly = true)
     public List<MigrationTaskEvent> listMigrationTaskEvents(long taskId, long afterId, int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
@@ -907,6 +957,21 @@ public class DataModelDraftService {
 
     public enum FieldType { STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, DATETIME }
 
+    static List<String> migrationTaskInspectionBlockers(boolean integrityVerified,
+                                                           boolean approvalValid,
+                                                           boolean draftCurrent,
+                                                           String status,
+                                                           boolean executionEnabled) {
+        List<String> blockers = new ArrayList<>();
+        if (!integrityVerified) blockers.add("迁移任务与原始计划快照摘要不一致");
+        if (!approvalValid) blockers.add("迁移审批不存在、已失效或已过期");
+        if (!draftCurrent) blockers.add("模型草稿或已发布版本已变化");
+        if (!"PREPARED".equals(status)) blockers.add("任务当前状态不是 PREPARED");
+        if (executionEnabled) blockers.add("检测到执行开关异常开启");
+        blockers.add("平台尚未开放真实 DDL 执行");
+        return List.copyOf(blockers);
+    }
+
     static boolean isMigrationTaskEventPageValid(long afterId, int limit) {
         return afterId >= 0 && limit >= 1 && limit <= 200;
     }
@@ -951,6 +1016,11 @@ public class DataModelDraftService {
                                     String decisionNote, boolean valid) { }
     private record MigrationTaskCandidate(long recordId, long modelId, String planSha256,
                                           int targetDraftVersion, int fromRelease) { }
+    public record MigrationTaskInspection(long taskId, long migrationRecordId, long modelId,
+                                           String planSha256, String status,
+                                           boolean integrityVerified, boolean approvalValid,
+                                           boolean draftCurrent, boolean executionEnabled,
+                                           boolean executionAvailable, List<String> blockers) { }
     public record MigrationTaskEvent(long id, long taskId, String eventType,
                                      String fromStatus, String toStatus, long actorUserId,
                                      String detail, Instant occurredAt) { }

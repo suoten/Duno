@@ -81,6 +81,12 @@ public class DataModelController {
         return ApiResponse.ok(models.prepareMigrationTask(recordId), traceId(request));
     }
 
+    @GetMapping("/migration-tasks/{taskId}/inspection")
+    public ApiResponse<DataModelDraftService.MigrationTaskInspection> inspectMigrationTask(
+            @PathVariable long taskId, HttpServletRequest request) {
+        return ApiResponse.ok(models.inspectMigrationTask(taskId), traceId(request));
+    }
+
     @GetMapping("/migration-tasks/{taskId}/events")
     public ApiResponse<List<DataModelDraftService.MigrationTaskEvent>> migrationTaskEvents(
             @PathVariable long taskId,
