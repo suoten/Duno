@@ -64,7 +64,7 @@ jobs:
           set -euo pipefail
           psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
           INSERT INTO duno_role (role_code, role_name) VALUES ('ci_ordinary', 'CI ordinary role');
-          DO $
+          DO $guard$
           DECLARE
             ordinary_role_id BIGINT;
             protected_permission_id BIGINT;
@@ -86,7 +86,37 @@ jobs:
             EXCEPTION WHEN check_violation THEN
               NULL;
             END;
-          END $;
+          END $guard$;
+          SQL
+      - name: Verify privileged role and permission catalog integrity
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $identity$
+          DECLARE
+            sec_admin_role_id BIGINT;
+            protected_permission_id BIGINT;
+          BEGIN
+            SELECT id INTO sec_admin_role_id FROM duno_role WHERE role_code = 'sec_admin';
+            SELECT id INTO protected_permission_id FROM duno_permission WHERE permission_code = 'security.permission.manage';
+            BEGIN
+              UPDATE duno_role SET role_code = 'ordinary_admin' WHERE id = sec_admin_role_id;
+              RAISE EXCEPTION 'Expected privileged role identity mutation to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              UPDATE duno_role SET privileged_sod = FALSE WHERE id = sec_admin_role_id;
+              RAISE EXCEPTION 'Expected privileged role SOD mutation to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              UPDATE duno_permission SET permission_code = 'security.permission.rename' WHERE id = protected_permission_id;
+              RAISE EXCEPTION 'Expected protected permission code mutation to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+          END $identity$;
           SQL
       - name: Verify
         run: mvn --batch-mode --no-transfer-progress clean verify
