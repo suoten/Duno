@@ -23,8 +23,10 @@ public class SecurityConfig {
         return http
                 .securityContext(context -> context.securityContextRepository(securityContextRepository))
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/actuator/health", "/actuator/health/**", "/api/v1/identity/users/activate", "/api/v1/security/csrf").permitAll()
-                        .anyRequest().authenticated())
+                        .requestMatchers("/actuator/health", "/actuator/health/**",
+                                "/api/v1/identity/users/activate", "/api/v1/security/csrf").permitAll()
+                        // A password-authenticated session is not sufficient for application access.
+                        .anyRequest().hasAuthority(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY))
                 .formLogin(form -> form.permitAll())
                 .logout(logout -> logout.permitAll())
                 .sessionManagement(session -> session

@@ -2,6 +2,7 @@ package io.duno.server.security;
 
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -19,6 +21,8 @@ import java.util.List;
  */
 @Service
 public class DunoUserDetailsService implements UserDetailsService {
+    public static final String MFA_COMPLETE_AUTHORITY = "MFA_COMPLETE";
+
     private final JdbcTemplate jdbc;
 
     public DunoUserDetailsService(JdbcTemplate jdbc) {
@@ -42,7 +46,7 @@ public class DunoUserDetailsService implements UserDetailsService {
             throw new UsernameNotFoundException("账户名或密码错误");
         }
 
-        List<SimpleGrantedAuthority> authorities = jdbc.query("""
+        List<SimpleGrantedAuthority> roles = jdbc.query("""
                 SELECT r.role_code
                   FROM duno_user_role ur
                   JOIN duno_role r ON r.id = ur.role_id
@@ -52,6 +56,11 @@ public class DunoUserDetailsService implements UserDetailsService {
                  ORDER BY r.role_code
                 """, (rs, rowNum) -> new SimpleGrantedAuthority(
                 "ROLE_" + rs.getString("role_code").toUpperCase()), username);
+
+        List<GrantedAuthority> authorities = new ArrayList<>(roles);
+        if (!account.mfaEnabled()) {
+            authorities.add(new SimpleGrantedAuthority(MFA_COMPLETE_AUTHORITY));
+        }
 
         boolean active = "ACTIVE".equals(account.status());
         boolean mfaReady = !account.mfaEnabled();
