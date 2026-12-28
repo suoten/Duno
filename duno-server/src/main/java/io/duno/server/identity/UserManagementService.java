@@ -1,6 +1,7 @@
 package io.duno.server.identity;
 
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -52,13 +53,18 @@ public class UserManagementService {
         // password_hash is NOT NULL in the legacy schema. This random, undisclosed value
         // cannot be used by the new account and is replaced when the setup token is redeemed.
         String unusablePasswordHash = passwordEncoder.encode(newSetupToken());
-        Long userId = jdbc.queryForObject("""
-                INSERT INTO duno_user
-                    (username, password_hash, display_name, department_id, status,
-                     setup_token_hash, setup_token_expires_at)
-                VALUES (?, ?, ?, ?, 'PENDING', ?, CURRENT_TIMESTAMP + INTERVAL '24 hours')
-                RETURNING id
-                """, Long.class, username, unusablePasswordHash, displayName, departmentId, tokenHash);
+        Long userId;
+        try {
+            userId = jdbc.queryForObject("""
+                    INSERT INTO duno_user
+                        (username, password_hash, display_name, department_id, status,
+                         setup_token_hash, setup_token_expires_at)
+                    VALUES (?, ?, ?, ?, 'PENDING', ?, CURRENT_TIMESTAMP + INTERVAL '24 hours')
+                    RETURNING id
+                    """, Long.class, username, unusablePasswordHash, displayName, departmentId, tokenHash);
+        } catch (DuplicateKeyException duplicate) {
+            throw new UsernameAlreadyExistsException();
+        }
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('USER_CREATED', ?, ?, jsonb_build_object('username', ?, 'initialStatus', 'PENDING',
