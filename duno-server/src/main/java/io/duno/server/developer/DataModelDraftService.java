@@ -211,6 +211,12 @@ public class DataModelDraftService {
     @Transactional
     public MigrationRecord recordMigrationPlan(long modelId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        // Serialize with draft updates and release publishing so the stored plan
+        // always represents one stable model version and its matching release.
+        String status = lockStatus(modelId);
+        if (!"DRAFT".equals(status)) {
+            throw new IdentityAccessDeniedException("只有草稿状态的数据模型可以留档迁移计划");
+        }
         ModelMigrationPlan plan = migrationPlan(modelId);
         long actor = actorId();
         try {

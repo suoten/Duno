@@ -108,6 +108,20 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void recordingMigrationPlanRejectsArchivedDraftBeforeReadingOrWritingSnapshot() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("model_admin", "n/a",
+                        List.of(new SimpleGrantedAuthority("MFA_COMPLETE"))));
+        when(jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                String.class, 4L)).thenReturn("ARCHIVED");
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.recordMigrationPlan(4L));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        verify(jdbc, never()).query(contains("SELECT table_name, sql_sha256"), any(org.springframework.jdbc.core.ResultSetExtractor.class), anyLong());
+        verify(jdbc, never()).update(contains("INSERT INTO duno_data_model_migration_record"), any(Object[].class));
+    }
+
+    @Test
     void publishingArchivedDraftIsRejectedBeforeReleaseCreation() {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("model_admin", "n/a",

@@ -15,6 +15,8 @@ All endpoints require an authenticated session and check a database-backed permi
 | GET | /api/v1/developer/models/{id}/preview | developer.model.read | Generate a read-only PostgreSQL CREATE TABLE preview |
 | GET | /api/v1/developer/models/{id}/migration-plan | developer.model.read | Compare the current draft with the latest release and classify schema risks |
 | GET | /api/v1/developer/models/{id}/releases | developer.model.read | List immutable published schema snapshots |
+| GET | /api/v1/developer/models/{id}/migration-records | developer.model.read | List immutable migration-plan audit records |
+| POST | /api/v1/developer/models/{id}/migration-records | developer.model.manage | Persist a deduplicated migration-plan snapshot (does not execute DDL) |
 | POST | /api/v1/developer/models/{id}/releases | developer.model.manage | Publish a versioned schema snapshot (expectedVersion required) |
 | POST | /api/v1/developer/models | developer.model.manage | Create a draft |
 | PUT | /api/v1/developer/models/{id} | developer.model.manage | Replace draft metadata and fields |
