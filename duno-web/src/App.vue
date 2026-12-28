@@ -57,7 +57,7 @@ const title = () => sections.find((item) => item.id === activeSection.value)?.la
             <div>
               <div class="welcome-label">欢迎使用 Duno 盾诺</div>
               <h2>安全、清晰、可验证。</h2>
-              <p>这里将成为企业安全管理的统一入口。当前版本正在搭建基础工程，身份、策略与审计能力将在后续版本逐步交付。</p>
+              <p>这里将成为企业安全管理的统一入口。当前版本正在搭建基础工程，身份、组织与权限管理的服务端接口已逐步建立，前端工作台正在接入中。</p>
             </div>
             <div class="shield-art" aria-hidden="true"><span>盾</span></div>
           </div>
@@ -82,15 +82,15 @@ const title = () => sections.find((item) => item.id === activeSection.value)?.la
             </article>
             <article class="progress-card">
               <span class="card-icon">♙</span>
-              <strong>身份与权限</strong>
-              <span class="card-state planned">规划中</span>
-              <p>认证、TOTP 与三员分立</p>
+              <strong>身份与组织 API</strong>
+              <span class="card-state working">服务端已交付</span>
+              <p>用户、角色、部门、岗位查询与管理接口；前端尚未接入</p>
             </article>
             <article class="progress-card">
               <span class="card-icon">≋</span>
               <strong>审计与核验</strong>
-              <span class="card-state planned">规划中</span>
-              <p>防篡改审计与独立验证工具</p>
+              <span class="card-state planned">建设中</span>
+              <p>审计事件查询已具备基础接口，防篡改链与独立核验待完善</p>
             </article>
           </div>
         </template>
