@@ -30,6 +30,7 @@ public class PostgresRestoreExecutionService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
     private final String storageRoot, pgRestorePath, targetUrl, targetUsername, targetPassword;
+    private final String applicationUsername, applicationPassword;
     private final Duration timeout;
     private final long maxLogBytes;
 
@@ -39,11 +40,14 @@ public class PostgresRestoreExecutionService {
             @Value("${duno.backup.restore-target-url:}") String targetUrl,
             @Value("${duno.backup.restore-target-username:}") String targetUsername,
             @Value("${duno.backup.restore-target-password:}") String targetPassword,
+            @Value("${spring.datasource.username:}") String applicationUsername,
+            @Value("${spring.datasource.password:}") String applicationPassword,
             @Value("${duno.backup.restore-timeout:PT2H}") Duration timeout,
             @Value("${duno.backup.restore-max-log-bytes:10485760}") long maxLogBytes) {
         this.jdbc=jdbc; this.authorization=authorization; this.storageRoot=storageRoot;
         this.pgRestorePath=pgRestorePath; this.targetUrl=targetUrl; this.targetUsername=targetUsername;
-        this.targetPassword=targetPassword; this.timeout=timeout; this.maxLogBytes=maxLogBytes;
+        this.targetPassword=targetPassword; this.applicationUsername=applicationUsername;
+        this.applicationPassword=applicationPassword; this.timeout=timeout; this.maxLogBytes=maxLogBytes;
     }
 
     public RestoreResult restore(long artifactId) {
@@ -136,6 +140,18 @@ public class PostgresRestoreExecutionService {
             rs.getString("target_database"),rs.getString("detail")),limit);
     }
 
+    static void validateCredentialSeparation(String restoreUsername, String restorePassword,
+                                             String applicationUsername, String applicationPassword) {
+        if (restoreUsername == null || restoreUsername.isBlank() || restorePassword == null || restorePassword.isBlank()
+                || applicationUsername == null || applicationUsername.isBlank()
+                || applicationPassword == null || applicationPassword.isBlank()) {
+            throw new IllegalStateException("必须配置完整的应用数据库和独立恢复数据库凭据");
+        }
+        if (restoreUsername.equals(applicationUsername) || restorePassword.equals(applicationPassword)) {
+            throw new IllegalStateException("恢复数据库必须使用不同于应用数据库的独立用户名和密码");
+        }
+    }
+
     static void validateTargetDatabase(String name) {
         if(name==null || !name.matches("duno_restore_[a-zA-Z0-9_]{1,40}"))
             throw new IllegalArgumentException("恢复目标数据库必须使用 duno_restore_ 前缀及安全字符");
@@ -145,6 +161,7 @@ public class PostgresRestoreExecutionService {
         if(storageRoot==null || storageRoot.isBlank() || targetUrl==null || targetUrl.isBlank()
                 || targetUsername==null || targetUsername.isBlank() || targetPassword==null || targetPassword.isBlank())
             throw new IllegalStateException("必须单独配置备份目录及隔离恢复数据库连接凭据");
+        validateCredentialSeparation(targetUsername, targetPassword, applicationUsername, applicationPassword);
         if(timeout==null || timeout.isZero() || timeout.isNegative() || maxLogBytes<1)
             throw new IllegalStateException("恢复超时或日志大小限制配置无效");
         validateTargetDatabase(databaseName(targetUrl));
