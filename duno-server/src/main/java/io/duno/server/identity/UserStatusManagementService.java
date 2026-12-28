@@ -3,6 +3,7 @@ package io.duno.server.identity;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,9 +30,14 @@ public class UserStatusManagementService {
         }
 
         String actorName = currentActorName();
-        Long actorId = jdbc.queryForObject(
-                "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
-                Long.class, actorName);
+        Long actorId;
+        try {
+            actorId = jdbc.queryForObject(
+                    "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                    Long.class, actorName);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("当前操作者账户不可用");
+        }
         if (actorId == null) {
             throw new IdentityAccessDeniedException("当前操作者账户不可用");
         }
@@ -76,7 +82,8 @@ public class UserStatusManagementService {
 
     private static String currentActorName() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()
+        if (authentication == null || authentication instanceof AnonymousAuthenticationToken
+                || !authentication.isAuthenticated()
                 || authentication.getName() == null || authentication.getName().isBlank()
                 || "anonymousUser".equals(authentication.getName())) {
             throw new IdentityAccessDeniedException("需要有效的登录身份");
