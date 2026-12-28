@@ -28,7 +28,7 @@ public final class AuditVerifyCli {
             return 0;
         }
         String url = option(args, "--url");
-        if (url == null || !url.startsWith("jdbc:postgresql:")) {
+        if (url == null || !url.startsWith("jdbc:postgresql:") || hasUnknownOrDuplicateOptions(args)) {
             usage("必须提供 PostgreSQL JDBC URL：--url jdbc:postgresql://host:5432/database");
             return 2;
         }
@@ -99,17 +99,31 @@ public final class AuditVerifyCli {
         return 1;
     }
 
-    private static String sha256(String payload) throws Exception {
+    static String sha256(String payload) throws Exception {
         byte[] digest = MessageDigest.getInstance("SHA-256")
                 .digest(payload.getBytes(StandardCharsets.UTF_8));
         return HexFormat.of().formatHex(digest);
     }
 
-    private static String option(String[] args, String name) {
-        for (int i = 0; i < args.length - 1; i++) {
-            if (name.equals(args[i])) return args[i + 1];
+    static String option(String[] args, String name) {
+        String value = null;
+        for (int i = 0; i < args.length; i++) {
+            if (name.equals(args[i])) {
+                if (value != null || i + 1 >= args.length || args[i + 1].startsWith("--")
+                        || args[i + 1].isBlank()) {
+                    return null;
+                }
+                value = args[++i];
+            }
         }
-        return null;
+        return value;
+    }
+
+    private static boolean hasUnknownOrDuplicateOptions(String[] args) {
+        if (args.length != 2 || !"--url".equals(args[0]) || args[1].startsWith("--")) {
+            return true;
+        }
+        return false;
     }
 
     private static String env(String name) {
