@@ -203,3 +203,14 @@ tbody tr:hover { background: #fbfcfe; }
 .role-detail-empty p { margin: 0; font-size: 10px; }
 @media (max-width: 850px) { .role-workspace { grid-template-columns: 1fr; } .role-list-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .role-list-panel .table-meta { grid-column: 1 / -1; } }
 @media (max-width: 520px) { .role-list-panel { grid-template-columns: 1fr; } .permission-heading { align-items: flex-start; flex-wrap: wrap; } }
+
+
+/* Identity workspace tabs and organization maintenance */
+.identity-tabs { display: flex; gap: 5px; padding: 5px; margin: 25px 0 17px; width: fit-content; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.identity-tabs button { min-width: 76px; padding: 8px 13px; border: 0; border-radius: 5px; background: transparent; color: #78879a; font-size: 10px; cursor: pointer; }
+.identity-tabs button.active { background: #eaf1f9; color: #315a86; font-weight: 650; }
+.identity-tabs button:hover:not(.active) { background: #f6f8fb; color: #455c78; }
+.danger-text { color: #ad6259; }
+.danger-text:disabled { opacity: .4; cursor: not-allowed; }
+td strong { color: #3b4d63; font-size: 11px; font-weight: 650; }
+@media (max-width: 480px) { .identity-tabs { width: 100%; } .identity-tabs button { flex: 1; } }
