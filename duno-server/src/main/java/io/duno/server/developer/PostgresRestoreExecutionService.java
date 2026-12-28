@@ -57,6 +57,7 @@ public class PostgresRestoreExecutionService {
         if (artifactId < 1) throw new IllegalArgumentException("备份记录 ID 无效");
         validateConfiguration();
         long actor=actorId();
+        reconcileAbandonedExecutions();
         Artifact artifact=loadEligibleArtifact(artifactId);
         long executionId;
         try {
@@ -99,6 +100,7 @@ public class PostgresRestoreExecutionService {
             if(systemRoot!=null) builder.environment().put("SystemRoot",systemRoot);
             builder.environment().put("PGPASSWORD",targetPassword);
             builder.environment().put("PGCONNECT_TIMEOUT","15");
+            builder.environment().put("PGAPPNAME",restoreApplicationName(executionId));
             process=builder.start();
             Instant deadline=Instant.now().plus(timeout);
             while(!process.waitFor(250, TimeUnit.MILLISECONDS)) {
@@ -106,7 +108,7 @@ public class PostgresRestoreExecutionService {
                 if(Instant.now().isAfter(deadline)) { terminate(process); detail="数据库恢复执行超时，事务已终止"; break; }
             }
             if(!process.isAlive() && process.exitValue()==0 && Files.size(errorLog)<=maxLogBytes) {
-                verification = restoreValidation.verify();
+                verification = restoreValidation.verify(restoreApplicationName(executionId));
                 if ("PASSED".equals(verification.status())) {
                     status="SUCCEEDED"; detail="pg_restore 已完成；恢复后数据库结构与完整性验证通过";
                 } else {
@@ -159,6 +161,65 @@ public class PostgresRestoreExecutionService {
             rs.getTimestamp("verification_completed_at")==null?null:rs.getTimestamp("verification_completed_at").toInstant(),
             (Integer)rs.getObject("verified_table_count"),rs.getString("verified_migration_version"),
             rs.getString("verification_detail")),limit);
+    }
+
+    /**
+     * Reconcile old RUNNING rows only after the configured restore deadline plus a grace period.
+     * A matching pg_stat_activity entry means the restore process is still connected and must not
+     * be disturbed. If PostgreSQL cannot be queried, fail closed and keep the execution reserved.
+     */
+    private void reconcileAbandonedExecutions() {
+        long staleAfterMillis = timeout.plus(Duration.ofMinutes(5)).toMillis();
+        List<Long> staleIds = jdbc.query("""
+            SELECT id FROM duno_backup_restore_execution
+             WHERE status='RUNNING'
+               AND started_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
+             ORDER BY id
+            """, (rs, row) -> rs.getLong(1), staleAfterMillis);
+        for (Long executionId : staleIds) {
+            boolean active;
+            try {
+                active = hasActiveRestoreConnection(restoreApplicationName(executionId));
+            } catch (Exception unavailable) {
+                throw new IllegalStateException("无法确认历史恢复进程是否仍在运行；为避免并发恢复，暂不回收遗留任务");
+            }
+            if (!active) {
+                jdbc.update("""
+                    UPDATE duno_backup_restore_execution
+                       SET status='FAILED', completed_at=CURRENT_TIMESTAMP,
+                           detail='恢复任务超过超时与宽限期限，且未发现对应 PostgreSQL 活动连接；已回收遗留执行状态'
+                     WHERE id=? AND status='RUNNING'
+                    """, executionId);
+            }
+        }
+    }
+
+    private boolean hasActiveRestoreConnection(String applicationName) throws java.sql.SQLException {
+        java.util.Properties properties = new java.util.Properties();
+        properties.setProperty("user", targetUsername);
+        properties.setProperty("password", targetPassword);
+        properties.setProperty("connectTimeout", "10");
+        properties.setProperty("socketTimeout", "15");
+        properties.setProperty("ApplicationName", "duno-restore-reconciler");
+        try (java.sql.Connection connection = java.sql.DriverManager.getConnection(targetUrl, properties);
+             java.sql.PreparedStatement statement = connection.prepareStatement("""
+                 SELECT EXISTS (
+                     SELECT 1 FROM pg_stat_activity
+                      WHERE application_name = ? AND datname = ?
+                 )
+                 """)) {
+            statement.setString(1, applicationName);
+            statement.setString(2, databaseName(targetUrl));
+            try (java.sql.ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) throw new java.sql.SQLException("Could not inspect PostgreSQL activity");
+                return rows.getBoolean(1);
+            }
+        }
+    }
+
+    static String restoreApplicationName(long executionId) {
+        if (executionId < 1) throw new IllegalArgumentException("恢复执行 ID 无效");
+        return "duno-restore-" + executionId;
     }
 
     static void validateCredentialSeparation(String restoreUsername, String restorePassword,
