@@ -5,6 +5,7 @@ import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -91,6 +92,12 @@ public class PostgresBackupExecutionService {
             command.add("--dbname=" + database.getPath().substring(1));
             ProcessBuilder builder = new ProcessBuilder(command)
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(errorLog.toFile());
+            // Do not inherit arbitrary PG* variables or process options from the application environment.
+            String pathEnvironment = builder.environment().get("PATH");
+            String systemRoot = builder.environment().get("SystemRoot");
+            builder.environment().clear();
+            if (pathEnvironment != null) builder.environment().put("PATH", pathEnvironment);
+            if (systemRoot != null) builder.environment().put("SystemRoot", systemRoot);
             builder.environment().put("PGPASSWORD", databasePassword == null ? "" : databasePassword);
             builder.environment().put("PGCONNECT_TIMEOUT", "15");
             Process process = builder.start();
@@ -186,10 +193,14 @@ public class PostgresBackupExecutionService {
         if (auth == null || auth instanceof AnonymousAuthenticationToken || !auth.isAuthenticated()
                 || auth.getName() == null || auth.getName().isBlank() || "anonymousUser".equals(auth.getName()))
             throw new IdentityAccessDeniedException("需要有效的登录身份");
-        Long id = jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
-                Long.class, auth.getName());
-        if (id == null) throw new IdentityAccessDeniedException("当前操作者账户不可用");
-        return id;
+        try {
+            Long id = jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                    Long.class, auth.getName());
+            if (id == null) throw new IdentityAccessDeniedException("当前操作者账户不可用");
+            return id;
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("当前操作者账户不可用");
+        }
     }
 
 
