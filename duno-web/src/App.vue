@@ -936,6 +936,7 @@ type DataModelField = {
 }
 type DataModelDetail = { model: DataModelSummary; fields: DataModelField[] }
 type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
+type ModelMigrationRecord = { id: number; modelId: number; fromRelease: number; targetDraftVersion: number; tableName: string; planSha256: string; integrityVerified: boolean; created: boolean; snapshot: string }
 type ModelMigrationPlan = {
   fromRelease: number; draftVersion: number; tableName: string
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
@@ -959,6 +960,8 @@ const modelPreview = ref<ModelSqlPreview | null>(null)
 const modelPreviewLoading = ref(false)
 const modelMigrationPlan = ref<ModelMigrationPlan | null>(null)
 const modelMigrationLoading = ref(false)
+const modelMigrationRecords = ref<ModelMigrationRecord[]>([])
+const modelMigrationRecording = ref(false)
 const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
 const fieldTypeOptions = [
@@ -980,6 +983,7 @@ async function copyModelPreview() {
 
 function resetModelDraft() {
   modelMigrationPlan.value = null
+  modelMigrationRecords.value = []
   modelPreview.value = null
   modelReleases.value = []
   modelDraftId.value = null
@@ -1127,10 +1131,39 @@ async function loadModelMigrationPlan() {
     const body = await response.json() as ApiEnvelope<ModelMigrationPlan>
     if (!response.ok || !body.success) throw new Error(body.message || '迁移计划读取失败。')
     modelMigrationPlan.value = body.data
+    await loadModelMigrationRecords()
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '迁移计划暂时不可用。'
   } finally {
     modelMigrationLoading.value = false
+  }
+}
+async function loadModelMigrationRecords() {
+  if (modelDraftId.value === null) return
+  const response = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/migration-records', {
+    credentials: 'same-origin', headers: { Accept: 'application/json' },
+  })
+  const body = await response.json() as ApiEnvelope<ModelMigrationRecord[]>
+  if (!response.ok || !body.success) throw new Error(body.message || '迁移记录读取失败。')
+  modelMigrationRecords.value = body.data
+}
+async function recordModelMigrationPlan() {
+  if (modelDraftId.value === null || modelMigrationRecording.value || modelSaving.value) return
+  modelMigrationRecording.value = true
+  dataModelError.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/migration-records', {
+      method: 'POST', credentials: 'same-origin', headers,
+    })
+    const body = await response.json() as ApiEnvelope<ModelMigrationRecord>
+    if (!response.ok || !body.success) throw new Error(body.message || '迁移计划留档失败。')
+    await loadModelMigrationRecords()
+    dataModelMessage.value = body.data.created ? '迁移计划已保存为不可变审计记录。' : '相同迁移计划已存在，未重复创建记录。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '迁移计划留档失败。'
+  } finally {
+    modelMigrationRecording.value = false
   }
 }
 async function previewModelSql() {
@@ -1772,6 +1805,16 @@ watch(securityTab, (tab) => {
                 </div>
               </div>
               <p v-else class="security-note">没有检测到字段结构变化。</p>
+              <div class="model-preview-actions"><button class="secondary-button" type="button" :disabled="modelMigrationRecording || modelSaving" @click="recordModelMigrationPlan">{{ modelMigrationRecording ? '留档中…' : '保存迁移计划' }}</button></div>
+              <h3 class="model-migration-subtitle">迁移计划留档</h3>
+              <div v-if="modelMigrationRecords.length" class="model-migration-changes">
+                <div v-for="record in modelMigrationRecords" :key="record.id" class="model-migration-change">
+                  <strong>记录 #{{ record.id }} · 草稿 v{{ record.targetDraftVersion }}</strong>
+                  <span>发布版本 {{ record.fromRelease }} · {{ record.integrityVerified ? '摘要校验通过' : '完整性异常' }}</span>
+                  <small>SHA-256：{{ record.planSha256.slice(0, 20) }}…</small>
+                </div>
+              </div>
+              <p v-else class="security-note">尚无迁移计划留档。保存后将生成不可修改的审计快照，不会执行 SQL。</p>
               <h3 class="model-migration-subtitle">可空新增字段 SQL 建议</h3>
               <pre v-if="modelMigrationPlan.safeSqlSuggestions.length" class="model-preview-code"><code>{{ modelMigrationPlan.safeSqlSuggestions.join('\n') }}</code></pre>
               <p v-else class="security-note">当前没有可安全建议的自动追加语句。</p>
