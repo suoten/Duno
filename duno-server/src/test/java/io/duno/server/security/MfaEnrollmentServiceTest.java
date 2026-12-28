@@ -173,7 +173,8 @@ class MfaEnrollmentServiceTest {
 
         MfaEnrollmentService.Enrollment restarted = service.begin("alice");
 
-        assertEquals("v1.replacement", restarted.secret().isBlank() ? "" : "v1.replacement");
+        assertFalse(restarted.secret().isBlank());
+        verify(encryption).encrypt(restarted.secret());
         verify(jdbc).update(contains("mfa_confirmed_at = NULL"), eq("v1.replacement"),
                 any(Timestamp.class), eq(12L));
         verify(jdbc).update(contains("'restarted', ?"), eq(12L), eq(12L), any(Timestamp.class), eq(true));
