@@ -90,6 +90,18 @@ class MfaLoginChallengeServiceTest {
     }
 
     @Test
+    void rateLimitedChallengeStopsBeforeReadingOrVerifyingAnyFactor() {
+        doThrow(new MfaLoginRateLimitException()).when(attempts).reserveAttempt(9L);
+
+        assertThrows(MfaLoginRateLimitException.class, () -> service.verify(9L, "123456"));
+
+        verify(attempts).reserveAttempt(9L);
+        verify(attempts, never()).recordFailure(anyLong());
+        verify(attempts, never()).recordSuccess(anyLong());
+        verifyNoInteractions(jdbc, replay, recovery, encryption, totp);
+    }
+
+    @Test
     void rejectsInvalidUserIdentifierBeforeReservingAttempt() {
         assertThrows(IllegalArgumentException.class, () -> service.verify(0, "123456"));
         verifyNoInteractions(attempts);
