@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -60,12 +61,19 @@ public class PostgresRestoreExecutionService {
             throw new IllegalStateException("已有数据库恢复任务正在执行，请等待其结束");
         }
         Path errorLog=null;
+        Path snapshot=null;
+        Process process=null;
         String status="FAILED";
         String detail="恢复执行失败";
         try {
             Path root=Path.of(storageRoot).toRealPath();
             if (!artifact.reference.startsWith("local://")) throw new IllegalArgumentException("恢复仅支持 local:// 备份对象");
             Path archive=BackupArtifactVerificationService.resolveTarget(root, artifact.reference.substring("local://".length()));
+            snapshot=Files.createTempFile(root, ".duno-restore-snapshot-", ".dump");
+            Files.copy(archive, snapshot, StandardCopyOption.REPLACE_EXISTING);
+            BackupArtifactVerificationService.FileDigest snapshotDigest=BackupArtifactVerificationService.digest(snapshot);
+            if(!artifact.sha256.equalsIgnoreCase(snapshotDigest.sha256()) || artifact.sizeBytes!=snapshotDigest.sizeBytes())
+                throw new IllegalStateException("备份文件在归档检查后发生变化，快照摘要与已见证清单不一致");
             errorLog=Files.createTempFile("duno-pg-restore-", ".stderr");
             List<String> command=new ArrayList<>();
             command.add(pgRestorePath); command.add("--no-password"); command.add("--exit-on-error");
@@ -73,7 +81,7 @@ public class PostgresRestoreExecutionService {
             command.add("--no-owner"); command.add("--no-privileges");
             command.add("--host="+databaseHost(targetUrl)); command.add("--port="+databasePort(targetUrl));
             command.add("--username="+targetUsername); command.add("--dbname="+databaseName(targetUrl));
-            command.add(archive.toString());
+            command.add(snapshot.toString());
             ProcessBuilder builder=new ProcessBuilder(command).redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .redirectError(errorLog.toFile());
             String path=builder.environment().get("PATH");
@@ -83,7 +91,7 @@ public class PostgresRestoreExecutionService {
             if(systemRoot!=null) builder.environment().put("SystemRoot",systemRoot);
             builder.environment().put("PGPASSWORD",targetPassword);
             builder.environment().put("PGCONNECT_TIMEOUT","15");
-            Process process=builder.start();
+            process=builder.start();
             Instant deadline=Instant.now().plus(timeout);
             while(!process.waitFor(250, TimeUnit.MILLISECONDS)) {
                 if(Files.size(errorLog)>maxLogBytes) { terminate(process); detail="pg_restore 错误日志超过限制，已终止恢复"; break; }
@@ -100,11 +108,16 @@ public class PostgresRestoreExecutionService {
             detail="备份文件不可用或 PostgreSQL 恢复工具无法启动";
         } catch(RuntimeException failure) {
             detail=safeDetail(failure);
-        } finally { deleteQuietly(errorLog); }
+        } finally { if(process!=null && process.isAlive()) terminate(process); deleteQuietly(errorLog); deleteQuietly(snapshot); }
         jdbc.update("""
             UPDATE duno_backup_restore_execution SET status=?, completed_at=CURRENT_TIMESTAMP, detail=?
              WHERE id=? AND status='RUNNING'
             """, status, detail, executionId);
+        jdbc.update("""
+            INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+            VALUES (?, ?, ?, jsonb_build_object('backupArtifactId', ?, 'restoreExecutionId', ?, 'targetDatabase', ?, 'status', ?))
+            """, "SUCCEEDED".equals(status) ? "BACKUP_RESTORE_EXECUTION_SUCCEEDED" : "BACKUP_RESTORE_EXECUTION_FAILED",
+                actor, actor, artifactId, executionId, databaseName(targetUrl), status);
         if(!"SUCCEEDED".equals(status)) throw new IllegalStateException(detail+"（执行记录："+executionId+"）");
         return new RestoreResult(executionId, artifactId, status, databaseName(targetUrl), Instant.now(), detail);
     }
@@ -138,13 +151,13 @@ public class PostgresRestoreExecutionService {
 
     private Artifact loadEligibleArtifact(long id) {
         try { return jdbc.queryForObject("""
-            SELECT a.storage_reference FROM duno_backup_artifact a
+            SELECT a.storage_reference, a.sha256, a.size_bytes FROM duno_backup_artifact a
              WHERE a.id=? AND a.status='ATTESTED' AND a.backup_kind='FULL'
                AND EXISTS (SELECT 1 FROM duno_backup_verification v WHERE v.backup_artifact_id=a.id AND v.status='MATCH'
                     AND v.id=(SELECT max(v2.id) FROM duno_backup_verification v2 WHERE v2.backup_artifact_id=a.id))
                AND EXISTS (SELECT 1 FROM duno_backup_archive_inspection i WHERE i.backup_artifact_id=a.id
                     AND i.status='ARCHIVE_VALID' AND i.id=(SELECT max(i2.id) FROM duno_backup_archive_inspection i2 WHERE i2.backup_artifact_id=a.id))
-            """, (rs,n)->new Artifact(rs.getString(1)), id);
+            """, (rs,n)->new Artifact(rs.getString("storage_reference"),rs.getString("sha256"),rs.getLong("size_bytes")), id);
         } catch(EmptyResultDataAccessException missing) {
             throw new IllegalStateException("恢复前置条件未满足：需要已见证的 FULL 备份、最新平台文件校验 MATCH 和最新归档检查 ARCHIVE_VALID");
         }
@@ -177,7 +190,7 @@ public class PostgresRestoreExecutionService {
     }
     private static void terminate(Process p) { p.descendants().forEach(ProcessHandle::destroyForcibly); p.destroyForcibly(); try{p.waitFor(5,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();} }
     private static void deleteQuietly(Path p) { if(p!=null) try{Files.deleteIfExists(p);}catch(IOException ignored){} }
-    private record Artifact(String reference) {}
+    private record Artifact(String reference,String sha256,long sizeBytes) {}
     public record RestoreResult(long executionId,long backupArtifactId,String status,String targetDatabase,Instant completedAt,String detail) {}
     public record RestoreHistory(long executionId,long backupArtifactId,String status,long startedBy,Instant startedAt,Instant completedAt,String targetDatabase,String detail) {}
 }
