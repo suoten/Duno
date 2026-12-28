@@ -1196,17 +1196,23 @@ async function prepareModelMigrationTask(recordId: number) {
     modelMigrationTaskBusy.value = null
   }
 }
-async function loadModelMigrationTaskEvents(taskId: number) {
+async function loadModelMigrationTaskEvents(taskId: number, loadMore = false) {
   if (modelMigrationTaskEventsBusy.value !== null) return
   modelMigrationTaskEventsBusy.value = taskId
   dataModelError.value = ''
   try {
-    const response = await fetch('/api/v1/developer/models/migration-tasks/' + taskId + '/events', {
+    const current = modelMigrationTaskEvents.value[taskId] || []
+    const afterId = loadMore && current.length ? current[current.length - 1].id : 0
+    const response = await fetch('/api/v1/developer/models/migration-tasks/' + taskId
+      + '/events?afterId=' + afterId + '&limit=100', {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
     const body = await response.json() as ApiEnvelope<ModelMigrationTaskEvent[]>
     if (!response.ok || !body.success) throw new Error(body.message || '任务事件读取失败。')
-    modelMigrationTaskEvents.value = { ...modelMigrationTaskEvents.value, [taskId]: body.data }
+    modelMigrationTaskEvents.value = {
+      ...modelMigrationTaskEvents.value,
+      [taskId]: loadMore ? [...current, ...body.data] : body.data,
+    }
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '任务事件读取失败。'
   } finally {
@@ -1963,6 +1969,12 @@ watch(securityTab, (tab) => {
                       <strong>{{ event.eventType }}</strong> · {{ event.fromStatus || '—' }} → {{ event.toStatus }} · {{ event.detail }}
                     </li>
                   </ul>
+                  <button v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)
+                    && (modelMigrationTaskEvents[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id]?.length || 0) === 100"
+                    class="text-button" type="button" :disabled="modelMigrationTaskEventsBusy !== null"
+                    @click="loadModelMigrationTaskEvents(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id, true)">
+                    {{ modelMigrationTaskEventsBusy === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '读取中…' : '加载更多事件' }}
+                  </button>
                   <button v-else-if="modelMigrationPreflights[record.id]?.reviewReady" class="secondary-button" type="button"
                     :disabled="modelMigrationTaskBusy !== null"
                     @click="prepareModelMigrationTask(record.id)">

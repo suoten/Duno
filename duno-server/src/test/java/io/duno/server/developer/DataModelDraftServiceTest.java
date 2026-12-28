@@ -199,6 +199,16 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationTaskEventPaginationHasBoundedLimitsAndNonNegativeCursor() {
+        assertTrue(DataModelDraftService.isMigrationTaskEventPageValid(0, 1));
+        assertTrue(DataModelDraftService.isMigrationTaskEventPageValid(42, 100));
+        assertTrue(DataModelDraftService.isMigrationTaskEventPageValid(42, 200));
+        assertFalse(DataModelDraftService.isMigrationTaskEventPageValid(-1, 100));
+        assertFalse(DataModelDraftService.isMigrationTaskEventPageValid(0, 0));
+        assertFalse(DataModelDraftService.isMigrationTaskEventPageValid(0, 201));
+    }
+
+    @Test
     void migrationTaskCancellationOnlyAllowsPreparedTasksWithExecutionDisabled() {
         assertTrue(DataModelDraftService.isMigrationTaskCancellationAllowed("PREPARED", false));
         assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("RUNNING", false));

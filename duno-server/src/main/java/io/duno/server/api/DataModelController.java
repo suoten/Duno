@@ -83,8 +83,11 @@ public class DataModelController {
 
     @GetMapping("/migration-tasks/{taskId}/events")
     public ApiResponse<List<DataModelDraftService.MigrationTaskEvent>> migrationTaskEvents(
-            @PathVariable long taskId, HttpServletRequest request) {
-        return ApiResponse.ok(models.listMigrationTaskEvents(taskId), traceId(request));
+            @PathVariable long taskId,
+            @RequestParam(defaultValue = "0") long afterId,
+            @RequestParam(defaultValue = "100") int limit,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.listMigrationTaskEvents(taskId, afterId, limit), traceId(request));
     }
 
     @PostMapping("/migration-tasks/{taskId}/cancel")

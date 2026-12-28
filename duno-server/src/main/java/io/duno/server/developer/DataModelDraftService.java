@@ -499,9 +499,12 @@ public class DataModelDraftService {
     }
 
     @Transactional(readOnly = true)
-    public List<MigrationTaskEvent> listMigrationTaskEvents(long taskId) {
+    public List<MigrationTaskEvent> listMigrationTaskEvents(long taskId, long afterId, int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        if (!isMigrationTaskEventPageValid(afterId, limit)) {
+            throw new IllegalArgumentException("事件游标不能小于0，分页大小必须在1到200之间");
+        }
         Integer exists = jdbc.query("""
                 SELECT 1 FROM duno_data_model_migration_task WHERE id = ?
                 """, rs -> rs.next() ? rs.getInt(1) : null, taskId);
@@ -510,13 +513,14 @@ public class DataModelDraftService {
                 SELECT id, task_id, event_type, from_status, to_status,
                        actor_user_id, detail, occurred_at
                   FROM duno_data_model_migration_task_event
-                 WHERE task_id = ?
-                 ORDER BY occurred_at, id
+                 WHERE task_id = ? AND id > ?
+                 ORDER BY id
+                 LIMIT ?
                 """, (rs, rowNum) -> new MigrationTaskEvent(rs.getLong("id"),
                 rs.getLong("task_id"), rs.getString("event_type"),
                 rs.getString("from_status"), rs.getString("to_status"),
                 rs.getLong("actor_user_id"), rs.getString("detail"),
-                rs.getTimestamp("occurred_at").toInstant()), taskId);
+                rs.getTimestamp("occurred_at").toInstant()), taskId, afterId, limit);
     }
 
     @Transactional(readOnly = true)
@@ -902,6 +906,10 @@ public class DataModelDraftService {
     }
 
     public enum FieldType { STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, DATETIME }
+
+    static boolean isMigrationTaskEventPageValid(long afterId, int limit) {
+        return afterId >= 0 && limit >= 1 && limit <= 200;
+    }
 
     static boolean isMigrationTaskCancellationAllowed(String status, boolean executionEnabled) {
         return "PREPARED".equals(status) && !executionEnabled;
