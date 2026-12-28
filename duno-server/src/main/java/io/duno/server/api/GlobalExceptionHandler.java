@@ -4,6 +4,7 @@ import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.UserNotFoundException;
 import io.duno.server.identity.UsernameAlreadyExistsException;
+import io.duno.server.security.MfaAuthenticationException;
 import io.duno.server.security.MfaEnrollmentRateLimitException;
 import io.duno.server.security.MfaLoginRateLimitException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,6 +25,13 @@ public class GlobalExceptionHandler {
             MethodArgumentNotValidException exception, HttpServletRequest request) {
         return ResponseEntity.badRequest().body(ApiResponse.failure(
                 "VALIDATION_ERROR", "请求参数校验失败", traceId(request)));
+    }
+
+    @ExceptionHandler(MfaAuthenticationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMfaAuthentication(
+            MfaAuthenticationException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.failure(
+                "MFA_PRIMARY_AUTHENTICATION_FAILED", "账户名或密码错误，或账户暂时不可用", traceId(request)));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
@@ -53,7 +61,6 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.failure(
                 "ACCESS_DENIED", exception.getMessage(), traceId(request)));
     }
-
 
     @ExceptionHandler(MfaEnrollmentRateLimitException.class)
     public ResponseEntity<ApiResponse<Void>> handleMfaEnrollmentRateLimit(

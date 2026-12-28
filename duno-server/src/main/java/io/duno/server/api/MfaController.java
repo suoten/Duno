@@ -1,23 +1,57 @@
 package io.duno.server.api;
 
 import io.duno.core.api.ApiResponse;
+import io.duno.server.security.MfaAuthenticationException;
 import io.duno.server.security.MfaEnrollmentService;
+import io.duno.server.security.MfaLoginCompletionService;
+import io.duno.server.security.MfaPasswordChallengeService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Authenticated self-service MFA enrollment endpoints. */
+/** MFA enrollment and two-stage login endpoints. */
 @RestController
 @RequestMapping("/api/v1/security/mfa")
 public class MfaController {
     private final MfaEnrollmentService enrollment;
-    public MfaController(MfaEnrollmentService enrollment) { this.enrollment = enrollment; }
+    private final MfaPasswordChallengeService passwordChallenge;
+    private final MfaLoginCompletionService loginCompletion;
+
+    public MfaController(MfaEnrollmentService enrollment,
+                         MfaPasswordChallengeService passwordChallenge,
+                         MfaLoginCompletionService loginCompletion) {
+        this.enrollment = enrollment;
+        this.passwordChallenge = passwordChallenge;
+        this.loginCompletion = loginCompletion;
+    }
+
+    @PostMapping("/login/challenge")
+    public ApiResponse<Void> beginLogin(@Valid @RequestBody PasswordRequest body,
+                                        HttpServletRequest request, HttpServletResponse response) {
+        passwordChallenge.begin(body.username(), body.password(), request, response);
+        return ApiResponse.ok(null, traceId(request));
+    }
+
+    @PostMapping("/login/complete")
+    public ResponseEntity<ApiResponse<Void>> completeLogin(@Valid @RequestBody ConfirmRequest body,
+                                                            HttpServletRequest request,
+                                                            HttpServletResponse response) {
+        if (!loginCompletion.complete(request, response, body.code())) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.failure(
+                    "MFA_VERIFICATION_FAILED", "验证码无效，请重试", traceId(request)));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(null, traceId(request)));
+    }
 
     @PostMapping("/enrollment")
     public ApiResponse<MfaEnrollmentService.Enrollment> begin(Authentication authentication, HttpServletRequest request) {
@@ -31,7 +65,12 @@ public class MfaController {
         return ApiResponse.ok(null, traceId(request));
     }
 
-    public record ConfirmRequest(@NotBlank @Pattern(regexp = "[0-9]{6}") String code) { }
+    public record PasswordRequest(
+            @NotBlank @Size(max = 120) String username,
+            @NotBlank @Size(max = 256) String password) { }
+
+    public record ConfirmRequest(@NotBlank @Pattern(regexp = "[0-9]{6}|[A-Za-z0-9_-]{32}") String code) { }
+
     private static String traceId(HttpServletRequest request) {
         Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
         return value instanceof String id ? id : "unknown";

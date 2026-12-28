@@ -2,6 +2,7 @@ package io.duno.server.security;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -25,7 +26,11 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/actuator/health", "/actuator/health/**",
                                 "/api/v1/identity/users/activate", "/api/v1/security/csrf").permitAll()
-                        // A password-authenticated session is not sufficient for application access.
+                        // These endpoints are public only to reach the password/MFA challenge handlers.
+                        // The handlers enforce credentials and the MFA_CHALLENGE session themselves.
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/security/mfa/login/challenge",
+                                "/api/v1/security/mfa/login/complete").permitAll()
                         .anyRequest().hasAuthority(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY))
                 .formLogin(form -> form.permitAll())
                 .logout(logout -> logout.permitAll())
