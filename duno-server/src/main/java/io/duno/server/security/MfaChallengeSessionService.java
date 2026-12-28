@@ -3,6 +3,7 @@ package io.duno.server.security;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -11,6 +12,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.Serializable;
 import java.time.Instant;
@@ -27,18 +29,37 @@ public class MfaChallengeSessionService {
     public static final String AUTHORITY = "MFA_CHALLENGE";
     private static final int CHALLENGE_TTL_SECONDS = 5 * 60;
 
+    private final JdbcTemplate jdbc;
     private final SecurityContextRepository contextRepository;
 
-    public MfaChallengeSessionService(SecurityContextRepository contextRepository) {
+    public MfaChallengeSessionService(JdbcTemplate jdbc, SecurityContextRepository contextRepository) {
+        this.jdbc = jdbc;
         this.contextRepository = contextRepository;
     }
 
+    @Transactional
     public void begin(HttpServletRequest request, HttpServletResponse response, long userId, String username) {
         if (userId < 1 || username == null || username.isBlank()) {
             throw new IllegalArgumentException("A valid MFA account is required");
         }
 
-        // Destroy any pre-authentication session before creating the restricted session.
+        Instant expiresAt = Instant.now().plusSeconds(CHALLENGE_TTL_SECONDS);
+        String challengeId = UUID.randomUUID().toString();
+
+        // Keep only a short history so expired challenges do not accumulate forever.
+        jdbc.update("""
+                DELETE FROM duno_mfa_login_challenge
+                 WHERE expires_at <= CURRENT_TIMESTAMP - INTERVAL '1 day'
+                """);
+        int inserted = jdbc.update("""
+                INSERT INTO duno_mfa_login_challenge (challenge_id, user_id, expires_at)
+                VALUES (?, ?, ?)
+                """, UUID.fromString(challengeId), userId, java.sql.Timestamp.from(expiresAt));
+        if (inserted != 1) {
+            throw new IllegalStateException("Unable to create MFA login challenge");
+        }
+
+        // Destroy any pre-authentication session only after the challenge is persisted.
         HttpSession previous = request.getSession(false);
         if (previous != null) {
             previous.invalidate();
@@ -47,8 +68,7 @@ public class MfaChallengeSessionService {
         session.setMaxInactiveInterval(CHALLENGE_TTL_SECONDS);
 
         ChallengePrincipal principal = new ChallengePrincipal(
-                userId, username, UUID.randomUUID().toString(),
-                Instant.now().plusSeconds(CHALLENGE_TTL_SECONDS).toEpochMilli());
+                userId, username, challengeId, expiresAt.toEpochMilli());
         session.setAttribute(SESSION_ATTRIBUTE, principal);
 
         SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -64,6 +84,10 @@ public class MfaChallengeSessionService {
      * session both contain the same unexpired challenge principal.
      */
     public long requireChallengeUserId(HttpServletRequest request) {
+        return requireChallenge(request).userId();
+    }
+
+    public ChallengePrincipal requireChallenge(HttpServletRequest request) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication.getAuthorities().size() != 1
@@ -82,8 +106,6 @@ public class MfaChallengeSessionService {
         }
         if (!principal.equals(stored) || principal.expiresAtEpochMillis() <= Instant.now().toEpochMilli()) {
             SecurityContextHolder.clearContext();
-            // A concurrent request may have completed MFA and promoted this same
-            // session. Reject stale challenge state without invalidating full authentication.
             try {
                 if (session != null && !hasFullAuthentication(session)) {
                     session.invalidate();
@@ -93,7 +115,7 @@ public class MfaChallengeSessionService {
             }
             throw new MfaChallengeRequiredException();
         }
-        return principal.userId();
+        return principal;
     }
 
     private boolean hasFullAuthentication(HttpSession session) {

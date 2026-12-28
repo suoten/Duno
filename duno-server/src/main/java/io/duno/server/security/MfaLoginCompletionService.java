@@ -20,6 +20,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Promotes a valid MFA challenge to a full application authentication.
@@ -89,10 +90,32 @@ public class MfaLoginCompletionService {
 
     private boolean completeLocked(
             HttpServletRequest request, HttpServletResponse response, HttpSession session, String code) {
-        long userId = challengeSessions.requireChallengeUserId(request);
+        MfaChallengeSessionService.ChallengePrincipal challenge = challengeSessions.requireChallenge(request);
+        long userId = challenge.userId();
+        UUID challengeId;
+        try {
+            challengeId = UUID.fromString(challenge.challengeId());
+        } catch (IllegalArgumentException malformed) {
+            throw new MfaChallengeRequiredException();
+        }
 
-        // Lock the account row before consuming a factor. This serializes completion
-        // across application instances, not just threads sharing one HttpSession.
+        // The challenge row is the cross-instance one-time claim. A concurrent
+        // completion for this same challenge waits here and sees completed_at after commit.
+        List<Integer> challengeRows = jdbc.query("""
+                SELECT 1
+                  FROM duno_mfa_login_challenge
+                 WHERE challenge_id = ?
+                   AND user_id = ?
+                   AND expires_at > CURRENT_TIMESTAMP
+                   AND completed_at IS NULL
+                 FOR UPDATE
+                """, (rs, rowNum) -> rs.getInt(1), challengeId, userId);
+        if (challengeRows.size() != 1) {
+            throw new MfaChallengeRequiredException();
+        }
+
+        // Lock account state as well, so disable/lock/MFA changes and role updates
+        // cannot race factor consumption or the authority snapshot.
         List<Account> accounts = jdbc.query("""
                 SELECT id, username
                   FROM duno_user
@@ -108,9 +131,9 @@ public class MfaLoginCompletionService {
             return false;
         }
 
-        // A different request may have completed MFA while this transaction waited
-        // for the database lock. Re-read the session challenge before consuming a factor.
-        if (challengeSessions.requireChallengeUserId(request) != userId) {
+        // The session may have been promoted while this request waited for either row lock.
+        MfaChallengeSessionService.ChallengePrincipal current = challengeSessions.requireChallenge(request);
+        if (current.userId() != userId || !current.challengeId().equals(challenge.challengeId())) {
             throw new MfaChallengeRequiredException();
         }
         if (!challenges.verify(userId, code)) {
@@ -138,6 +161,20 @@ public class MfaLoginCompletionService {
             challengeSessions.clear(request);
             rollbackAcceptedFactor();
             return false;
+        }
+
+        // Consume the challenge in the same transaction as factor consumption and login promotion.
+        int challengeCompleted = jdbc.update("""
+                UPDATE duno_mfa_login_challenge
+                   SET completed_at = CURRENT_TIMESTAMP
+                 WHERE challenge_id = ?
+                   AND user_id = ?
+                   AND completed_at IS NULL
+                   AND expires_at > CURRENT_TIMESTAMP
+                """, challengeId, userId);
+        if (challengeCompleted != 1) {
+            rollbackAcceptedFactor();
+            throw new MfaChallengeRequiredException();
         }
 
         // Reset the MFA challenge throttle only after the account passes the
