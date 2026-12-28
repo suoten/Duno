@@ -389,7 +389,7 @@ public class DataModelDraftService {
                     boolean draftCurrent = "DRAFT".equals(status)
                             && version == targetVersion && publishedVersion == fromRelease;
                     boolean approvalValid = isMigrationApprovalUsable(
-                            decision, rs.getString("plan_snapshot),
+                            decision, rs.getString("plan_snapshot"),
                             digest, expiresAt, status, version, targetVersion,
                             publishedVersion, fromRelease, now)
                             && digest.equals(approvalHash);
