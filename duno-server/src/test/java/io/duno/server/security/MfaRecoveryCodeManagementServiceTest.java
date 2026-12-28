@@ -85,6 +85,13 @@ class MfaRecoveryCodeManagementServiceTest {
     }
 
     @Test
+    void authenticatorResetRunsInsideOneTransaction() throws Exception {
+        assertNotNull(MfaRecoveryCodeManagementService.class
+                .getMethod("resetAuthenticator", String.class, String.class)
+                .getAnnotation(Transactional.class));
+    }
+
+    @Test
     void rotationRunsInsideOneTransaction() throws Exception {
         assertNotNull(MfaRecoveryCodeManagementService.class
                 .getMethod("rotate", String.class, String.class)

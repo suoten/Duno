@@ -482,6 +482,16 @@ async function beginMfaEnrollment() {
   }
 }
 
+async function copyMfaSecret() {
+  if (!mfaSecret.value) return
+  try {
+    await navigator.clipboard.writeText(mfaSecret.value)
+    mfaMessage.value = '绑定密钥已复制，请只粘贴到可信的认证器应用中。'
+  } catch {
+    mfaError.value = '复制失败，请检查浏览器剪贴板权限。'
+  }
+}
+
 async function confirmMfaEnrollment() {
   if (mfaBusy.value) return
   const code = mfaConfirmCode.value.trim()
@@ -1301,18 +1311,18 @@ watch(securityTab, (tab) => {
               <template v-else-if="mfaStatus.enabled">
                 <p class="mfa-guidance">此账号已启用多因素认证。登录时需要密码和认证器动态验证码；恢复码只能使用一次。轮换恢复码需要再次验证当前动态验证码或一枚未使用的恢复码。</p>
                 <div class="mfa-actions">
-                  <button class="secondary-button" type="button" @click="recoveryRotateOpen = !recoveryRotateOpen">{{ recoveryRotateOpen ? '取消轮换' : '轮换恢复码' }}</button>
-                  <button class="secondary-button" type="button" @click="mfaResetOpen = !mfaResetOpen">{{ mfaResetOpen ? '取消重置' : '更换或丢失认证器' }}</button>
+                  <button class="secondary-button" type="button" @click="recoveryRotateOpen = !recoveryRotateOpen; mfaResetOpen = false">{{ recoveryRotateOpen ? '取消轮换' : '轮换恢复码' }}</button>
+                  <button class="secondary-button" type="button" @click="mfaResetOpen = !mfaResetOpen; recoveryRotateOpen = false">{{ mfaResetOpen ? '取消重置' : '更换或丢失认证器' }}</button>
                 </div>
                 <form v-if="mfaResetOpen" class="mfa-inline-form" @submit.prevent="resetMfaAuthenticator">
                   <label>当前动态验证码或未使用恢复码<input v-model="mfaResetCode" maxlength="32" autocomplete="one-time-code" placeholder="6位验证码或32位恢复码" required></label>
                   <button class="primary-button" type="submit" :disabled="mfaBusy">{{ mfaBusy ? '正在重置…' : '验证并重新绑定认证器' }}</button>
-                  <p class="form-hint">重置会撤销旧认证器和全部旧恢复码。验证成功后请立即绑定新认证器并重新启用 MFA。</p>
+                  <p class="form-hint">请使用尚未在登录中使用过的动态验证码，或一枚未使用恢复码。重置会撤销旧认证器和全部旧恢复码；验证成功后请立即绑定新认证器并重新启用 MFA。</p>
                 </form>
                 <form v-if="recoveryRotateOpen" class="mfa-inline-form" @submit.prevent="rotateRecoveryCodes">
                   <label>当前动态验证码或未使用恢复码<input v-model="recoveryRotateCode" maxlength="32" autocomplete="one-time-code" placeholder="6位验证码或32位恢复码" required></label>
                   <button class="primary-button" type="submit" :disabled="mfaBusy">{{ mfaBusy ? '正在轮换…' : '验证并轮换恢复码' }}</button>
-                  <p class="form-hint">轮换成功后，旧恢复码立即全部失效，新恢复码只展示一次。</p>
+                  <p class="form-hint">请使用尚未在登录中使用过的动态验证码，或一枚未使用恢复码。轮换成功后，旧恢复码立即全部失效，新恢复码只展示一次。</p>
                 </form>
               </template>
               <template v-else-if="mfaStatus.confirmed">
@@ -1336,6 +1346,8 @@ watch(securityTab, (tab) => {
               <h3>添加 Duno 认证器</h3>
               <p>在认证器应用中新增账户，手动输入以下密钥；随后输入应用生成的当前6位验证码完成绑定。</p>
               <div class="mfa-secret-value">{{ mfaSecret }}</div>
+              <button class="secondary-button" type="button" @click="copyMfaSecret">复制绑定密钥</button>
+              <p v-if="mfaStatus?.pendingExpiresAt" class="form-hint">当前绑定密钥有效期至 {{ new Date(mfaStatus.pendingExpiresAt).toLocaleString() }}。</p>
               <details class="mfa-uri-details"><summary>查看完整配置 URI</summary><code>{{ mfaProvisioningUri }}</code></details>
               <form class="mfa-inline-form" @submit.prevent="confirmMfaEnrollment">
                 <label>认证器动态验证码<input v-model="mfaConfirmCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required></label>
