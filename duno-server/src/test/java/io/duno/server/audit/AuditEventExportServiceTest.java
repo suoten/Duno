@@ -76,8 +76,7 @@ class AuditEventExportServiceTest {
 
         assertThrows(IllegalArgumentException.class,
                 () -> service.exportCsv(null, null, null, null, null));
-        verify(jdbc).query(anyString(), any(RowMapper.class), argThat(args ->
-                args.length == 11 && Integer.valueOf(AuditEventExportService.MAX_EXPORT_ROWS + 1)
-                        .equals(args[10])));
+        verify(jdbc).query(anyString(), any(RowMapper.class),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(10001));
     }
 }
