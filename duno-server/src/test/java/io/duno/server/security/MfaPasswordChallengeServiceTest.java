@@ -103,6 +103,49 @@ class MfaPasswordChallengeServiceTest {
     }
 
     @Test
+    void inactiveAccountStillPerformsPasswordHashVerificationButCannotStartChallenge() throws Exception {
+        stubAccount(91L, "alice", "encoded", "SUSPENDED", true, new Timestamp(1L), null);
+        when(passwords.matches("correct", "encoded")).thenReturn(true);
+
+        assertThrows(MfaAuthenticationException.class,
+                () -> service.begin("alice", "correct", mock(jakarta.servlet.http.HttpServletRequest.class),
+                        mock(jakarta.servlet.http.HttpServletResponse.class)));
+
+        verify(passwords).matches("correct", "encoded");
+        verifyNoInteractions(sessions);
+        verify(jdbc, never()).update(anyString(), (Object[]) any());
+    }
+
+    @Test
+    void mfaAccountWithoutConfirmedFactorCannotStartChallenge() throws Exception {
+        stubAccount(91L, "alice", "encoded", "ACTIVE", true, null, null);
+        when(passwords.matches("correct", "encoded")).thenReturn(true);
+
+        assertThrows(MfaAuthenticationException.class,
+                () -> service.begin("alice", "correct", mock(jakarta.servlet.http.HttpServletRequest.class),
+                        mock(jakarta.servlet.http.HttpServletResponse.class)));
+
+        verify(passwords).matches("correct", "encoded");
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
+    void passwordFailureCounterUsesAtomicFiveFailureFifteenMinuteLockout() throws Exception {
+        stubAccount(91L, "alice", "encoded", "ACTIVE", true, new Timestamp(1L), null);
+        when(passwords.matches("wrong", "encoded")).thenReturn(false);
+
+        assertThrows(MfaAuthenticationException.class,
+                () -> service.begin("alice", "wrong", mock(jakarta.servlet.http.HttpServletRequest.class),
+                        mock(jakarta.servlet.http.HttpServletResponse.class)));
+
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), eq("alice"));
+        assertTrue(sql.getValue().contains("failed_login_count + 1 >= 5"));
+        assertTrue(sql.getValue().contains("INTERVAL '15 minutes'"));
+        assertTrue(sql.getValue().contains("locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP"));
+    }
+
+    @Test
     void validMfaPasswordCreatesOnlyRestrictedChallengeSession() throws Exception {
         stubAccount(91L, "alice", "encoded", "ACTIVE", true, new Timestamp(1L), null);
         when(passwords.matches("correct", "encoded")).thenReturn(true);
