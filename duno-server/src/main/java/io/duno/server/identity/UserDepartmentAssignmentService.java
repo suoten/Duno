@@ -34,6 +34,11 @@ public class UserDepartmentAssignmentService {
             throw new UserNotFoundException(userId);
         }
         if (currentDepartmentId != null && currentDepartmentId == departmentId) return false;
+        Integer assignedPositions = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM duno_user_position WHERE user_id = ?", Integer.class, userId);
+        if (assignedPositions != null && assignedPositions > 0) {
+            throw new IdentityAccessDeniedException("用户仍有岗位任职，请先撤销现有岗位后再调整部门");
+        }
         try {
             String departmentStatus = jdbc.queryForObject(
                     "SELECT status FROM duno_department WHERE id = ? FOR UPDATE", String.class, departmentId);
