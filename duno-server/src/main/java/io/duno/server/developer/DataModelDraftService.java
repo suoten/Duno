@@ -252,7 +252,9 @@ public class DataModelDraftService {
                 """, (rs, rowNum) -> new ModelRelease(
                 rs.getInt("release_number"), rs.getInt("source_model_version"),
                 rs.getString("table_name"), rs.getString("sql_sha256"),
-                rs.getString("snapshot"), rs.getTimestamp("released_at").toInstant()),
+                rs.getString("snapshot"), rs.getTimestamp("released_at").toInstant(),
+                verifyReleaseSnapshot(rs.getString("table_name"), rs.getString("sql_sha256"),
+                        rs.getString("snapshot"))),
                 modelId, releaseNumber, currentVersion, tableName, digest,
                 detail.model().modelCode(), detail.model().modelName(), detail.model().description(),
                 tableName, sql, modelId, actor);
