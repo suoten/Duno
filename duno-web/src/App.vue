@@ -183,7 +183,7 @@ async function disablePosition(position: Position) {
 }
 
 
-type Role = { roleCode: string; roleName: string; privileged: boolean; permissionCount: number }
+type Role = { roleCode: string; roleName: string; privileged: boolean; status: 'ACTIVE' | 'DISABLED'; permissionCount: number }
 type Permission = { permissionCode: string; permissionName: string; resourceCode: string; actionCode: string; description: string }
 type RoleDetail = { role: Role; permissions: Permission[] }
 const roles = ref<Role[]>([])
@@ -260,6 +260,41 @@ async function changeRolePermission(permission: Permission, grant: boolean) {
     await loadRoles()
   } catch (cause) {
     roleError.value = cause instanceof Error ? cause.message : `${verb}权限失败，请稍后重试。`
+  } finally {
+    roleSaving.value = false
+  }
+}
+async function changeRoleStatus(role: Role) {
+  if (role.privileged || roleSaving.value) return
+  const nextStatus = role.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'
+  const action = nextStatus === 'DISABLED' ? '停用' : '启用'
+  const warning = nextStatus === 'DISABLED'
+    ? '停用后，该角色的权限将立即失效，且不能再分配给用户。已有角色分配仍可撤销。'
+    : '启用后，已分配该角色的用户将重新获得对应权限。'
+  if (!window.confirm(`确定${action}角色“${role.roleName}”吗？${warning}`)) return
+  roleSaving.value = true
+  roleError.value = ''
+  roleMessage.value = ''
+  try {
+    const csrfResponse = await fetch('/api/v1/security/csrf', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    if (!csrfResponse.ok) throw new Error('无法取得安全校验令牌，请刷新页面后重试。')
+    const csrf = await csrfResponse.json() as { headerName: string; token: string }
+    const response = await fetch(`/api/v1/security/roles/${encodeURIComponent(role.roleCode)}/status`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
+      body: JSON.stringify({ status: nextStatus }),
+    })
+    const body = await response.json() as ApiEnvelope<{ changed: boolean }>
+    if (!response.ok || !body.success) throw new Error(body.message || `${action}角色失败（HTTP ${response.status}）`)
+    await loadRoles()
+    roleMessage.value = body.data.changed
+      ? `已${action}角色“${role.roleName}”，状态变更已写入安全审计。`
+      : '角色状态没有变化，无需重复操作。'
+  } catch (cause) {
+    roleError.value = cause instanceof Error ? cause.message : `${action}角色失败，请稍后重试。`
   } finally {
     roleSaving.value = false
   }
@@ -861,7 +896,7 @@ watch(activeSection, (section) => {
               <button v-for="role in roles" :key="role.roleCode" class="role-item" :class="{ selected: selectedRole?.role.roleCode === role.roleCode }" type="button" @click="loadRoleDetail(role.roleCode)">
                 <span class="role-symbol">{{ role.privileged ? '盾' : '职' }}</span>
                 <span class="role-copy"><strong>{{ role.roleName }}</strong><small>{{ role.roleCode }}</small></span>
-                <span class="role-count">{{ role.permissionCount }} 项</span>
+                <span class="role-count">{{ role.permissionCount }} 项 · {{ role.status === 'ACTIVE' ? '已启用' : '已停用' }}</span>
               </button>
               <div v-if="!roleLoading && roles.length === 0" class="role-empty">暂无可查看角色</div>
             </section>
@@ -870,7 +905,8 @@ watch(activeSection, (section) => {
                 <div class="permission-heading">
                   <div><span class="detail-kicker">ROLE PERMISSIONS</span><h2>{{ selectedRole.role.roleName }}</h2><p>{{ selectedRole.role.roleCode }} · {{ selectedRole.permissions.length }} 项已授权</p></div>
                   <span v-if="selectedRole.role.privileged" class="protected-label">三员保护角色</span>
-                  <span v-else class="editable-label">普通角色</span>
+                  <span v-else class="editable-label">{{ selectedRole.role.status === 'ACTIVE' ? '普通角色 · 已启用' : '普通角色 · 已停用' }}</span>
+                  <button v-if="!selectedRole.role.privileged" class="permission-action" type="button" :disabled="roleSaving" @click="changeRoleStatus(selectedRole.role)">{{ roleSaving ? '处理中…' : selectedRole.role.status === 'ACTIVE' ? '停用角色' : '启用角色' }}</button>
                 </div>
                 <div v-if="roleMessage" class="action-success" role="status">{{ roleMessage }}</div>
                 <div v-if="selectedRole.role.privileged" class="protected-note">该角色属于三员分立体系。为避免职责冲突，不能在普通角色工作台中修改其权限。</div>
