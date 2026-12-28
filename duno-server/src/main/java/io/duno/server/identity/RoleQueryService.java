@@ -34,6 +34,44 @@ public class RoleQueryService {
                 rs.getLong("permission_count")));
     }
 
+    @Transactional(readOnly = true)
+    public RoleDetail getRole(String roleCode) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Security.ROLE_READ);
+        if (roleCode == null || roleCode.isBlank()) {
+            throw new IllegalArgumentException("角色编码不能为空");
+        }
+        List<PermissionSummary> permissions = jdbc.query("""
+                SELECT p.permission_code, p.permission_name, p.resource_code,
+                       p.action_code, p.description
+                  FROM duno_role r
+                  JOIN duno_role_permission rp ON rp.role_id = r.id
+                  JOIN duno_permission p ON p.id = rp.permission_id
+                 WHERE r.role_code = ?
+                 ORDER BY p.resource_code, p.action_code, p.permission_code
+                """, (rs, rowNum) -> new PermissionSummary(
+                rs.getString("permission_code"), rs.getString("permission_name"),
+                rs.getString("resource_code"), rs.getString("action_code"),
+                rs.getString("description")), roleCode);
+        List<RoleSummary> roles = jdbc.query("""
+                SELECT role_code, role_name, privileged_sod,
+                       (SELECT COUNT(*) FROM duno_role_permission rp WHERE rp.role_id = duno_role.id) AS permission_count
+                  FROM duno_role WHERE role_code = ?
+                """, (rs, rowNum) -> new RoleSummary(rs.getString("role_code"),
+                rs.getString("role_name"), rs.getBoolean("privileged_sod"),
+                rs.getLong("permission_count")), roleCode);
+        if (roles.isEmpty()) {
+            throw new IllegalArgumentException("角色不存在");
+        }
+        return new RoleDetail(roles.get(0), permissions);
+    }
+
+    public record PermissionSummary(String permissionCode, String permissionName,
+                                    String resourceCode, String actionCode, String description) {
+    }
+
+    public record RoleDetail(RoleSummary role, List<PermissionSummary> permissions) {
+    }
+
     public record RoleSummary(String roleCode, String roleName,
                                boolean privileged, long permissionCount) {
     }
