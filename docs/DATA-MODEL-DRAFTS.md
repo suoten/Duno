@@ -83,3 +83,12 @@ Backup artifact records are append-only. The manifest cannot be edited after reg
 | POST | /api/v1/developer/backup-artifacts/{artifactId}/restore-rehearsals | developer.model.manage | Record a PASS, FAIL or INCOMPLETE operator-reported rehearsal with an evidence reference |
 
 A rehearsal can only reference an artifact whose manifest has an ATTESTED metadata match, and the rehearsal recorder must differ from the backup attester. PostgreSQL enforces both rules and makes rehearsal records append-only. These records are operator reports, not proof of a platform-executed restore: Duno does not yet connect to backup storage or launch an isolated restore environment. Evidence references are retained for later integration with a storage/evidence provider.
+
+
+## Platform-side local backup verification
+
+| Method | Endpoint | Permission | Purpose |
+| --- | --- | --- | --- |
+| POST | /api/v1/developer/backup-artifacts/{id}/verify | developer.model.manage | Read a local backup object and independently calculate SHA-256 and byte size |
+
+Configure `DUNO_BACKUP_LOCAL_STORAGE_ROOT` to an existing dedicated directory. Only `local://` references are accepted by this verifier. It resolves the target under the configured root, rejects traversal and symlinks resolving outside that root, opens the resolved file without following a final symlink, streams the bytes to SHA-256, and records MATCH, MISMATCH or UNAVAILABLE as an immutable verification event. This platform verification is separate from the earlier operator attestation and does not imply restoreability. Object-store adapters and automated restore execution remain future work.

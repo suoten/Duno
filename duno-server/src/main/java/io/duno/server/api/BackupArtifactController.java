@@ -2,6 +2,7 @@ package io.duno.server.api;
 
 import io.duno.core.api.ApiResponse;
 import io.duno.server.developer.BackupArtifactService;
+import io.duno.server.developer.BackupArtifactVerificationService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -17,9 +18,11 @@ import java.util.List;
 @RequestMapping("/api/v1/developer/backup-artifacts")
 public class BackupArtifactController {
     private final BackupArtifactService backups;
+    private final BackupArtifactVerificationService verification;
 
-    public BackupArtifactController(BackupArtifactService backups) {
+    public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification) {
         this.backups = backups;
+        this.verification = verification;
     }
 
     @GetMapping
@@ -41,6 +44,12 @@ public class BackupArtifactController {
             HttpServletRequest request) {
         return ApiResponse.ok(backups.attest(artifactId, body.observedSha256(),
                 body.observedSizeBytes()), traceId(request));
+    }
+
+    @PostMapping("/{artifactId}/verify")
+    public ApiResponse<BackupArtifactVerificationService.Verification> verify(
+            @PathVariable long artifactId, HttpServletRequest request) {
+        return ApiResponse.ok(verification.verify(artifactId), traceId(request));
     }
 
     private static String traceId(HttpServletRequest request) {
