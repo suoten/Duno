@@ -24,8 +24,13 @@ record AuditCheckpoint(long chainPosition, String headHash, Instant createdAt) {
     static AuditCheckpoint parse(String text) {
         if (text == null || text.isBlank()) throw new IllegalArgumentException("CHECKPOINT_EMPTY");
         Map<String, String> fields = new LinkedHashMap<>();
-        for (String line : text.split("\\R")) {
-            if (line.isBlank()) throw new IllegalArgumentException("CHECKPOINT_BLANK_LINE");
+        String[] lines = text.split("\\R", -1);
+        for (int index = 0; index < lines.length; index++) {
+            String line = lines[index];
+            if (line.isBlank()) {
+                if (index == lines.length - 1) continue;
+                throw new IllegalArgumentException("CHECKPOINT_BLANK_LINE");
+            }
             int separator = line.indexOf('=');
             if (separator <= 0 || separator == line.length() - 1) {
                 throw new IllegalArgumentException("CHECKPOINT_MALFORMED_FIELD");
