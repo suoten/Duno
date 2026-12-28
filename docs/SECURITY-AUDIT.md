@@ -24,6 +24,6 @@ The default audit_admin role receives both read and export permissions from the 
 
 ## Integrity verification
 
-GET /api/v1/audit/chain/verify checks sequence positions, previous hashes and recalculated event hashes. It reports the first invalid position without allowing event mutation. Verification requires audit.event.read.
+GET /api/v1/audit/chain/verify checks sequence positions, previous hashes and recalculated event hashes. It reports the first invalid position without allowing event mutation. Verification requires the separate audit.chain.verify permission.
 
 Audit search, export and verification are read-only operations. They do not modify or delete source audit events.
