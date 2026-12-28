@@ -9,6 +9,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.stereotype.Service;
 
 import java.io.Serializable;
@@ -75,12 +76,25 @@ public class MfaChallengeSessionService {
         Object stored = session == null ? null : session.getAttribute(SESSION_ATTRIBUTE);
         if (!principal.equals(stored) || principal.expiresAtEpochMillis() <= Instant.now().toEpochMilli()) {
             SecurityContextHolder.clearContext();
-            if (session != null) {
+            // A concurrent request may have completed MFA and promoted this same
+            // session while this request was waiting on the session monitor. Reject
+            // its stale challenge context, but never invalidate the now-full session.
+            if (session != null && !hasFullAuthentication(session)) {
                 session.invalidate();
             }
             throw new MfaChallengeRequiredException();
         }
         return principal.userId();
+    }
+
+    private boolean hasFullAuthentication(HttpSession session) {
+        Object value = session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        if (!(value instanceof SecurityContext context) || context.getAuthentication() == null) {
+            return false;
+        }
+        return context.getAuthentication().getAuthorities().stream()
+                .anyMatch(authority -> DunoUserDetailsService.MFA_COMPLETE_AUTHORITY
+                        .equals(authority.getAuthority()));
     }
 
     /** Clears the restricted context; callers must establish a fresh full authentication separately. */

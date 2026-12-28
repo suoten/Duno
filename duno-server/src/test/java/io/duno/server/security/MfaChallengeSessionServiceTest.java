@@ -102,6 +102,26 @@ class MfaChallengeSessionServiceTest {
     }
 
     @Test
+    void staleChallengeRequestCannotInvalidateSessionAlreadyPromotedByConcurrentRequest() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        service.begin(request, new MockHttpServletResponse(), 42L, "alice");
+        MockHttpSession session = (MockHttpSession) request.getSession(false);
+
+        SecurityContext fullContext = SecurityContextHolder.createEmptyContext();
+        fullContext.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                org.springframework.security.core.userdetails.User.withUsername("alice").password("").authorities(
+                        DunoUserDetailsService.MFA_COMPLETE_AUTHORITY).build(),
+                null,
+                java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                        DunoUserDetailsService.MFA_COMPLETE_AUTHORITY))));
+        session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, fullContext);
+        session.removeAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
+
+        assertThrows(MfaChallengeRequiredException.class, () -> service.requireChallengeUserId(request));
+        assertFalse(session.isInvalid());
+    }
+
+    @Test
     void rejectsExpiredChallengeAndInvalidatesSession() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         service.begin(request, new MockHttpServletResponse(), 42L, "alice");
