@@ -29,6 +29,20 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void invalidArgumentsReturnBadRequestWithTraceId() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE, "trace-invalid");
+
+        var response = handler.handleBadRequest(new IllegalArgumentException("页码不能小于0"), request);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("INVALID_ARGUMENT", response.getBody().code());
+        assertEquals("页码不能小于0", response.getBody().message());
+        assertEquals("trace-invalid", response.getBody().traceId());
+    }
+
+    @Test
     void missingTraceAttributeUsesUnknownFallback() {
         HttpServletRequest request = new MockHttpServletRequest();
 
