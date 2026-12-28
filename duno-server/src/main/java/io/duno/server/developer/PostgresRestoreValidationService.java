@@ -25,19 +25,21 @@ public class PostgresRestoreValidationService {
             "duno_security_event", "duno_backup_artifact", "duno_backup_verification",
             "duno_backup_archive_inspection", "duno_backup_restore_execution", "duno_restore_rehearsal");
 
-    private static final List<String> BUSINESS_INTEGRITY_QUERIES = List.of(
-            "SELECT count(*) FROM public.duno_department child LEFT JOIN public.duno_department parent ON parent.id = child.parent_id WHERE child.parent_id IS NOT NULL AND parent.id IS NULL",
-            "SELECT count(*) FROM public.duno_user u LEFT JOIN public.duno_department d ON d.id = u.department_id WHERE u.department_id IS NOT NULL AND d.id IS NULL",
-            "SELECT count(*) FROM public.duno_user_role ur LEFT JOIN public.duno_user u ON u.id = ur.user_id LEFT JOIN public.duno_role r ON r.id = ur.role_id LEFT JOIN public.duno_user a ON a.id = ur.assigned_by WHERE u.id IS NULL OR r.id IS NULL OR (ur.assigned_by IS NOT NULL AND a.id IS NULL)",
-            "SELECT count(*) FROM public.duno_role_permission rp LEFT JOIN public.duno_role r ON r.id = rp.role_id LEFT JOIN public.duno_permission p ON p.id = rp.permission_id LEFT JOIN public.duno_user g ON g.id = rp.granted_by WHERE r.id IS NULL OR p.id IS NULL OR (rp.granted_by IS NOT NULL AND g.id IS NULL)",
-            "SELECT count(*) FROM public.duno_position p LEFT JOIN public.duno_department d ON d.id = p.department_id WHERE d.id IS NULL",
-            "SELECT count(*) FROM public.duno_user_position up LEFT JOIN public.duno_user u ON u.id = up.user_id LEFT JOIN public.duno_position p ON p.id = up.position_id LEFT JOIN public.duno_user a ON a.id = up.assigned_by WHERE u.id IS NULL OR p.id IS NULL OR (up.assigned_by IS NOT NULL AND a.id IS NULL)",
-            "SELECT count(*) FROM public.duno_security_event e LEFT JOIN public.duno_user actor ON actor.id = e.actor_user_id LEFT JOIN public.duno_user subject ON subject.id = e.subject_user_id WHERE (e.actor_user_id IS NOT NULL AND actor.id IS NULL) OR (e.subject_user_id IS NOT NULL AND subject.id IS NULL)",
-            "SELECT count(*) FROM public.duno_backup_artifact a LEFT JOIN public.duno_user creator ON creator.id = a.created_by LEFT JOIN public.duno_user attester ON attester.id = a.attested_by WHERE creator.id IS NULL OR (a.attested_by IS NOT NULL AND attester.id IS NULL)",
-            "SELECT count(*) FROM public.duno_backup_verification v LEFT JOIN public.duno_backup_artifact a ON a.id = v.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = v.verified_by WHERE a.id IS NULL OR u.id IS NULL",
-            "SELECT count(*) FROM public.duno_backup_archive_inspection i LEFT JOIN public.duno_backup_artifact a ON a.id = i.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = i.inspected_by WHERE a.id IS NULL OR u.id IS NULL",
-            "SELECT count(*) FROM public.duno_backup_restore_execution e LEFT JOIN public.duno_backup_artifact a ON a.id = e.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = e.started_by WHERE a.id IS NULL OR u.id IS NULL",
-            "SELECT count(*) FROM public.duno_restore_rehearsal r LEFT JOIN public.duno_backup_artifact a ON a.id = r.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = r.recorded_by WHERE a.id IS NULL OR u.id IS NULL");
+    static final List<IntegrityCheck> BUSINESS_INTEGRITY_CHECKS = List.of(
+            new IntegrityCheck("department_parent", "SELECT count(*) FROM public.duno_department child LEFT JOIN public.duno_department parent ON parent.id = child.parent_id WHERE child.parent_id IS NOT NULL AND parent.id IS NULL"),
+            new IntegrityCheck("user_department", "SELECT count(*) FROM public.duno_user u LEFT JOIN public.duno_department d ON d.id = u.department_id WHERE u.department_id IS NOT NULL AND d.id IS NULL"),
+            new IntegrityCheck("user_role_assignments", "SELECT count(*) FROM public.duno_user_role ur LEFT JOIN public.duno_user u ON u.id = ur.user_id LEFT JOIN public.duno_role r ON r.id = ur.role_id LEFT JOIN public.duno_user a ON a.id = ur.assigned_by WHERE u.id IS NULL OR r.id IS NULL OR (ur.assigned_by IS NOT NULL AND a.id IS NULL)"),
+            new IntegrityCheck("role_permission_grants", "SELECT count(*) FROM public.duno_role_permission rp LEFT JOIN public.duno_role r ON r.id = rp.role_id LEFT JOIN public.duno_permission p ON p.id = rp.permission_id LEFT JOIN public.duno_user g ON g.id = rp.granted_by WHERE r.id IS NULL OR p.id IS NULL OR (rp.granted_by IS NOT NULL AND g.id IS NULL)"),
+            new IntegrityCheck("position_department", "SELECT count(*) FROM public.duno_position p LEFT JOIN public.duno_department d ON d.id = p.department_id WHERE d.id IS NULL"),
+            new IntegrityCheck("user_position_assignments", "SELECT count(*) FROM public.duno_user_position up LEFT JOIN public.duno_user u ON u.id = up.user_id LEFT JOIN public.duno_position p ON p.id = up.position_id LEFT JOIN public.duno_user a ON a.id = up.assigned_by WHERE u.id IS NULL OR p.id IS NULL OR (up.assigned_by IS NOT NULL AND a.id IS NULL)"),
+            new IntegrityCheck("security_event_actors", "SELECT count(*) FROM public.duno_security_event e LEFT JOIN public.duno_user actor ON actor.id = e.actor_user_id LEFT JOIN public.duno_user subject ON subject.id = e.subject_user_id WHERE (e.actor_user_id IS NOT NULL AND actor.id IS NULL) OR (e.subject_user_id IS NOT NULL AND subject.id IS NULL)"),
+            new IntegrityCheck("backup_artifact_owners", "SELECT count(*) FROM public.duno_backup_artifact a LEFT JOIN public.duno_user creator ON creator.id = a.created_by LEFT JOIN public.duno_user attester ON attester.id = a.attested_by WHERE creator.id IS NULL OR (a.attested_by IS NOT NULL AND attester.id IS NULL)"),
+            new IntegrityCheck("backup_verification_owners", "SELECT count(*) FROM public.duno_backup_verification v LEFT JOIN public.duno_backup_artifact a ON a.id = v.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = v.verified_by WHERE a.id IS NULL OR u.id IS NULL"),
+            new IntegrityCheck("archive_inspection_owners", "SELECT count(*) FROM public.duno_backup_archive_inspection i LEFT JOIN public.duno_backup_artifact a ON a.id = i.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = i.inspected_by WHERE a.id IS NULL OR u.id IS NULL"),
+            new IntegrityCheck("restore_execution_owners", "SELECT count(*) FROM public.duno_backup_restore_execution e LEFT JOIN public.duno_backup_artifact a ON a.id = e.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = e.started_by WHERE a.id IS NULL OR u.id IS NULL"),
+            new IntegrityCheck("operator_rehearsal_owners", "SELECT count(*) FROM public.duno_restore_rehearsal r LEFT JOIN public.duno_backup_artifact a ON a.id = r.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = r.recorded_by WHERE a.id IS NULL OR u.id IS NULL"));
+
+    record IntegrityCheck(String name, String sql) { }
 
     private final JdbcTemplate applicationJdbc;
     private final String targetUrl;
@@ -96,13 +98,13 @@ public class PostgresRestoreValidationService {
                     return VerificationResult.failed("恢复目标存在 " + invalidForeignKeys + " 个未验证的外键约束");
                 }
 
-                long businessViolations = 0;
-                for (String query : BUSINESS_INTEGRITY_QUERIES) {
-                    businessViolations += scalarLong(connection, query);
+                List<String> businessFailures = new ArrayList<>();
+                for (IntegrityCheck check : BUSINESS_INTEGRITY_CHECKS) {
+                    long violations = scalarLong(connection, check.sql());
+                    if (violations != 0) businessFailures.add(check.name() + "=" + violations);
                 }
-                if (businessViolations != 0) {
-                    return VerificationResult.failed("恢复目标存在 " + businessViolations
-                            + " 条业务关系异常：包含孤立用户/角色/权限/组织/备份引用");
+                if (!businessFailures.isEmpty()) {
+                    return VerificationResult.failed("恢复目标业务关系检查失败：" + String.join(", ", businessFailures));
                 }
 
                 long auditChainViolations = scalarLong(connection, """

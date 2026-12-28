@@ -21,6 +21,14 @@ class PostgresRestoreValidationServiceTest {
         assertEquals(14, PostgresRestoreValidationService.REQUIRED_TABLES.size());
     }
 
+    @Test void businessIntegrityChecksExposeNamedCategories() {
+        assertEquals(12, PostgresRestoreValidationService.BUSINESS_INTEGRITY_CHECKS.size());
+        assertTrue(PostgresRestoreValidationService.BUSINESS_INTEGRITY_CHECKS.stream()
+                .anyMatch(check -> check.name().equals("role_permission_grants")));
+        assertTrue(PostgresRestoreValidationService.BUSINESS_INTEGRITY_CHECKS.stream()
+                .anyMatch(check -> check.name().equals("operator_rehearsal_owners")));
+    }
+
     @Test void failedVerificationHasNoVerifiedSchemaClaims() {
         var result = PostgresRestoreValidationService.VerificationResult.failed("schema mismatch");
         assertEquals("FAILED", result.status());
