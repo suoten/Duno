@@ -3,6 +3,7 @@ package io.duno.server.api;
 import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.UserQueryService;
 import io.duno.server.identity.UserStatusManagementService;
+import io.duno.server.identity.UserDepartmentAssignmentService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -19,10 +20,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class UserController {
     private final UserQueryService queries;
     private final UserStatusManagementService statusManagement;
+    private final UserDepartmentAssignmentService departmentAssignments;
 
-    public UserController(UserQueryService queries, UserStatusManagementService statusManagement) {
+    public UserController(UserQueryService queries, UserStatusManagementService statusManagement,
+                          UserDepartmentAssignmentService departmentAssignments) {
         this.queries = queries;
         this.statusManagement = statusManagement;
+        this.departmentAssignments = departmentAssignments;
     }
 
     @PatchMapping("/{userId}/status")
@@ -33,6 +37,19 @@ public class UserController {
         Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
         String traceId = value instanceof String id ? id : "unknown";
         return ApiResponse.ok(statusManagement.changeStatus(userId, body.status()), traceId);
+    }
+
+    @PatchMapping("/{userId}/department")
+    public ApiResponse<Boolean> changeDepartment(
+            @PathVariable long userId,
+            @Valid @RequestBody DepartmentChangeRequest body,
+            HttpServletRequest request) {
+        Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
+        String traceId = value instanceof String id ? id : "unknown";
+        return ApiResponse.ok(departmentAssignments.assign(userId, body.departmentId()), traceId);
+    }
+
+    public record DepartmentChangeRequest(@jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Positive Long departmentId) {
     }
 
     public record StatusChangeRequest(@NotBlank String status) {
