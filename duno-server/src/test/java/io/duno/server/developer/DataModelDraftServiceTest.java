@@ -117,8 +117,9 @@ class DataModelDraftServiceTest {
 
         assertThrows(IdentityAccessDeniedException.class, () -> service.recordMigrationPlan(4L));
         verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
-        verify(jdbc, never()).query(contains("SELECT table_name, sql_sha256"), any(org.springframework.jdbc.core.ResultSetExtractor.class), anyLong());
-        verify(jdbc, never()).update(contains("INSERT INTO duno_data_model_migration_record"), any(Object[].class));
+        verify(jdbc).queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                String.class, 4L);
+        verifyNoMoreInteractions(jdbc);
     }
 
     @Test
