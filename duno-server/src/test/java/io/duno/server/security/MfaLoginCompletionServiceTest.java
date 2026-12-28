@@ -68,6 +68,34 @@ class MfaLoginCompletionServiceTest {
     }
 
     @Test
+    void concurrentCompletionIsRejectedUntilFirstTransactionCompletes() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        org.springframework.mock.web.MockHttpSession session = new org.springframework.mock.web.MockHttpSession();
+        when(request.getSession(false)).thenReturn(session);
+        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
+        when(challenges.verify(73L, "123456")).thenReturn(false);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertFalse(service.complete(request, response, "123456"));
+            assertEquals(Boolean.TRUE, session.getAttribute(
+                    MfaLoginCompletionService.class.getName() + ".COMPLETION_IN_PROGRESS"));
+            assertFalse(service.complete(request, response, "654321"));
+            verify(challenges, times(1)).verify(eq(73L), anyString());
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync ->
+                    sync.afterCompletion(org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED));
+            assertNull(session.getAttribute(
+                    MfaLoginCompletionService.class.getName() + ".COMPLETION_IN_PROGRESS"));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
     void recoveryCodeConsumptionAndTotpReplayProtectionJoinCompletionTransaction() throws Exception {
         org.springframework.transaction.annotation.Transactional recovery =
                 MfaRecoveryCodeService.class.getMethod("consume", long.class, String.class)

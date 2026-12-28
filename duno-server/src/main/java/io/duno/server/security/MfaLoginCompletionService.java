@@ -29,6 +29,8 @@ import java.util.List;
 @Service
 public class MfaLoginCompletionService {
     private static final int FALLBACK_SESSION_TTL_SECONDS = 30 * 60;
+    private static final String COMPLETION_IN_PROGRESS_ATTRIBUTE =
+            MfaLoginCompletionService.class.getName() + ".COMPLETION_IN_PROGRESS";
 
     private final JdbcTemplate jdbc;
     private final MfaChallengeSessionService challengeSessions;
@@ -58,7 +60,36 @@ public class MfaLoginCompletionService {
         }
 
         synchronized (session) {
-            long userId = challengeSessions.requireChallengeUserId(request);
+            if (Boolean.TRUE.equals(session.getAttribute(COMPLETION_IN_PROGRESS_ATTRIBUTE))) {
+                return false;
+            }
+            session.setAttribute(COMPLETION_IN_PROGRESS_ATTRIBUTE, Boolean.TRUE);
+            boolean transactionManaged = TransactionSynchronizationManager.isSynchronizationActive();
+            if (transactionManaged) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        try {
+                            session.removeAttribute(COMPLETION_IN_PROGRESS_ATTRIBUTE);
+                        } catch (IllegalStateException invalidated) {
+                            // An ineligible challenge may invalidate the session before completion.
+                        }
+                    }
+                });
+            }
+            try {
+                return completeLocked(request, response, session, code);
+            } finally {
+                if (!transactionManaged) {
+                    session.removeAttribute(COMPLETION_IN_PROGRESS_ATTRIBUTE);
+                }
+            }
+        }
+    }
+
+    private boolean completeLocked(
+            HttpServletRequest request, HttpServletResponse response, HttpSession session, String code) {
+
             if (!isEligibleMfaAccount(userId)) {
                 challengeSessions.clear(request);
                 return false;
@@ -135,7 +166,6 @@ public class MfaLoginCompletionService {
             // backed by rolled-back MFA/login state.
             promoteAfterCommit(request, response, session, principal, authorities);
             return true;
-        }
     }
 
     private void promoteAfterCommit(
