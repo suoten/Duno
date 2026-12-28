@@ -1,0 +1,256 @@
+package io.duno.server.developer;
+
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Manages safe, metadata-only data-model drafts. This service intentionally does not
+ * execute DDL; publishing physical tables will be a separate reviewed capability.
+ */
+@Service
+public class DataModelDraftService {
+    private static final int MAX_FIELDS = 100;
+    private static final Set<String> RESERVED_FIELD_CODES = Set.of(
+            "id", "created_at", "updated_at", "created_by", "updated_by",
+            "deleted_at", "tenant_id", "version");
+
+    private final JdbcTemplate jdbc;
+    private final PermissionAuthorizationService authorization;
+
+    public DataModelDraftService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+        this.jdbc = jdbc;
+        this.authorization = authorization;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ModelSummary> list() {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        return jdbc.query("""
+                SELECT m.id, m.model_code, m.model_name, m.description, m.status,
+                       m.version, COUNT(f.id) AS field_count, m.updated_at
+                  FROM duno_data_model m
+                  LEFT JOIN duno_data_model_field f ON f.model_id = m.id
+                 GROUP BY m.id
+                 ORDER BY m.updated_at DESC, m.id DESC
+                """, (rs, rowNum) -> new ModelSummary(
+                rs.getLong("id"), rs.getString("model_code"), rs.getString("model_name"),
+                rs.getString("description"), rs.getString("status"), rs.getInt("version"),
+                rs.getInt("field_count"), rs.getTimestamp("updated_at").toInstant()));
+    }
+
+    @Transactional(readOnly = true)
+    public ModelDetail get(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
+        ModelSummary model = findSummary(modelId);
+        List<FieldDefinition> fields = jdbc.query("""
+                SELECT field_code, field_name, field_type, required, unique_value, length_limit, sort_order
+                  FROM duno_data_model_field
+                 WHERE model_id = ?
+                 ORDER BY sort_order, id
+                """, (rs, rowNum) -> new FieldDefinition(
+                rs.getString("fieldCode"), rs.getString("fieldName"), rs.getString("fieldType"),
+                rs.getBoolean("required"), rs.getBoolean("uniqueValue"),
+                (Integer) rs.getObject("lengthLimit"), rs.getInt("sortOrder")), modelId);
+        return new ModelDetail(model, fields);
+    }
+
+    @Transactional
+    public long create(String code, String name, String description, List<FieldDefinition> fields) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        validateModel(code, name, description, fields);
+        long actor = actorId();
+        Long id = jdbc.queryForObject("""
+                INSERT INTO duno_data_model
+                    (model_code, model_name, description, created_by, updated_by)
+                VALUES (?, ?, ?, ?, ?)
+                RETURNING id
+                """, Long.class, code, name, normalizeDescription(description), actor, actor);
+        if (id == null) throw new IllegalStateException("数据模型创建失败");
+        replaceFields(id, fields);
+        audit(actor, id, "DATA_MODEL_DRAFT_CREATED");
+        return id;
+    }
+
+    @Transactional
+    public boolean update(long modelId, String name, String description, List<FieldDefinition> fields) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
+        validateModelName(name, description);
+        validateFields(fields);
+        long actor = actorId();
+        String status = lockStatus(modelId);
+        if (!"DRAFT".equals(status)) {
+            throw new IdentityAccessDeniedException("只有草稿状态的数据模型可以编辑");
+        }
+        int changed = jdbc.update("""
+                UPDATE duno_data_model
+                   SET model_name = ?, description = ?, version = version + 1,
+                       updated_by = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND status = 'DRAFT'
+                """, name, normalizeDescription(description), actor, modelId);
+        if (changed != 1) throw new IllegalArgumentException("数据模型不存在或状态已变化");
+        replaceFields(modelId, fields);
+        audit(actor, modelId, "DATA_MODEL_DRAFT_UPDATED");
+        return true;
+    }
+
+    @Transactional
+    public boolean archive(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
+        long actor = actorId();
+        String status = lockStatus(modelId);
+        if ("ARCHIVED".equals(status)) return false;
+        jdbc.update("""
+                UPDATE duno_data_model
+                   SET status = 'ARCHIVED', version = version + 1,
+                       updated_by = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?
+                """, actor, modelId);
+        audit(actor, modelId, "DATA_MODEL_DRAFT_ARCHIVED");
+        return true;
+    }
+
+    private ModelSummary findSummary(long id) {
+        try {
+            return jdbc.queryForObject("""
+                    SELECT m.id, m.model_code, m.model_name, m.description, m.status,
+                           m.version, COUNT(f.id) AS field_count, m.updated_at
+                      FROM duno_data_model m
+                      LEFT JOIN duno_data_model_field f ON f.model_id = m.id
+                     WHERE m.id = ?
+                     GROUP BY m.id
+                    """, (rs, rowNum) -> new ModelSummary(
+                    rs.getLong("id"), rs.getString("model_code"), rs.getString("model_name"),
+                    rs.getString("description"), rs.getString("status"), rs.getInt("version"),
+                    rs.getInt("field_count"), rs.getTimestamp("updated_at").toInstant()), id);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("数据模型不存在");
+        }
+    }
+
+    private String lockStatus(long id) {
+        try {
+            return jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                    String.class, id);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("数据模型不存在");
+        }
+    }
+
+    private void replaceFields(long modelId, List<FieldDefinition> fields) {
+        jdbc.update("DELETE FROM duno_data_model_field WHERE model_id = ?", modelId);
+        for (int index = 0; index < fields.size(); index++) {
+            FieldDefinition field = fields.get(index);
+            jdbc.update("""
+                    INSERT INTO duno_data_model_field
+                        (model_id, field_code, field_name, field_type, required, unique_value, length_limit, sort_order)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """, modelId, field.fieldCode(), field.fieldName(), field.fieldType(),
+                    field.required(), field.uniqueValue(), field.lengthLimit(),
+                    field.sortOrder() < 0 ? index : field.sortOrder());
+        }
+    }
+
+    private void audit(long actor, long subject, String event) {
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES (?, ?, ?, jsonb_build_object('modelId', ?, 'operation', 'metadata'))
+                """, event, actor, subject, subject);
+    }
+
+    private long actorId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth instanceof AnonymousAuthenticationToken || !auth.isAuthenticated()
+                || auth.getName() == null || auth.getName().isBlank() || "anonymousUser".equals(auth.getName())) {
+            throw new IdentityAccessDeniedException("需要有效的登录身份");
+        }
+        try {
+            Long id = jdbc.queryForObject(
+                    "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                    Long.class, auth.getName());
+            if (id == null) throw new IdentityAccessDeniedException("当前操作者账户不可用");
+            return id;
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("当前操作者账户不可用");
+        }
+    }
+
+    private static void validateModel(String code, String name, String description, List<FieldDefinition> fields) {
+        if (code == null || !code.matches("[a-z][a-z0-9_]{1,62}")) {
+            throw new IllegalArgumentException("模型编码必须以小写字母开头，且仅包含小写字母、数字和下划线（2到63位）");
+        }
+        validateModelName(name, description);
+        validateFields(fields);
+    }
+
+    private static void validateModelName(String name, String description) {
+        validateText(name, 128, "模型名称");
+        if (description != null && description.length() > 512) {
+            throw new IllegalArgumentException("模型说明长度不能超过512");
+        }
+    }
+
+    private static void validateFields(List<FieldDefinition> fields) {
+        if (fields == null || fields.size() > MAX_FIELDS) {
+            throw new IllegalArgumentException("字段定义不能为空，且单个模型最多支持100个字段");
+        }
+        Set<String> codes = new HashSet<>();
+        for (FieldDefinition field : fields) {
+            if (field == null || field.fieldCode() == null
+                    || !field.fieldCode().matches("[a-z][a-z0-9_]{0,62}")) {
+                throw new IllegalArgumentException("字段编码必须以小写字母开头，且仅包含小写字母、数字和下划线");
+            }
+            if (RESERVED_FIELD_CODES.contains(field.fieldCode().toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("字段编码 " + field.fieldCode() + " 为系统保留字段");
+            }
+            if (!codes.add(field.fieldCode())) throw new IllegalArgumentException("字段编码不能重复：" + field.fieldCode());
+            validateText(field.fieldName(), 128, "字段名称");
+            FieldType type;
+            try {
+                type = FieldType.valueOf(field.fieldType());
+            } catch (RuntimeException invalid) {
+                throw new IllegalArgumentException("字段类型不受支持：" + field.fieldType());
+            }
+            if (field.lengthLimit() != null) {
+                if (field.lengthLimit() < 1 || field.lengthLimit() > 4000
+                        || (type != FieldType.STRING && type != FieldType.TEXT)) {
+                    throw new IllegalArgumentException("长度限制仅适用于字符串或文本字段，范围为1到4000");
+                }
+            }
+            if (field.sortOrder() < 0) throw new IllegalArgumentException("字段排序值不能小于0");
+        }
+    }
+
+    private static void validateText(String value, int max, String label) {
+        if (value == null || value.isBlank() || value.length() > max || !value.equals(value.trim())) {
+            throw new IllegalArgumentException(label + "不能为空、不能有首尾空格且长度不能超过" + max);
+        }
+    }
+
+    private static String normalizeDescription(String value) {
+        return value == null ? "" : value;
+    }
+
+    public enum FieldType { STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, DATETIME }
+
+    public record ModelSummary(long id, String modelCode, String modelName, String description,
+                               String status, int version, int fieldCount, java.time.Instant updatedAt) { }
+    public record ModelDetail(ModelSummary model, List<FieldDefinition> fields) { }
+    public record FieldDefinition(String fieldCode, String fieldName, String fieldType,
+                                  boolean required, boolean uniqueValue, Integer lengthLimit, int sortOrder) { }
+}

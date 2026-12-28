@@ -33,6 +33,14 @@ public final class PermissionCodes {
         }
     }
 
+    public static final class Developer {
+        public static final String MODEL_READ = "developer.model.read";
+        public static final String MODEL_MANAGE = "developer.model.manage";
+
+        private Developer() {
+        }
+    }
+
     public static final class Audit {
         public static final String EVENT_READ = "audit.event.read";
         public static final String EVENT_EXPORT = "audit.event.export";

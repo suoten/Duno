@@ -1,0 +1,85 @@
+package io.duno.server.api;
+
+import io.duno.core.api.ApiResponse;
+import io.duno.server.developer.DataModelDraftService;
+import io.duno.server.developer.DataModelDraftService.FieldDefinition;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@Validated
+@RequestMapping("/api/v1/developer/models")
+public class DataModelController {
+    private final DataModelDraftService models;
+
+    public DataModelController(DataModelDraftService models) {
+        this.models = models;
+    }
+
+    @GetMapping
+    public ApiResponse<List<DataModelDraftService.ModelSummary>> list(HttpServletRequest request) {
+        return ApiResponse.ok(models.list(), traceId(request));
+    }
+
+    @GetMapping("/{modelId}")
+    public ApiResponse<DataModelDraftService.ModelDetail> get(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.get(modelId), traceId(request));
+    }
+
+    @PostMapping
+    public ApiResponse<Long> create(@Valid @RequestBody ModelDraftRequest body, HttpServletRequest request) {
+        long id = models.create(body.modelCode(), body.modelName(), body.description(), body.fields());
+        return ApiResponse.ok(id, traceId(request));
+    }
+
+    @PutMapping("/{modelId}")
+    public ApiResponse<Boolean> update(@PathVariable long modelId,
+            @Valid @RequestBody ModelUpdateRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(models.update(modelId, body.modelName(), body.description(), body.fields()),
+                traceId(request));
+    }
+
+    @DeleteMapping("/{modelId}")
+    public ApiResponse<Boolean> archive(@PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.archive(modelId), traceId(request));
+    }
+
+    private static String traceId(HttpServletRequest request) {
+        Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
+        return value instanceof String id ? id : "unknown";
+    }
+
+    public record ModelDraftRequest(
+            @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{1,62}") String modelCode,
+            @NotBlank @Size(max = 128) String modelName,
+            @Size(max = 512) String description,
+            @NotNull @Size(max = 100) List<@Valid FieldRequest> fields) { }
+
+    public record ModelUpdateRequest(
+            @NotBlank @Size(max = 128) String modelName,
+            @Size(max = 512) String description,
+            @NotNull @Size(max = 100) List<@Valid FieldRequest> fields) { }
+
+    public record FieldRequest(
+            @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{0,62}") String fieldCode,
+            @NotBlank @Size(max = 128) String fieldName,
+            @NotBlank @Size(max = 16) String fieldType,
+            boolean required,
+            boolean uniqueValue,
+            Integer lengthLimit,
+            int sortOrder) {
+        FieldDefinition toDefinition() {
+            return new FieldDefinition(fieldCode, fieldName, fieldType, required,
+                    uniqueValue, lengthLimit, sortOrder);
+        }
+    }
+}
