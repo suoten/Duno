@@ -119,7 +119,7 @@ public final class AuditVerifyCli {
         return value;
     }
 
-    private static boolean hasUnknownOrDuplicateOptions(String[] args) {
+    static boolean hasUnknownOrDuplicateOptions(String[] args) {
         if (args.length != 2 || !"--url".equals(args[0]) || args[1].startsWith("--")) {
             return true;
         }
