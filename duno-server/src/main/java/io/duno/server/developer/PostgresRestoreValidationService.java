@@ -38,7 +38,7 @@ public class PostgresRestoreValidationService {
         this.targetPassword = targetPassword;
     }
 
-    public VerificationResult verify() {
+    public VerificationResult verify(String applicationName) {
         try {
             String expectedVersion = applicationJdbc.queryForObject("""
                     SELECT version FROM flyway_schema_history
@@ -54,6 +54,7 @@ public class PostgresRestoreValidationService {
             properties.setProperty("password", targetPassword);
             properties.setProperty("connectTimeout", "15");
             properties.setProperty("socketTimeout", "30");
+            properties.setProperty("ApplicationName", applicationName);
             try (Connection connection = DriverManager.getConnection(targetUrl, properties)) {
                 connection.setReadOnly(true);
                 String actualVersion = latestSuccessfulVersion(connection);
