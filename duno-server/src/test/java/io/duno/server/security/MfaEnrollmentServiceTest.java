@@ -20,28 +20,31 @@ class MfaEnrollmentServiceTest {
     private final MfaEnrollmentService service = new MfaEnrollmentService(jdbc, totp, encryption, clock);
 
     @Test
-    void beginStoresEncryptedSeedAndReturnsTenMinuteExpiry() {
+    void beginStoresEncryptedPendingSeedAndReturnsTenMinuteExpiry() {
         when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
                 .thenReturn(account(12L, false, null, null, null));
         when(encryption.encrypt(anyString())).thenReturn("v1.encrypted");
-        when(jdbc.update(contains("SET mfa_secret_ciphertext"), eq("v1.encrypted"), any(java.sql.Timestamp.class), eq(12L))).thenReturn(1);
+        when(jdbc.update(contains("SET mfa_pending_secret_ciphertext"), eq("v1.encrypted"),
+                any(java.sql.Timestamp.class), eq(12L))).thenReturn(1);
 
         MfaEnrollmentService.Enrollment result = service.begin("alice");
         assertTrue(result.secret().matches("[A-Z2-7]{32}"));
         assertTrue(result.provisioningUri().startsWith("otpauth://totp/Duno:alice?"));
         assertEquals(clock.instant().plusSeconds(600), result.expiresAt());
-        verify(jdbc).update(contains("SET mfa_secret_ciphertext"), eq("v1.encrypted"), any(java.sql.Timestamp.class), eq(12L));
+        verify(jdbc).update(contains("SET mfa_pending_secret_ciphertext"), eq("v1.encrypted"),
+                any(java.sql.Timestamp.class), eq(12L));
     }
 
     @Test
-    void confirmRecordsMatchedStepAndLeavesMfaDisabledUntilLoginChallengeExists() {
+    void confirmMovesPendingSecretToActiveColumnAndLeavesMfaDisabled() {
         String secret = totp.generateSecret();
         String ciphertext = "v1.pending";
         String code = totp.codeAt(secret, clock.instant(), 6);
         when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
                 .thenReturn(account(12L, false, null, ciphertext, clock.instant().plusSeconds(600)));
         when(encryption.decrypt(ciphertext)).thenReturn(secret);
-        when(jdbc.update(contains("SET mfa_confirmed_at"), anyLong(), eq(12L), eq(ciphertext))).thenReturn(1);
+        when(jdbc.update(contains("SET mfa_secret_ciphertext = mfa_pending_secret_ciphertext"),
+                anyLong(), eq(12L), eq(ciphertext))).thenReturn(1);
 
         assertDoesNotThrow(() -> service.confirm("alice", code));
         verify(jdbc).update(contains("mfa_enabled = FALSE"), anyLong(), eq(12L), eq(ciphertext));
@@ -56,7 +59,8 @@ class MfaEnrollmentServiceTest {
 
         assertThrows(IllegalStateException.class, () -> service.confirm("alice", "123456"));
         verify(encryption, never()).decrypt(anyString());
-        verify(jdbc, never()).update(contains("SET mfa_confirmed_at"), anyLong(), anyLong(), anyString());
+        verify(jdbc, never()).update(contains("SET mfa_secret_ciphertext = mfa_pending_secret_ciphertext"),
+                anyLong(), anyLong(), anyString());
     }
 
     @Test
@@ -66,7 +70,8 @@ class MfaEnrollmentServiceTest {
                 .thenReturn(account(12L, false, null, ciphertext, clock.instant().plusSeconds(600)));
         when(encryption.decrypt(ciphertext)).thenReturn(totp.generateSecret());
         assertThrows(IllegalArgumentException.class, () -> service.confirm("alice", "000000"));
-        verify(jdbc, never()).update(contains("SET mfa_confirmed_at"), anyLong(), anyLong(), anyString());
+        verify(jdbc, never()).update(contains("SET mfa_secret_ciphertext = mfa_pending_secret_ciphertext"),
+                anyLong(), anyLong(), anyString());
     }
 
     @Test
