@@ -4,6 +4,10 @@ import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
@@ -63,6 +67,28 @@ class DataModelDraftServiceTest {
                         new DataModelDraftService.FieldDefinition("age", "年龄", "INTEGER",
                                 false, false, 10, 0))));
         verifyNoInteractions(jdbc);
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void rejectsStaleDraftVersionBeforeChangingModelOrFields() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("model_admin", "n/a",
+                        List.of(new SimpleGrantedAuthority("MFA_COMPLETE"))));
+        when(jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                Long.class, "model_admin")).thenReturn(9L);
+        when(jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                String.class, 4L)).thenReturn("DRAFT");
+        when(jdbc.queryForObject("SELECT version FROM duno_data_model WHERE id = ?",
+                Integer.class, 4L)).thenReturn(3);
+
+        assertThrows(DataModelVersionConflictException.class,
+                () -> service.update(4L, 2, "客户档案", "", List.of()));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
     }
 
     @Test
