@@ -779,5 +779,4 @@ watch(activeSection, (section) => {
       </section>
     </main>
   </div>
-  </div>
 </template>
