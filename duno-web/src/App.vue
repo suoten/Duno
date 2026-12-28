@@ -33,6 +33,11 @@ const loading = ref(false)
 const loaded = ref(false)
 const error = ref('')
 const traceId = ref('')
+const selectedUser = ref<User | null>(null)
+const detailLoading = ref(false)
+const mutationLoading = ref(false)
+const detailError = ref('')
+const actionMessage = ref('')
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 async function loadUsers() {
@@ -79,6 +84,66 @@ function changePage(next: number) {
   page.value = next
   void loadUsers()
 }
+async function openUser(user: User) {
+  selectedUser.value = null
+  detailError.value = ''
+  actionMessage.value = ''
+  detailLoading.value = true
+  try {
+    const response = await fetch(`/api/v1/identity/users/${user.id}`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<User>
+    if (!response.ok || !body.success) throw new Error(body.message || (response.status === 403 ? '没有查看该用户详情的权限。' : '用户详情读取失败。'))
+    selectedUser.value = body.data
+  } catch (cause) {
+    detailError.value = cause instanceof Error ? cause.message : '暂时无法读取用户详情。'
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+async function changeUserStatus() {
+  if (!selectedUser.value || mutationLoading.value) return
+  const targetStatus = selectedUser.value.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'
+  const action = targetStatus === 'DISABLED' ? '停用' : '启用'
+  if (!window.confirm(`确定要${action}用户“${selectedUser.value.username}”吗？`)) return
+  mutationLoading.value = true
+  actionMessage.value = ''
+  detailError.value = ''
+  try {
+    const csrfResponse = await fetch('/api/v1/security/csrf', {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+    if (!csrfResponse.ok) throw new Error('无法取得安全校验令牌，请刷新页面后重试。')
+    const csrf = await csrfResponse.json() as { headerName: string; token: string }
+    const response = await fetch(`/api/v1/identity/users/${selectedUser.value.id}/status`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        [csrf.headerName]: csrf.token,
+      },
+      body: JSON.stringify({ status: targetStatus }),
+    })
+    const body = await response.json() as ApiEnvelope<boolean>
+    if (!response.ok || !body.success) {
+      if (response.status === 403) throw new Error('操作被拒绝：请确认账号拥有用户管理权限，且安全校验令牌有效。')
+      throw new Error(body.message || `${action}失败（HTTP ${response.status}）`)
+    }
+    selectedUser.value = { ...selectedUser.value, status: targetStatus }
+    actionMessage.value = body.data ? `用户已${action}，变更已记录审计。` : `用户状态未变化，无需重复操作。`
+    await loadUsers()
+  } catch (cause) {
+    detailError.value = cause instanceof Error ? cause.message : `${action}失败，请稍后重试。`
+  } finally {
+    mutationLoading.value = false
+  }
+}
+
 function statusLabel(value: string) {
   return ({ ACTIVE: '正常', DISABLED: '已停用', LOCKED: '已锁定', PENDING: '待启用' } as Record<string, string>)[value] ?? value
 }
@@ -161,7 +226,7 @@ watch(activeSection, (section) => {
                 <thead><tr><th>用户</th><th>所属部门</th><th>角色</th><th>账号状态</th><th>最近登录</th></tr></thead>
                 <tbody>
                   <tr v-for="user in users" :key="user.id">
-                    <td><div class="user-cell"><span class="user-avatar">{{ (user.displayName || user.username).slice(0, 1).toUpperCase() }}</span><span><strong>{{ user.displayName || '未设置姓名' }}</strong><small>{{ user.username }} · #{{ user.id }}</small></span></div></td>
+                    <td><button class="user-open" type="button" @click="openUser(user)"><span class="user-avatar">{{ (user.displayName || user.username).slice(0, 1).toUpperCase() }}</span><span><strong>{{ user.displayName || '未设置姓名' }}</strong><small>{{ user.username }} · #{{ user.id }}</small></span></button></td>
                     <td>{{ user.departmentName || '未分配部门' }}</td>
                     <td><div class="tag-list"><span v-for="role in user.roleCodes" :key="role" class="tag">{{ role }}</span><span v-if="!user.roleCodes.length" class="muted">未分配</span></div></td>
                     <td><span class="user-status" :class="user.status.toLowerCase()">{{ statusLabel(user.status) }}</span></td>
@@ -174,7 +239,20 @@ watch(activeSection, (section) => {
             </div>
             <div class="pagination"><span>第 {{ page + 1 }} / {{ pageCount }} 页</span><div><button type="button" :disabled="page === 0 || loading" @click="changePage(page - 1)">上一页</button><button type="button" :disabled="page + 1 >= pageCount || loading" @click="changePage(page + 1)">下一页</button></div></div>
           </div>
-          <p class="security-note">访问受服务端权限控制。若账号缺少“用户读取”权限，系统会拒绝请求；前端不会绕过权限校验。</p>
+          <p class="security-note">点击用户姓名查看详情。账号启停操作由服务端权限控制，并写入安全审计记录。</p>
+          <div v-if="detailLoading || detailError || selectedUser" class="detail-backdrop" @click.self="selectedUser = null; detailError = ''">
+            <section class="detail-panel" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+              <div class="detail-header"><div><span class="detail-kicker">USER PROFILE</span><h2 id="detail-title">用户详情</h2></div><button class="close-button" type="button" aria-label="关闭" @click="selectedUser = null; detailError = ''">×</button></div>
+              <div v-if="detailLoading" class="detail-loading">正在读取用户信息…</div>
+              <div v-else-if="detailError" class="detail-error" role="alert">{{ detailError }}</div>
+              <template v-else-if="selectedUser">
+                <div class="detail-identity"><span class="detail-avatar">{{ (selectedUser.displayName || selectedUser.username).slice(0, 1).toUpperCase() }}</span><div><strong>{{ selectedUser.displayName || '未设置姓名' }}</strong><small>{{ selectedUser.username }} · #{{ selectedUser.id }}</small></div><span class="user-status" :class="selectedUser.status.toLowerCase()">{{ statusLabel(selectedUser.status) }}</span></div>
+                <div class="detail-grid"><div><span>所属部门</span><strong>{{ selectedUser.departmentName || '未分配部门' }}</strong></div><div><span>最近登录</span><strong>{{ formatDate(selectedUser.lastLoginAt) }}</strong></div><div><span>角色</span><strong>{{ selectedUser.roleCodes.join('、') || '未分配' }}</strong></div><div><span>岗位</span><strong>{{ selectedUser.positionCodes.join('、') || '未分配' }}</strong></div></div>
+                <div v-if="actionMessage" class="action-success" role="status">{{ actionMessage }}</div>
+                <div class="detail-footer"><span>状态变更将由服务端校验并记录审计</span><button v-if="selectedUser.status === 'ACTIVE' || selectedUser.status === 'DISABLED'" class="danger-button" :class="{ enable: selectedUser.status === 'DISABLED' }" type="button" :disabled="mutationLoading" @click="changeUserStatus">{{ mutationLoading ? '处理中…' : selectedUser.status === 'ACTIVE' ? '停用账号' : '启用账号' }}</button><span v-else class="muted">该状态暂不支持在此处直接切换</span></div>
+              </template>
+            </section>
+          </div>
         </template>
 
         <div v-else class="placeholder-card">
