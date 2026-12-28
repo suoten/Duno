@@ -229,3 +229,17 @@ td strong { color: #3b4d63; font-size: 11px; font-weight: 650; }
 .assignment-chip button:hover { color: #ad6259; }
 .assignment-chip button:disabled { opacity: .45; cursor: wait; }
 @media (max-width: 420px) { .assignment-title { align-items: flex-start; flex-direction: column; } .assignment-title span { text-align: left; } }
+
+
+/* User lifecycle forms */
+.toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.create-user-panel { max-width: 520px; }
+.user-create-form { display: grid; gap: 13px; padding: 18px 22px 22px; }
+.user-create-form label, .profile-edit-row label { display: grid; gap: 6px; color: #687b90; font-size: 11px; font-weight: 600; }
+.user-create-form input, .user-create-form select, .profile-edit-row input { width: 100%; box-sizing: border-box; padding: 10px 11px; border: 1px solid #dce3eb; border-radius: 7px; outline: none; background: #fff; color: #354a61; font: inherit; font-size: 12px; }
+.user-create-form input:focus, .user-create-form select:focus, .profile-edit-row input:focus { border-color: #7c9fc4; box-shadow: 0 0 0 3px #eaf1f8; }
+.form-hint { margin: 0; color: #8a98a8; font-size: 10px; line-height: 1.6; }
+.form-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; padding-top: 5px; }
+.profile-edit-row { display: flex; align-items: flex-end; gap: 9px; padding: 12px 0; border-bottom: 1px solid #edf1f5; }
+.profile-edit-row label { flex: 1; min-width: 0; }
+@media (max-width: 480px) { .profile-edit-row { align-items: stretch; flex-direction: column; } .toolbar-actions { width: 100%; } }
