@@ -68,7 +68,38 @@ class MfaLoginCompletionServiceTest {
     }
 
     @Test
-    void concurrentCompletionIsRejectedUntilFirstTransactionCompletes() {
+    void concurrentCompletionFromSeparateRequestsIsRejectedUntilTransactionCompletes() {
+        HttpServletRequest firstRequest = mock(HttpServletRequest.class);
+        HttpServletRequest secondRequest = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        org.springframework.mock.web.MockHttpSession session = new org.springframework.mock.web.MockHttpSession();
+        when(firstRequest.getSession(false)).thenReturn(session);
+        when(secondRequest.getSession(false)).thenReturn(session);
+        when(sessions.requireChallengeUserId(firstRequest)).thenReturn(73L);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
+        when(challenges.verify(73L, "123456")).thenReturn(false);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertFalse(service.complete(firstRequest, response, "123456"));
+            assertEquals(Boolean.TRUE, session.getAttribute(
+                    MfaLoginCompletionService.class.getName() + ".COMPLETION_IN_PROGRESS"));
+            assertFalse(service.complete(secondRequest, response, "654321"));
+            verify(challenges, times(1)).verify(eq(73L), anyString());
+            verify(sessions, never()).requireChallengeUserId(secondRequest);
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync ->
+                    sync.afterCompletion(org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED));
+            assertNull(session.getAttribute(
+                    MfaLoginCompletionService.class.getName() + ".COMPLETION_IN_PROGRESS"));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void completionMarkerIsClearedAfterTransactionRollback() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpServletResponse response = mock(HttpServletResponse.class);
         org.springframework.mock.web.MockHttpSession session = new org.springframework.mock.web.MockHttpSession();
@@ -82,13 +113,13 @@ class MfaLoginCompletionServiceTest {
             assertFalse(service.complete(request, response, "123456"));
             assertEquals(Boolean.TRUE, session.getAttribute(
                     MfaLoginCompletionService.class.getName() + ".COMPLETION_IN_PROGRESS"));
-            assertFalse(service.complete(request, response, "654321"));
-            verify(challenges, times(1)).verify(eq(73L), anyString());
 
             TransactionSynchronizationManager.getSynchronizations().forEach(sync ->
-                    sync.afterCompletion(org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED));
+                    sync.afterCompletion(org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK));
             assertNull(session.getAttribute(
                     MfaLoginCompletionService.class.getName() + ".COMPLETION_IN_PROGRESS"));
+            verify(request, never()).changeSessionId();
+            verify(repository, never()).saveContext(any(), any(), any());
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
             SecurityContextHolder.clearContext();
