@@ -946,7 +946,7 @@ watch(activeSection, (section) => {
               <tbody>
                 <tr v-for="event in auditEvents" :key="event.id">
                   <td class="date-cell">{{ formatDate(event.occurredAt) }}</td>
-                  <td><strong>{{ event.eventType }}</strong><small class="muted">#{{ event.id }}</small></td>
+                  <td><button class="text-button audit-event-filter" type="button" :aria-label="`按事件类型筛选 ${event.eventType}`" @click="auditEventType = event.eventType; loadAuditEvents(true)">{{ event.eventType }}</button><small class="muted">#{{ event.id }}</small></td>
                   <td>{{ event.actorDisplayName || event.actorUsername || (event.actorUserId ? `用户 #${event.actorUserId}` : '系统 / 匿名操作') }}</td>
                   <td>{{ event.subjectDisplayName || event.subjectUsername || (event.subjectUserId ? `用户 #${event.subjectUserId}` : '—') }}</td>
                   <td><details class="audit-detail"><summary>查看详情</summary><pre>{{ formatAuditDetail(event.detailJson) }}</pre></details></td>
@@ -957,7 +957,7 @@ watch(activeSection, (section) => {
             </table></div>
             <div class="pagination"><span>第 {{ auditPage + 1 }} / {{ auditPageCount }} 页</span><div><button type="button" :disabled="auditPage === 0 || auditLoading" @click="auditPage--; loadAuditEvents()">上一页</button><button type="button" :disabled="auditPage + 1 >= auditPageCount || auditLoading" @click="auditPage++; loadAuditEvents()">下一页</button></div></div>
           </div>
-          <p class="security-note">此处为只读检索界面，不提供审计记录修改或删除操作。防篡改哈希链与独立核验能力仍在建设中。</p>
+          <p class="security-note">此处为只读检索界面，不提供审计记录修改或删除操作。审计哈希链支持独立完整性核验；筛选结果按发生时间倒序排列。</p>
         </template>
         <div v-else class="placeholder-card">
           <span class="placeholder-icon">◇</span><h2>{{ title }}模块正在建设</h2>
