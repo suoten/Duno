@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -106,8 +107,11 @@ public class PostgresRestoreValidationService {
     }
 
     private static boolean tableExists(Connection connection, String table) throws SQLException {
-        try (var rows = connection.getMetaData().getTables(null, "public", table, new String[]{"TABLE"})) {
-            return rows.next();
+        try (PreparedStatement statement = connection.prepareStatement("SELECT to_regclass(?) IS NOT NULL")) {
+            statement.setString(1, "public." + table);
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next() && rows.getBoolean(1);
+            }
         }
     }
 
