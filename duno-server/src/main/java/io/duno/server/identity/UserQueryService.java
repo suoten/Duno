@@ -40,10 +40,10 @@ public class UserQueryService {
             throw new IllegalArgumentException("用户状态长度不能超过20");
         }
         String filter = """
-                WHERE (? IS NULL OR u.username ILIKE '%' || ? || '%'
+                WHERE (CAST(? AS varchar) IS NULL OR u.username ILIKE '%' || ? || '%'
                        OR u.display_name ILIKE '%' || ? || '%')
-                  AND (? IS NULL OR u.status = ?)
-                  AND (? IS NULL OR u.department_id = ?)
+                  AND (CAST(? AS varchar) IS NULL OR u.status = ?)
+                  AND (CAST(? AS bigint) IS NULL OR u.department_id = ?)
                 """;
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM duno_user u " + filter,
                 Long.class, normalizedKeyword, normalizedKeyword, normalizedKeyword,
