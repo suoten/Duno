@@ -32,9 +32,9 @@ public class UserManagementService {
                 || !initialPassword.equals(initialPassword.trim())) {
             throw new IllegalArgumentException("初始密码长度必须为12到128位，且不能包含首尾空格");
         }
+        if (departmentId != null && departmentId < 1) throw new IllegalArgumentException("部门ID必须大于0");
         long actorId = actorId();
         if (departmentId != null) {
-            if (departmentId < 1) throw new IllegalArgumentException("部门ID必须大于0");
             Integer active = jdbc.queryForObject(
                     "SELECT COUNT(*) FROM duno_department WHERE id = ? AND status = 'ACTIVE'",
                     Integer.class, departmentId);
