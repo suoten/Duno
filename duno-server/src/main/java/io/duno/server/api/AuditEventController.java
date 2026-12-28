@@ -48,6 +48,8 @@ public class AuditEventController {
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"duno-audit-events.csv\"")
                 .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store, max-age=0")
+                .header(HttpHeaders.PRAGMA, "no-cache")
                 .body(csv);
     }
 
