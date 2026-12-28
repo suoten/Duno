@@ -276,6 +276,7 @@ async function openUser(user: User) {
   actionMessage.value = ''
   roleToAssign.value = ''
   positionToAssign.value = ''
+  departmentToAssign.value = ''
   if (!roleCatalogLoaded.value) void loadRoles()
   if (!organizationLoaded.value) void loadOrganization()
   detailLoading.value = true
@@ -306,6 +307,37 @@ async function refreshSelectedUser() {
   if (!response.ok || !body.success) throw new Error(body.message || '刷新用户详情失败。')
   selectedUser.value = body.data
 }
+
+const departmentToAssign = ref('')
+async function changeUserDepartment() {
+  const user = selectedUser.value
+  const departmentId = Number(departmentToAssign.value)
+  if (!user || !Number.isSafeInteger(departmentId) || departmentId < 1 || assignmentLoading.value) return
+  const target = departments.value.find(item => item.id === departmentId && item.status === 'ACTIVE')
+  if (!target) { detailError.value = '请选择有效的启用部门。'; return }
+  if (!window.confirm(`确定将用户“${user.username}”调整到部门“${target.departmentName}”吗？现有岗位可能因部门归属不匹配而无法继续使用。`)) return
+  assignmentLoading.value = true
+  actionMessage.value = ''
+  detailError.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch(`/api/v1/identity/users/${user.id}/department`, {
+      method: 'PATCH', credentials: 'same-origin', headers, body: JSON.stringify({ departmentId }),
+    })
+    const body = await response.json() as ApiEnvelope<boolean>
+    if (!response.ok || !body.success) throw new Error(body.message || `部门调整失败（HTTP ${response.status}）`)
+    actionMessage.value = body.data ? '部门已调整，变更已记录安全审计。' : '用户已属于该部门，无需重复调整。'
+    await refreshSelectedUser()
+    await loadUsers()
+    await loadOrganization()
+    departmentToAssign.value = ''
+  } catch (cause) {
+    detailError.value = cause instanceof Error ? cause.message : '部门调整失败，请稍后重试。'
+  } finally {
+    assignmentLoading.value = false
+  }
+}
+
 async function changeUserAssignment(kind: 'roles' | 'positions', assign: boolean) {
   const user = selectedUser.value
   if (!user || assignmentLoading.value) return
@@ -486,6 +518,16 @@ watch(activeSection, (section) => {
                 <div class="detail-identity"><span class="detail-avatar">{{ (selectedUser.displayName || selectedUser.username).slice(0, 1).toUpperCase() }}</span><div><strong>{{ selectedUser.displayName || '未设置姓名' }}</strong><small>{{ selectedUser.username }} · #{{ selectedUser.id }}</small></div><span class="user-status" :class="selectedUser.status.toLowerCase()">{{ statusLabel(selectedUser.status) }}</span></div>
                 <div class="detail-grid"><div><span>所属部门</span><strong>{{ selectedUser.departmentName || '未分配部门' }}</strong></div><div><span>最近登录</span><strong>{{ formatDate(selectedUser.lastLoginAt) }}</strong></div><div><span>角色</span><strong>{{ selectedUser.roleCodes.join('、') || '未分配' }}</strong></div><div><span>岗位</span><strong>{{ selectedUser.positionCodes.join('、') || '未分配' }}</strong></div></div>
 
+                <div class="assignment-section">
+                  <div class="assignment-title"><strong>部门调整</strong><span>仅可调整到启用部门，变更会触发策略版本更新</span></div>
+                  <div class="assignment-controls">
+                    <select v-model="departmentToAssign" aria-label="选择用户所属部门">
+                      <option value="">选择目标部门…</option>
+                      <option v-for="department in departments.filter(item => item.status === 'ACTIVE' && item.id !== selectedUser.departmentId)" :key="department.id" :value="String(department.id)">{{ department.departmentName }}（{{ department.departmentCode }}）</option>
+                    </select>
+                    <button class="permission-action grant" type="button" :disabled="!departmentToAssign || assignmentLoading" @click="changeUserDepartment">调整</button>
+                  </div>
+                </div>
                 <div class="assignment-section">
                   <div class="assignment-title"><strong>角色分配</strong><span>普通角色可多选，三员角色由服务端禁止分配</span></div>
                   <div class="assignment-controls">
