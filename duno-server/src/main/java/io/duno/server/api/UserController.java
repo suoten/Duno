@@ -5,6 +5,7 @@ import io.duno.server.identity.UserQueryService;
 import io.duno.server.identity.UserStatusManagementService;
 import io.duno.server.identity.UserDepartmentAssignmentService;
 import io.duno.server.identity.UserManagementService;
+import io.duno.server.identity.UserLoginLockRecoveryService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -24,13 +25,16 @@ public class UserController {
     private final UserStatusManagementService statusManagement;
     private final UserDepartmentAssignmentService departmentAssignments;
     private final UserManagementService management;
+    private final UserLoginLockRecoveryService lockRecovery;
 
     public UserController(UserQueryService queries, UserStatusManagementService statusManagement,
-                          UserDepartmentAssignmentService departmentAssignments, UserManagementService management) {
+                          UserDepartmentAssignmentService departmentAssignments, UserManagementService management,
+                          UserLoginLockRecoveryService lockRecovery) {
         this.queries = queries;
         this.statusManagement = statusManagement;
         this.departmentAssignments = departmentAssignments;
         this.management = management;
+        this.lockRecovery = lockRecovery;
     }
 
     @PostMapping
@@ -62,6 +66,11 @@ public class UserController {
     private static String traceId(HttpServletRequest request) {
         Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
         return value instanceof String id ? id : "unknown";
+    }
+
+    @PostMapping("/{userId}/unlock")
+    public ApiResponse<Boolean> unlockLogin(@PathVariable long userId, HttpServletRequest request) {
+        return ApiResponse.ok(lockRecovery.unlock(userId), traceId(request));
     }
 
     @PatchMapping("/{userId}/status")
