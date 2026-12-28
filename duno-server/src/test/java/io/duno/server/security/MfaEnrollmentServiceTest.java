@@ -17,8 +17,10 @@ class MfaEnrollmentServiceTest {
     private final TotpService totp = new TotpService();
     private final MfaSecretEncryptionService encryption = mock(MfaSecretEncryptionService.class);
     private final MfaEnrollmentAttemptService attempts = mock(MfaEnrollmentAttemptService.class);
+    private final MfaRecoveryCodeService recoveryCodes = mock(MfaRecoveryCodeService.class);
     private final Clock clock = Clock.fixed(Instant.ofEpochSecond(1_700_000_000L), ZoneOffset.UTC);
-    private final MfaEnrollmentService service = new MfaEnrollmentService(jdbc, totp, encryption, attempts, clock);
+    private final MfaEnrollmentService service =
+            new MfaEnrollmentService(jdbc, totp, encryption, attempts, recoveryCodes, clock);
 
     @Test
     void beginStoresEncryptedPendingSeedAndReturnsTenMinuteExpiry() {
@@ -87,8 +89,73 @@ class MfaEnrollmentServiceTest {
         verify(encryption, never()).encrypt(anyString());
     }
 
+    @Test
+    void statusDistinguishesPendingConfirmedAndEnabledStates() {
+        when(jdbc.queryForObject(contains("WHERE username = ?"), any(RowMapper.class), eq("alice")))
+                .thenReturn(account(12L, false, clock.instant(), "v1.pending", clock.instant().plusSeconds(600)));
+
+        MfaEnrollmentService.MfaStatus status = service.status("alice");
+
+        assertFalse(status.enabled());
+        assertTrue(status.confirmed());
+        assertFalse(status.pending());
+        assertNull(status.pendingExpiresAt());
+    }
+
+    @Test
+    void activationConsumesFreshTotpEnablesMfaAndIssuesRecoveryCodes() {
+        String secret = totp.generateSecret();
+        String ciphertext = "v1.active";
+        String code = totp.codeAt(secret, clock.instant(), 6);
+        var activeAccount = new MfaEnrollmentService.Account(
+                12L, "ACTIVE", false, clock.instant(), ciphertext, null, null);
+        when(jdbc.queryForObject(contains("WHERE username = ?"), any(RowMapper.class), eq("alice")))
+                .thenReturn(activeAccount);
+        when(encryption.decrypt(ciphertext)).thenReturn(secret);
+        when(jdbc.update(contains("SET mfa_enabled = TRUE"), anyLong(), eq(12L), eq(ciphertext), anyLong()))
+                .thenReturn(1);
+        when(recoveryCodes.rotate(12L)).thenReturn(java.util.List.of("A".repeat(32), "B".repeat(32)));
+
+        var result = service.activate("alice", code);
+
+        assertEquals(2, result.size());
+        verify(attempts).reserveAttempt(12L);
+        verify(attempts).recordSuccess(12L);
+        verify(recoveryCodes).rotate(12L);
+        verify(jdbc).update(contains("MFA_ENABLED"), eq(12L), eq(12L));
+    }
+
+    @Test
+    void invalidActivationCodeRecordsFailureWithoutEnablingMfa() {
+        String secret = totp.generateSecret();
+        String ciphertext = "v1.active";
+        String wrongCode = totp.codeAt(secret, clock.instant().minusSeconds(3600), 6);
+        when(jdbc.queryForObject(contains("WHERE username = ?"), any(RowMapper.class), eq("alice")))
+                .thenReturn(new MfaEnrollmentService.Account(
+                        12L, "ACTIVE", false, clock.instant(), ciphertext, null, null));
+        when(encryption.decrypt(ciphertext)).thenReturn(secret);
+
+        assertThrows(IllegalArgumentException.class, () -> service.activate("alice", wrongCode));
+
+        verify(attempts).reserveAttempt(12L);
+        verify(attempts).recordFailure(12L);
+        verify(jdbc, never()).update(contains("SET mfa_enabled = TRUE"),
+                anyLong(), anyLong(), anyString(), anyLong());
+        verifyNoInteractions(recoveryCodes);
+    }
+
+    @Test
+    void cannotStartANewEnrollmentAfterSecretHasBeenConfirmed() {
+        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
+                .thenReturn(account(12L, false, clock.instant(), "v1.pending", clock.instant().plusSeconds(600)));
+
+        assertThrows(IllegalStateException.class, () -> service.begin("alice"));
+
+        verify(encryption, never()).encrypt(anyString());
+    }
+
     private static MfaEnrollmentService.Account account(long id, boolean enabled, Instant confirmedAt,
                                                           String ciphertext, Instant expiresAt) {
-        return new MfaEnrollmentService.Account(id, "ACTIVE", enabled, confirmedAt, ciphertext, expiresAt);
+        return new MfaEnrollmentService.Account(id, "ACTIVE", enabled, confirmedAt, null, ciphertext, expiresAt);
     }
 }
