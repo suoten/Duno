@@ -2,6 +2,8 @@ package io.duno.verify;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class AuditVerifyCliTest {
@@ -18,22 +20,24 @@ class AuditVerifyCliTest {
     }
 
     @Test
-    void acceptsSingleUrlOption() {
-        assertEquals("jdbc:postgresql://localhost:5432/duno",
-                AuditVerifyCli.option(new String[]{"--url", "jdbc:postgresql://localhost:5432/duno"}, "--url"));
+    void parsesUrlAndCheckpointOptions() {
+        var options = AuditVerifyCli.parseOptions(new String[]{"--url", "jdbc:postgresql://localhost/duno",
+                "--checkpoint-out", "/tmp/audit.chk"});
+        assertEquals("jdbc:postgresql://localhost/duno", options.url());
+        assertEquals("/tmp/audit.chk", options.checkpointOut());
+        assertNull(options.checkpoint());
     }
 
     @Test
-    void rejectsMissingOrDuplicateUrlOption() {
-        assertNull(AuditVerifyCli.option(new String[]{"--url"}, "--url"));
-        assertNull(AuditVerifyCli.option(new String[]{"--url", "jdbc:postgresql://localhost/db", "--url",
-                "jdbc:postgresql://localhost/other"}, "--url"));
+    void rejectsUnknownDuplicateMissingAndConflictingOptions() {
+        assertThrows(IllegalArgumentException.class, () -> AuditVerifyCli.parseOptions(new String[]{"--url", "jdbc:postgresql://localhost/db", "--debug", "true"}));
+        assertThrows(IllegalArgumentException.class, () -> AuditVerifyCli.parseOptions(new String[]{"--url", "jdbc:postgresql://localhost/db", "--url", "jdbc:postgresql://localhost/other"}));
+        assertThrows(IllegalArgumentException.class, () -> AuditVerifyCli.parseOptions(new String[]{"--url"}));
+        assertThrows(IllegalArgumentException.class, () -> AuditVerifyCli.parseOptions(new String[]{"--url", "jdbc:postgresql://localhost/db", "--checkpoint-out", "a", "--checkpoint", "b"}));
     }
 
     @Test
-    void rejectsUnknownAndExtraArgumentsBeforeConnecting() {
-        assertTrue(AuditVerifyCli.hasUnknownOrDuplicateOptions(new String[]{"--url", "jdbc:postgresql://localhost/db", "--debug"}));
-        assertTrue(AuditVerifyCli.hasUnknownOrDuplicateOptions(new String[]{"--url", "jdbc:postgresql://localhost/db", "unexpected"}));
-        assertFalse(AuditVerifyCli.hasUnknownOrDuplicateOptions(new String[]{"--url", "jdbc:postgresql://localhost/db"}));
+    void rejectsNonPostgresUrl() {
+        assertThrows(IllegalArgumentException.class, () -> AuditVerifyCli.parseOptions(new String[]{"--url", "jdbc:mysql://localhost/db"}));
     }
 }
