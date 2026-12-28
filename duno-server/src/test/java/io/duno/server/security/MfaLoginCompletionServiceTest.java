@@ -86,6 +86,27 @@ class MfaLoginCompletionServiceTest {
         verify(session).setMaxInactiveInterval(1800);
         verify(repository).saveContext(any(), eq(request), eq(response));
         verify(jdbc).update(contains("last_login_at"), eq(73L));
+        verify(jdbc).update(contains("MFA_LOGIN_SUCCEEDED"), eq(73L), eq(73L), eq("TOTP"));
+    }
+
+    @Test
+    void accountDisabledAfterFactorVerificationIsNotAuditedAsSuccessfulLogin() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
+        when(challenges.verify(73L, "123456")).thenReturn(true);
+        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
+                .thenReturn(java.util.List.of());
+
+        assertFalse(service.complete(request, response, "123456"));
+
+        verify(sessions).clear(request);
+        verify(jdbc, never()).update(contains("MFA_LOGIN_SUCCEEDED"), anyLong(), anyLong(), anyString());
+        verify(repository, never()).saveContext(any(), any(), any());
+        verify(request, never()).changeSessionId();
     }
 
     @Test

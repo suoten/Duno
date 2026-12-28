@@ -21,7 +21,7 @@ class MfaLoginChallengeServiceTest {
             new MfaLoginChallengeService(jdbc, attempts, replay, recovery, encryption, totp);
 
     @Test
-    void acceptsFreshTotpAndRecordsSuccessfulMfaLogin() {
+    void acceptsFreshTotpAndRecordsFactorVerification() {
         when(jdbc.queryForObject(contains("mfa_secret_ciphertext"), eq(String.class), eq(9L)))
                 .thenReturn("encrypted-seed");
         when(encryption.decrypt("encrypted-seed")).thenReturn("BASE32SECRET");
@@ -36,7 +36,8 @@ class MfaLoginChallengeServiceTest {
         verify(recovery, never()).consume(anyLong(), anyString());
         verify(attempts).recordSuccess(9L);
         verify(attempts, never()).recordFailure(anyLong());
-        verify(jdbc).update(contains("MFA_LOGIN_SUCCEEDED"), eq(9L), eq(9L), eq("TOTP"));
+        verify(jdbc).update(contains("MFA_FACTOR_VERIFIED"), eq(9L), eq(9L), eq("TOTP"));
+        verify(jdbc, never()).update(contains("last_login_at"), anyLong());
     }
 
     @Test
@@ -63,7 +64,8 @@ class MfaLoginChallengeServiceTest {
         verify(recovery).consume(9L, "A".repeat(32));
         verify(replay, never()).consumeStep(anyLong(), anyLong());
         verify(attempts).recordSuccess(9L);
-        verify(jdbc).update(contains("MFA_LOGIN_SUCCEEDED"), eq(9L), eq(9L), eq("RECOVERY_CODE"));
+        verify(jdbc).update(contains("MFA_FACTOR_VERIFIED"), eq(9L), eq(9L), eq("RECOVERY_CODE"));
+        verify(jdbc, never()).update(contains("last_login_at"), anyLong());
     }
 
     @Test

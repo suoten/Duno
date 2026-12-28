@@ -69,15 +69,11 @@ public class MfaLoginChallengeService {
         }
 
         attempts.recordSuccess(userId);
-        jdbc.update("""
-                UPDATE duno_user
-                   SET last_login_at = CURRENT_TIMESTAMP,
-                       updated_at = CURRENT_TIMESTAMP
-                 WHERE id = ? AND status = 'ACTIVE' AND mfa_enabled = TRUE
-                """, userId);
+        // Factor verification is not yet a completed login: the completion service
+        // must re-check account state and promote the restricted session first.
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
-                VALUES ('MFA_LOGIN_SUCCEEDED', ?, ?, jsonb_build_object('method', ?))
+                VALUES ('MFA_FACTOR_VERIFIED', ?, ?, jsonb_build_object('method', ?))
                 """, userId, userId, code.matches("[0-9]{6}") ? "TOTP" : "RECOVERY_CODE");
         return true;
     }

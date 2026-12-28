@@ -102,6 +102,11 @@ public class MfaLoginCompletionService {
                            updated_at = CURRENT_TIMESTAMP
                      WHERE id = ? AND status = 'ACTIVE'
                     """, account.id());
+            jdbc.update("""
+                    INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                    VALUES ('MFA_LOGIN_SUCCEEDED', ?, ?, jsonb_build_object('method', ?))
+                    """, account.id(), account.id(),
+                    code != null && code.matches("[0-9]{6}") ? "TOTP" : "RECOVERY_CODE");
 
             request.changeSessionId();
             session.removeAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
