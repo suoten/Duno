@@ -101,7 +101,7 @@ public class BackupArchiveInspectionService {
                         status = "INVALID";
                         detail = "归档目录清单为空或超过允许大小";
                     } else {
-                        try (var lines = Files.lines(listing)) { entries = lines.filter(line -> !line.isBlank()).count(); }
+                        entries = countArchiveEntries(listing);
                         status = entries > 0 ? "ARCHIVE_VALID" : "INVALID";
                         detail = entries > 0 ? "pg_restore 成功解析归档目录清单；未执行数据库恢复"
                                 : "pg_restore 未返回有效归档目录条目";
@@ -177,6 +177,12 @@ public class BackupArchiveInspectionService {
             return id;
         } catch (EmptyResultDataAccessException missing) {
             throw new IdentityAccessDeniedException("当前操作者账户不可用");
+        }
+    }
+
+    static long countArchiveEntries(Path listing) throws IOException {
+        try (var lines = Files.lines(listing)) {
+            return lines.map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith(";")).count();
         }
     }
 
