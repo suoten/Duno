@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +24,25 @@ class MfaLoginCompletionServiceTest {
     private final MfaLoginCompletionService service =
             new MfaLoginCompletionService(jdbc, sessions, challenges, repository);
 
+    @BeforeEach
+    void stubEligibleAccountAndRoles() throws Exception {
+        when(jdbc.query(contains("FOR UPDATE"), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
+                .thenAnswer(invocation -> {
+                    org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getLong("id")).thenReturn(73L);
+                    when(rs.getString("username")).thenReturn("alice");
+                    return java.util.List.of(mapper.mapRow(rs, 0));
+                });
+        when(jdbc.query(contains("SELECT r.role_code"), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
+                .thenAnswer(invocation -> {
+                    org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getString("role_code")).thenReturn("ADMIN");
+                    return java.util.List.of(mapper.mapRow(rs, 0));
+                });
+    }
+
     @Test
     void sessionPromotionIsDeferredUntilTransactionCommit() throws Exception {
         HttpServletRequest request = mock(HttpServletRequest.class);
@@ -36,19 +56,6 @@ class MfaLoginCompletionServiceTest {
         when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
         when(challenges.verify(73L, "123456")).thenReturn(true);
         when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(1);
-        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
-                .thenAnswer(invocation -> {
-                    String sql = invocation.getArgument(0);
-                    org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
-                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
-                    if (sql.contains("SELECT id, username")) {
-                        when(rs.getLong("id")).thenReturn(73L);
-                        when(rs.getString("username")).thenReturn("alice");
-                    } else {
-                        when(rs.getString("role_code")).thenReturn("ADMIN");
-                    }
-                    return java.util.List.of(mapper.mapRow(rs, 0));
-                });
 
         TransactionSynchronizationManager.initSynchronization();
         try {
@@ -165,7 +172,8 @@ class MfaLoginCompletionServiceTest {
 
         assertFalse(service.complete(request, response, "123456"));
 
-        verify(jdbc, never()).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+        verify(jdbc, never()).query(contains("SELECT r.role_code"),
+                any(org.springframework.jdbc.core.RowMapper.class), eq(73L));
         verify(repository, never()).saveContext(any(), any(), any());
         verify(sessions, never()).clear(request);
     }
@@ -184,19 +192,6 @@ class MfaLoginCompletionServiceTest {
         when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
         when(challenges.verify(73L, "123456")).thenReturn(true);
         when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(1);
-        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
-                .thenAnswer(invocation -> {
-                    String sql = invocation.getArgument(0);
-                    org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
-                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
-                    if (sql.contains("SELECT id, username")) {
-                        when(rs.getLong("id")).thenReturn(73L);
-                        when(rs.getString("username")).thenReturn("alice");
-                    } else {
-                        when(rs.getString("role_code")).thenReturn("ADMIN");
-                    }
-                    return java.util.List.of(mapper.mapRow(rs, 0));
-                });
 
         assertTrue(service.complete(request, response, "123456"));
 
@@ -230,8 +225,7 @@ class MfaLoginCompletionServiceTest {
         when(sessions.requireChallengeUserId(request)).thenReturn(73L);
         when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
         when(challenges.verify(73L, "123456")).thenReturn(true);
-        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
-                .thenReturn(java.util.List.of());
+        when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(0);
 
         assertFalse(service.complete(request, response, "123456"));
 
@@ -251,19 +245,6 @@ class MfaLoginCompletionServiceTest {
         when(sessions.requireChallengeUserId(request)).thenReturn(73L);
         when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
         when(challenges.verify(73L, "123456")).thenReturn(true);
-        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
-                .thenAnswer(invocation -> {
-                    String sql = invocation.getArgument(0);
-                    org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
-                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
-                    if (sql.contains("SELECT id, username")) {
-                        when(rs.getLong("id")).thenReturn(73L);
-                        when(rs.getString("username")).thenReturn("alice");
-                    } else {
-                        when(rs.getString("role_code")).thenReturn("ADMIN");
-                    }
-                    return java.util.List.of(mapper.mapRow(rs, 0));
-                });
         // The guarded UPDATE affects no row because the account was disabled,
         // locked, or had MFA changed after the preceding account read.
         when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(0);
@@ -283,7 +264,8 @@ class MfaLoginCompletionServiceTest {
         HttpSession session = mock(HttpSession.class);
         when(request.getSession(false)).thenReturn(session);
         when(sessions.requireChallengeUserId(request)).thenReturn(73L);
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(0);
+        when(jdbc.query(contains("FOR UPDATE"), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
+                .thenReturn(java.util.List.of());
 
         assertFalse(service.complete(request, response, "123456"));
 
@@ -291,6 +273,26 @@ class MfaLoginCompletionServiceTest {
         verifyNoInteractions(challenges);
         verify(repository, never()).saveContext(any(), any(), any());
         verify(request, never()).changeSessionId();
+    }
+
+    @Test
+    void staleChallengeIsRevalidatedAfterWaitingForAccountRowLock() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(sessions.requireChallengeUserId(request))
+                .thenReturn(73L)
+                .thenThrow(new MfaChallengeRequiredException());
+
+        assertThrows(MfaChallengeRequiredException.class,
+                () -> service.complete(request, response, "123456"));
+
+        verify(jdbc).query(contains("FOR UPDATE"),
+                any(org.springframework.jdbc.core.RowMapper.class), eq(73L));
+        verify(sessions, times(2)).requireChallengeUserId(request);
+        verifyNoInteractions(challenges);
+        verify(repository, never()).saveContext(any(), any(), any());
     }
 
     @Test

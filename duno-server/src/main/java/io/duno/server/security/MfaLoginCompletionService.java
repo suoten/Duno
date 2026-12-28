@@ -91,14 +91,8 @@ public class MfaLoginCompletionService {
             HttpServletRequest request, HttpServletResponse response, HttpSession session, String code) {
         long userId = challengeSessions.requireChallengeUserId(request);
 
-        if (!isEligibleMfaAccount(userId)) {
-            challengeSessions.clear(request);
-            return false;
-        }
-        if (!challenges.verify(userId, code)) {
-            return false;
-        }
-
+        // Lock the account row before consuming a factor. This serializes completion
+        // across application instances, not just threads sharing one HttpSession.
         List<Account> accounts = jdbc.query("""
                 SELECT id, username
                   FROM duno_user
@@ -107,10 +101,19 @@ public class MfaLoginCompletionService {
                    AND mfa_enabled = TRUE
                    AND mfa_confirmed_at IS NOT NULL
                    AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)
+                 FOR UPDATE
                 """, (rs, rowNum) -> new Account(rs.getLong("id"), rs.getString("username")), userId);
         if (accounts.size() != 1) {
             challengeSessions.clear(request);
-            rollbackAcceptedFactor();
+            return false;
+        }
+
+        // A different request may have completed MFA while this transaction waited
+        // for the database lock. Re-read the session challenge before consuming a factor.
+        if (challengeSessions.requireChallengeUserId(request) != userId) {
+            throw new MfaChallengeRequiredException();
+        }
+        if (!challenges.verify(userId, code)) {
             return false;
         }
 
@@ -212,19 +215,6 @@ public class MfaLoginCompletionService {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
         }
-    }
-
-    private boolean isEligibleMfaAccount(long userId) {
-        Integer count = jdbc.queryForObject("""
-                SELECT COUNT(*)
-                  FROM duno_user
-                 WHERE id = ?
-                   AND status = 'ACTIVE'
-                   AND mfa_enabled = TRUE
-                   AND mfa_confirmed_at IS NOT NULL
-                   AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)
-                """, Integer.class, userId);
-        return count != null && count == 1;
     }
 
     private record Account(long id, String username) {

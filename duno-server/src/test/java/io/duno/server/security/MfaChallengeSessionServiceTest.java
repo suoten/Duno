@@ -122,6 +122,21 @@ class MfaChallengeSessionServiceTest {
     }
 
     @Test
+    void invalidatedSessionIsReportedAsMissingChallengeRatherThanServerError() {
+        MockHttpServletRequest initialRequest = new MockHttpServletRequest();
+        service.begin(initialRequest, new MockHttpServletResponse(), 42L, "alice");
+        MockHttpSession invalidated = (MockHttpSession) initialRequest.getSession(false);
+        invalidated.invalidate();
+
+        jakarta.servlet.http.HttpServletRequest staleRequest =
+                org.mockito.Mockito.mock(jakarta.servlet.http.HttpServletRequest.class);
+        org.mockito.Mockito.when(staleRequest.getSession(false)).thenReturn(invalidated);
+
+        assertThrows(MfaChallengeRequiredException.class, () -> service.requireChallengeUserId(staleRequest));
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    @Test
     void rejectsExpiredChallengeAndInvalidatesSession() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         service.begin(request, new MockHttpServletResponse(), 42L, "alice");

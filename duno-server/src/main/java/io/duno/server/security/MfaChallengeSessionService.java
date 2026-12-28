@@ -73,14 +73,23 @@ public class MfaChallengeSessionService {
         }
 
         HttpSession session = request.getSession(false);
-        Object stored = session == null ? null : session.getAttribute(SESSION_ATTRIBUTE);
+        Object stored;
+        try {
+            stored = session == null ? null : session.getAttribute(SESSION_ATTRIBUTE);
+        } catch (IllegalStateException invalidated) {
+            SecurityContextHolder.clearContext();
+            throw new MfaChallengeRequiredException();
+        }
         if (!principal.equals(stored) || principal.expiresAtEpochMillis() <= Instant.now().toEpochMilli()) {
             SecurityContextHolder.clearContext();
             // A concurrent request may have completed MFA and promoted this same
-            // session while this request was waiting on the session monitor. Reject
-            // its stale challenge context, but never invalidate the now-full session.
-            if (session != null && !hasFullAuthentication(session)) {
-                session.invalidate();
+            // session. Reject stale challenge state without invalidating full authentication.
+            try {
+                if (session != null && !hasFullAuthentication(session)) {
+                    session.invalidate();
+                }
+            } catch (IllegalStateException alreadyInvalidated) {
+                // Session invalidation is idempotent from the authentication boundary's perspective.
             }
             throw new MfaChallengeRequiredException();
         }
@@ -88,13 +97,17 @@ public class MfaChallengeSessionService {
     }
 
     private boolean hasFullAuthentication(HttpSession session) {
-        Object value = session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
-        if (!(value instanceof SecurityContext context) || context.getAuthentication() == null) {
+        try {
+            Object value = session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+            if (!(value instanceof SecurityContext context) || context.getAuthentication() == null) {
+                return false;
+            }
+            return context.getAuthentication().getAuthorities().stream()
+                    .anyMatch(authority -> DunoUserDetailsService.MFA_COMPLETE_AUTHORITY
+                            .equals(authority.getAuthority()));
+        } catch (IllegalStateException invalidated) {
             return false;
         }
-        return context.getAuthentication().getAuthorities().stream()
-                .anyMatch(authority -> DunoUserDetailsService.MFA_COMPLETE_AUTHORITY
-                        .equals(authority.getAuthority()));
     }
 
     /** Clears the restricted context; callers must establish a fresh full authentication separately. */
@@ -102,7 +115,11 @@ public class MfaChallengeSessionService {
         SecurityContextHolder.clearContext();
         HttpSession session = request.getSession(false);
         if (session != null) {
-            session.invalidate();
+            try {
+                session.invalidate();
+            } catch (IllegalStateException alreadyInvalidated) {
+                // The session is already unusable.
+            }
         }
     }
 
