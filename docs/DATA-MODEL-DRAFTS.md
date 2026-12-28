@@ -92,3 +92,5 @@ A rehearsal can only reference an artifact whose manifest has an ATTESTED metada
 | POST | /api/v1/developer/backup-artifacts/{id}/verify | developer.model.manage | Read a local backup object and independently calculate SHA-256 and byte size |
 
 Configure `DUNO_BACKUP_LOCAL_STORAGE_ROOT` to an existing dedicated directory. Only `local://` references are accepted by this verifier. It resolves the target under the configured root, rejects traversal and symlinks resolving outside that root, opens the resolved file without following a final symlink, streams the bytes to SHA-256, and records MATCH, MISMATCH or UNAVAILABLE as an immutable verification event. This platform verification is separate from the earlier operator attestation and does not imply restoreability. Object-store adapters and automated restore execution remain future work.
+
+The same backup resource exposes `GET /api/v1/developer/backup-artifacts/{id}/verifications?limit={size}` (`developer.model.read`) to retrieve immutable platform verification history, newest first.

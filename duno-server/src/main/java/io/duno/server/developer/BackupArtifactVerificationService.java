@@ -166,6 +166,26 @@ public class BackupArtifactVerificationService {
         }
     }
 
+
+    @Transactional(readOnly = true)
+    public java.util.List<Verification> list(long artifactId, int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (artifactId < 1 || limit < 1 || limit > 200) {
+            throw new IllegalArgumentException("备份记录 ID 或分页大小无效");
+        }
+        return jdbc.query("""
+                SELECT id, backup_artifact_id, status, observed_sha256,
+                       observed_size_bytes, detail, verified_by, verified_at
+                  FROM duno_backup_verification
+                 WHERE backup_artifact_id = ?
+                 ORDER BY id DESC LIMIT ?
+                """, (rs, rowNum) -> new Verification(rs.getLong("id"),
+                rs.getLong("backup_artifact_id"), rs.getString("status"),
+                rs.getString("observed_sha256"), (Long) rs.getObject("observed_size_bytes"),
+                rs.getString("detail"), rs.getLong("verified_by"),
+                rs.getTimestamp("verified_at").toInstant()), artifactId, limit);
+    }
+
     private record Artifact(String reference, String sha256, long sizeBytes) { }
     private record FileDigest(String sha256, long sizeBytes) { }
     public record Verification(long id, long backupArtifactId, String status, String observedSha256,

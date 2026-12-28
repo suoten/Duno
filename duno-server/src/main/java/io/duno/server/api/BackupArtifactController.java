@@ -52,6 +52,14 @@ public class BackupArtifactController {
         return ApiResponse.ok(verification.verify(artifactId), traceId(request));
     }
 
+
+    @GetMapping("/{artifactId}/verifications")
+    public ApiResponse<List<BackupArtifactVerificationService.Verification>> verifications(
+            @PathVariable long artifactId, @RequestParam(defaultValue = "100") @Min(1) int limit,
+            HttpServletRequest request) {
+        return ApiResponse.ok(verification.list(artifactId, limit), traceId(request));
+    }
+
     private static String traceId(HttpServletRequest request) {
         Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
         return value instanceof String id ? id : "unknown";
