@@ -27,14 +27,14 @@ class MfaEnrollmentServiceTest {
         when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
                 .thenReturn(account(12L, false, null, null, null));
         when(encryption.encrypt(anyString())).thenReturn("v1.encrypted");
-        when(jdbc.update(contains("SET mfa_pending_secret_ciphertext"), eq("v1.encrypted"),
+        when(jdbc.update(contains("SET mfa_secret_ciphertext = NULL"), eq("v1.encrypted"),
                 any(java.sql.Timestamp.class), eq(12L))).thenReturn(1);
 
         MfaEnrollmentService.Enrollment result = service.begin("alice");
         assertTrue(result.secret().matches("[A-Z2-7]{32}"));
         assertTrue(result.provisioningUri().startsWith("otpauth://totp/Duno:alice?"));
         assertEquals(clock.instant().plusSeconds(600), result.expiresAt());
-        verify(jdbc).update(contains("SET mfa_pending_secret_ciphertext"), eq("v1.encrypted"),
+        verify(jdbc).update(contains("SET mfa_secret_ciphertext = NULL"), eq("v1.encrypted"),
                 any(java.sql.Timestamp.class), eq(12L));
         verify(jdbc).update(contains("MFA_ENROLLMENT_STARTED"), eq(12L), eq(12L), any(java.sql.Timestamp.class), eq(false));
     }
