@@ -542,7 +542,7 @@ async function activateMfa() {
 async function rotateRecoveryCodes() {
   if (mfaBusy.value) return
   const factor = recoveryRotateCode.value.trim()
-  if (!/^\\d{6}$/.test(factor) && !/^[A-Za-z0-9_-]{32}$/.test(factor)) {
+  if (!/^\d{6}$/.test(factor) && !/^[A-Za-z0-9_-]{32}$/.test(factor)) {
     mfaError.value = '请输入6位动态验证码或32位未使用的恢复码。'
     return
   }
