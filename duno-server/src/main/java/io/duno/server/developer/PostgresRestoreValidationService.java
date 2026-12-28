@@ -19,7 +19,7 @@ import java.util.Properties;
  */
 @Service
 public class PostgresRestoreValidationService {
-    private static final List<String> REQUIRED_TABLES = List.of(
+    static final List<String> REQUIRED_TABLES = List.of(
             "duno_user", "duno_role", "duno_permission", "duno_role_permission",
             "duno_security_event", "duno_backup_artifact", "duno_backup_restore_execution");
 

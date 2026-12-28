@@ -13,6 +13,14 @@ class PostgresRestoreValidationServiceTest {
         assertFalse(PostgresRestoreValidationService.sameMigrationVersion("", ""));
     }
 
+    @Test void requiresRelationshipTablesUsedByIntegrityChecks() {
+        assertTrue(PostgresRestoreValidationService.REQUIRED_TABLES.containsAll(java.util.List.of(
+                "duno_user_role", "duno_role_permission", "duno_user_position",
+                "duno_backup_verification", "duno_backup_archive_inspection",
+                "duno_restore_rehearsal")));
+        assertEquals(14, PostgresRestoreValidationService.REQUIRED_TABLES.size());
+    }
+
     @Test void failedVerificationHasNoVerifiedSchemaClaims() {
         var result = PostgresRestoreValidationService.VerificationResult.failed("schema mismatch");
         assertEquals("FAILED", result.status());

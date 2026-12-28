@@ -45,3 +45,9 @@ A restore advances through `PREPARING`, `RESTORING`, and `VERIFYING`. While `pg_
 The read-only endpoint `GET /api/v1/developer/backup-artifacts/{artifactId}/restore-report?limit=20` consolidates the backup manifest and attestation, the latest platform-read file verification, the latest PostgreSQL archive inspection, recent actual restore executions (including stage, heartbeat, duration, and post-restore verification evidence), and recent operator-reported restore rehearsals.
 
 The response keeps platform-observed evidence separate from operator-reported rehearsal outcomes. An operator-reported PASS is not represented as a platform-executed restore. The endpoint requires the developer model read permission, validates its bounded history limit, and does not mutate backup or audit records.
+
+## Business relationship and audit-chain verification
+
+Post-restore validation also requires the organization, identity, RBAC, audit, backup-verification, archive-inspection, restore-execution, and operator-rehearsal tables used by the integrity checks. It performs read-only orphan-reference checks across department hierarchy, user/role assignments, role/permission grants, user/position assignments, security-event actors and subjects, and backup/rehearsal evidence ownership.
+
+The validator independently checks the append-only security-event chain: positions must be contiguous, each event's previous hash must link to the prior event (or the zero hash for the first event), and each stored event hash must match the database digest function. Any relationship or chain inconsistency fails the restore validation; a table row count alone is never treated as proof of data consistency.
