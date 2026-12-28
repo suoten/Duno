@@ -29,6 +29,7 @@ MFA is partially implemented and is not ready for production use:
 - Confirmed enrollment deliberately does **not** set `mfa_enabled`; a complete login challenge, recovery flow integration, attempt throttling, and session lifecycle controls are still required.
 - Enrollment start and confirmation are attributed to the authenticated account in the append-only security audit log.
 - Enrollment confirmation uses a database-backed per-account failure window: five invalid codes trigger a 15-minute lockout; a successful confirmation resets the counter.
+- Invalid enrollment confirmation attempts are individually written to the append-only, hash-chained security audit log with the account as actor and subject; the failure counter and audit event commit together in an independent transaction.
 - Accounts with `mfa_enabled = true` remain blocked by the current password-login user-details service. Do not manually enable this flag; doing so will prevent normal password login until the MFA challenge flow is deployed.
 - Recovery-code generation and one-time consumption primitives exist, but are not yet exposed as a complete user recovery workflow.
 - MFA encryption requires an externally managed `DUNO_MFA_ENCRYPTION_KEY` containing Base64-encoded 32-byte key material. No default key is provided.
