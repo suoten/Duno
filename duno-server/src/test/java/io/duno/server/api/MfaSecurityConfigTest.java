@@ -4,6 +4,7 @@ import io.duno.server.security.DunoUserDetailsService;
 import io.duno.server.security.MfaEnrollmentService;
 import io.duno.server.security.MfaLoginCompletionService;
 import io.duno.server.security.MfaPasswordChallengeService;
+import io.duno.server.security.MfaRecoveryCodeManagementService;
 import io.duno.server.security.SecurityConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,9 @@ class MfaSecurityConfigTest {
 
     @MockBean
     private MfaLoginCompletionService loginCompletion;
+
+    @MockBean
+    private MfaRecoveryCodeManagementService recoveryCodeManagement;
 
     @Test
     void passwordChallengeIsPublicButStillRequiresCsrf() throws Exception {
@@ -111,6 +115,31 @@ class MfaSecurityConfigTest {
                 .andExpect(status().isForbidden());
 
         mvc.perform(post("/api/v1/security/mfa/activate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"123456\"}")
+                        .with(user("alice").authorities(new SimpleGrantedAuthority(
+                                DunoUserDetailsService.MFA_COMPLETE_AUTHORITY)))
+                        .with(csrf()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void recoveryCodeRotationRequiresFullMfaAuthenticationAndCsrf() throws Exception {
+        mvc.perform(post("/api/v1/security/mfa/recovery-codes/rotate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"123456\"}")
+                        .with(user("alice").authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                        .with(csrf()))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/v1/security/mfa/recovery-codes/rotate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"123456\"}")
+                        .with(user("alice").authorities(new SimpleGrantedAuthority(
+                                DunoUserDetailsService.MFA_COMPLETE_AUTHORITY))))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/v1/security/mfa/recovery-codes/rotate")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"123456\"}")
                         .with(user("alice").authorities(new SimpleGrantedAuthority(

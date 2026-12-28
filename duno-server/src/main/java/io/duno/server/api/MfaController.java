@@ -4,6 +4,7 @@ import io.duno.core.api.ApiResponse;
 import io.duno.server.security.MfaEnrollmentService;
 import io.duno.server.security.MfaLoginCompletionService;
 import io.duno.server.security.MfaPasswordChallengeService;
+import io.duno.server.security.MfaRecoveryCodeManagementService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -30,13 +31,16 @@ public class MfaController {
     private final MfaEnrollmentService enrollment;
     private final MfaPasswordChallengeService passwordChallenge;
     private final MfaLoginCompletionService loginCompletion;
+    private final MfaRecoveryCodeManagementService recoveryCodeManagement;
 
     public MfaController(MfaEnrollmentService enrollment,
                          MfaPasswordChallengeService passwordChallenge,
-                         MfaLoginCompletionService loginCompletion) {
+                         MfaLoginCompletionService loginCompletion,
+                         MfaRecoveryCodeManagementService recoveryCodeManagement) {
         this.enrollment = enrollment;
         this.passwordChallenge = passwordChallenge;
         this.loginCompletion = loginCompletion;
+        this.recoveryCodeManagement = recoveryCodeManagement;
     }
 
     @GetMapping("/session")
@@ -71,6 +75,13 @@ public class MfaController {
     }
 
     public record Activation(List<String> recoveryCodes) { }
+
+    @PostMapping("/recovery-codes/rotate")
+    public ApiResponse<Activation> rotateRecoveryCodes(@Valid @RequestBody ConfirmRequest body,
+                                                       Authentication authentication, HttpServletRequest request) {
+        List<String> recoveryCodes = recoveryCodeManagement.rotate(authentication.getName(), body.code());
+        return ApiResponse.ok(new Activation(recoveryCodes), traceId(request));
+    }
 
     @PostMapping("/login/challenge")
     public ApiResponse<Void> beginLogin(@Valid @RequestBody PasswordRequest body,

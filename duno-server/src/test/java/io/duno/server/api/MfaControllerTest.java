@@ -3,6 +3,7 @@ package io.duno.server.api;
 import io.duno.server.security.MfaEnrollmentService;
 import io.duno.server.security.MfaLoginCompletionService;
 import io.duno.server.security.MfaPasswordChallengeService;
+import io.duno.server.security.MfaRecoveryCodeManagementService;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import org.junit.jupiter.api.Test;
@@ -19,7 +20,10 @@ class MfaControllerTest {
     private final MfaEnrollmentService enrollment = mock(MfaEnrollmentService.class);
     private final MfaPasswordChallengeService passwordChallenge = mock(MfaPasswordChallengeService.class);
     private final MfaLoginCompletionService loginCompletion = mock(MfaLoginCompletionService.class);
-    private final MfaController controller = new MfaController(enrollment, passwordChallenge, loginCompletion);
+    private final MfaRecoveryCodeManagementService recoveryCodeManagement =
+            mock(MfaRecoveryCodeManagementService.class);
+    private final MfaController controller =
+            new MfaController(enrollment, passwordChallenge, loginCompletion, recoveryCodeManagement);
 
     @Test
     void passwordChallengeDelegatesCredentialsAndReturnsTraceId() {
@@ -108,6 +112,24 @@ class MfaControllerTest {
         assertTrue(session.isInvalid());
         assertNull(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication());
         verify(enrollment).activate("alice", "123456");
+    }
+
+    @Test
+    void recoveryCodeRotationRequiresFreshFactorAndReturnsNewCodesWithoutLoggingOut() {
+        MockHttpServletRequest request = requestWithTraceId();
+        org.springframework.mock.web.MockHttpSession session =
+                (org.springframework.mock.web.MockHttpSession) request.getSession(true);
+        Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
+                "alice", null, java.util.List.of());
+        java.util.List<String> codes = java.util.List.of("C".repeat(32), "D".repeat(32));
+        when(recoveryCodeManagement.rotate("alice", "123456")).thenReturn(codes);
+
+        var response = controller.rotateRecoveryCodes(
+                new MfaController.ConfirmRequest("123456"), authentication, request);
+
+        assertEquals(codes, response.data().recoveryCodes());
+        assertFalse(session.isInvalid());
+        verify(recoveryCodeManagement).rotate("alice", "123456");
     }
 
     @Test
