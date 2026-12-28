@@ -87,6 +87,7 @@ public class MfaPasswordChallengeService {
                        END,
                        updated_at = CURRENT_TIMESTAMP
                  WHERE username = ? AND status = 'ACTIVE'
+                   AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)
                 """, username);
     }
 

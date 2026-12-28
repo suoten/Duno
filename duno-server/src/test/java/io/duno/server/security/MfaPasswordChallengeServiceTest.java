@@ -28,7 +28,7 @@ class MfaPasswordChallengeServiceTest {
                 () -> service.begin("alice", "wrong", mock(jakarta.servlet.http.HttpServletRequest.class),
                         mock(jakarta.servlet.http.HttpServletResponse.class)));
 
-        verify(jdbc).update(contains("failed_login_count"), eq("alice"));
+        verify(jdbc).update(contains("failed_login_count"), contains("locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP"), eq("alice"));
         verifyNoInteractions(sessions);
     }
 
