@@ -104,3 +104,8 @@ The same backup resource exposes `GET /api/v1/developer/backup-artifacts/{id}/ve
 ## PostgreSQL full backup execution
 
 `POST /api/v1/developer/backup-artifacts/database/full` invokes `pg_dump` in custom format without a shell, uses the configured datasource host/database/user and passes the password only in the child process environment. The server enforces a wall-clock timeout and maximum output size, writes into the configured backup root, atomically commits the dump, computes SHA-256, and registers a FULL artifact. Execution history is stored in `duno_backup_execution`. The runtime image must include a compatible `pg_dump`; configure `DUNO_PG_DUMP_PATH`, `DUNO_BACKUP_EXECUTION_TIMEOUT`, and `DUNO_BACKUP_LOCAL_STORAGE_ROOT`. JDBC URLs with query parameters are rejected rather than silently dropping TLS/connection options.
+
+
+## PostgreSQL backup archive inspection
+
+`POST /api/v1/developer/backup-artifacts/{artifactId}/inspect-archive` runs the configured `pg_restore --list` against a local backup artifact and records an immutable inspection result. `ARCHIVE_VALID` means the PostgreSQL client parsed a non-empty archive directory listing only; it does not mean the archive has been restored or that application data is consistent. Configure `DUNO_PG_RESTORE_PATH` and `DUNO_BACKUP_INSPECTION_TIMEOUT`. Results are available from `GET /api/v1/developer/backup-artifacts/{artifactId}/archive-inspections`.

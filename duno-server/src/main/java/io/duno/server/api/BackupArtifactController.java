@@ -5,6 +5,7 @@ import io.duno.server.developer.BackupArtifactService;
 import io.duno.server.developer.BackupArtifactVerificationService;
 import io.duno.server.developer.BackupArtifactStorageService;
 import io.duno.server.developer.PostgresBackupExecutionService;
+import io.duno.server.developer.BackupArchiveInspectionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -23,15 +24,18 @@ import java.util.List;
 public class BackupArtifactController {
     private final BackupArtifactService backups;
     private final PostgresBackupExecutionService postgresBackup;
+    private final BackupArchiveInspectionService archiveInspection;
     private final BackupArtifactStorageService storage;
     private final BackupArtifactVerificationService verification;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
-                                    BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup) {
+                                    BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
+                                    BackupArchiveInspectionService archiveInspection) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
         this.postgresBackup = postgresBackup;
+        this.archiveInspection = archiveInspection;
     }
 
     @GetMapping
@@ -72,6 +76,19 @@ public class BackupArtifactController {
             HttpServletRequest request) {
         return ApiResponse.ok(backups.attest(artifactId, body.observedSha256(),
                 body.observedSizeBytes()), traceId(request));
+    }
+
+    @PostMapping("/{artifactId}/inspect-archive")
+    public ApiResponse<BackupArchiveInspectionService.Inspection> inspectArchive(
+            @PathVariable long artifactId, HttpServletRequest request) {
+        return ApiResponse.ok(archiveInspection.inspect(artifactId), traceId(request));
+    }
+
+    @GetMapping("/{artifactId}/archive-inspections")
+    public ApiResponse<List<BackupArchiveInspectionService.Inspection>> archiveInspections(
+            @PathVariable long artifactId, @RequestParam(defaultValue = "100") @Min(1) int limit,
+            HttpServletRequest request) {
+        return ApiResponse.ok(archiveInspection.list(artifactId, limit), traceId(request));
     }
 
     @PostMapping("/{artifactId}/verify")

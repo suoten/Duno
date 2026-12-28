@@ -23,6 +23,8 @@ duno:
     local-storage-root: ${DUNO_BACKUP_LOCAL_STORAGE_ROOT:}
     upload-max-bytes: ${DUNO_BACKUP_UPLOAD_MAX_BYTES:10737418240}
     pg-dump-path: ${DUNO_PG_DUMP_PATH:pg_dump}
+    pg-restore-path: ${DUNO_PG_RESTORE_PATH:pg_restore}
+    inspection-timeout: ${DUNO_BACKUP_INSPECTION_TIMEOUT:PT2M}
     execution-timeout: ${DUNO_BACKUP_EXECUTION_TIMEOUT:PT2H}
 
 server:
