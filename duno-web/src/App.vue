@@ -969,6 +969,7 @@ async function copyModelPreview() {
 }
 
 function resetModelDraft() {
+  modelPreview.value = null
   modelDraftId.value = null
   modelDraftCode.value = ''
   modelDraftName.value = ''
@@ -997,6 +998,7 @@ async function loadDataModels() {
   }
 }
 async function openDataModel(modelId: number) {
+  modelPreview.value = null
   dataModelError.value = ''
   dataModelMessage.value = ''
   try {

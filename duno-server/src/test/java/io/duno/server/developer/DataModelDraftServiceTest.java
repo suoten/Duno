@@ -117,6 +117,17 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void previewRejectsArchivedModels() {
+        DataModelDraftService serviceSpy = spy(service);
+        var summary = new DataModelDraftService.ModelSummary(7L, "customer_profile",
+                "客户档案", "", "ARCHIVED", 2, 0, java.time.Instant.EPOCH);
+        doReturn(new DataModelDraftService.ModelDetail(summary, List.of()))
+                .when(serviceSpy).get(7L);
+
+        assertThrows(IdentityAccessDeniedException.class, () -> serviceSpy.preview(7L));
+    }
+
+    @Test
     void rejectsUnsafeModelCodeWhenGeneratingPhysicalTableName() {
         assertThrows(IllegalArgumentException.class,
                 () -> DataModelDraftService.physicalTableName("customer;drop"));
