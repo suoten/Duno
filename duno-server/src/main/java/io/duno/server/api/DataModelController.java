@@ -37,14 +37,16 @@ public class DataModelController {
 
     @PostMapping
     public ApiResponse<Long> create(@Valid @RequestBody ModelDraftRequest body, HttpServletRequest request) {
-        long id = models.create(body.modelCode(), body.modelName(), body.description(), body.fields());
+        long id = models.create(body.modelCode(), body.modelName(), body.description(),
+                body.fields().stream().map(FieldRequest::toDefinition).toList());
         return ApiResponse.ok(id, traceId(request));
     }
 
     @PutMapping("/{modelId}")
     public ApiResponse<Boolean> update(@PathVariable long modelId,
             @Valid @RequestBody ModelUpdateRequest body, HttpServletRequest request) {
-        return ApiResponse.ok(models.update(modelId, body.modelName(), body.description(), body.fields()),
+        return ApiResponse.ok(models.update(modelId, body.modelName(), body.description(),
+                body.fields().stream().map(FieldRequest::toDefinition).toList()),
                 traceId(request));
     }
 

@@ -62,9 +62,9 @@ public class DataModelDraftService {
                  WHERE model_id = ?
                  ORDER BY sort_order, id
                 """, (rs, rowNum) -> new FieldDefinition(
-                rs.getString("fieldCode"), rs.getString("fieldName"), rs.getString("fieldType"),
-                rs.getBoolean("required"), rs.getBoolean("uniqueValue"),
-                (Integer) rs.getObject("lengthLimit"), rs.getInt("sortOrder")), modelId);
+                rs.getString("field_code"), rs.getString("field_name"), rs.getString("field_type"),
+                rs.getBoolean("required"), rs.getBoolean("unique_value"),
+                (Integer) rs.getObject("length_limit"), rs.getInt("sort_order")), modelId);
         return new ModelDetail(model, fields);
     }
 
