@@ -523,7 +523,7 @@ watch(activeSection, (section) => {
                   <div class="assignment-controls">
                     <select v-model="departmentToAssign" aria-label="选择用户所属部门">
                       <option value="">选择目标部门…</option>
-                      <option v-for="department in departments.filter(item => item.status === 'ACTIVE' && item.id !== selectedUser.departmentId)" :key="department.id" :value="String(department.id)">{{ department.departmentName }}（{{ department.departmentCode }}）</option>
+                      <option v-for="department in departments.filter(item => item.status === 'ACTIVE' && item.id !== selectedUser?.departmentId)" :key="department.id" :value="String(department.id)">{{ department.departmentName }}（{{ department.departmentCode }}）</option>
                     </select>
                     <button class="permission-action grant" type="button" :disabled="!departmentToAssign || assignmentLoading" @click="changeUserDepartment">调整</button>
                   </div>
