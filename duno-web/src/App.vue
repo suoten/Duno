@@ -937,6 +937,7 @@ type DataModelField = {
 type DataModelDetail = { model: DataModelSummary; fields: DataModelField[] }
 type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
 type ModelMigrationRecord = { id: number; modelId: number; fromRelease: number; targetDraftVersion: number; tableName: string; planSha256: string; integrityVerified: boolean; created: boolean; snapshot: string }
+type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: number; planSha256: string; decision: 'APPROVED' | 'REJECTED'; decidedBy: number; decidedAt: string; expiresAt: string | null; decisionNote: string; valid: boolean }
 type ModelMigrationPlan = {
   fromRelease: number; draftVersion: number; tableName: string
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
@@ -961,6 +962,8 @@ const modelPreviewLoading = ref(false)
 const modelMigrationPlan = ref<ModelMigrationPlan | null>(null)
 const modelMigrationLoading = ref(false)
 const modelMigrationRecords = ref<ModelMigrationRecord[]>([])
+const modelMigrationApprovals = ref<ModelMigrationApproval[]>([])
+const modelMigrationDecisionBusy = ref<number | null>(null)
 const modelMigrationRecording = ref(false)
 const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
@@ -984,6 +987,7 @@ async function copyModelPreview() {
 function resetModelDraft() {
   modelMigrationPlan.value = null
   modelMigrationRecords.value = []
+  modelMigrationApprovals.value = []
   modelPreview.value = null
   modelReleases.value = []
   modelDraftId.value = null
@@ -1146,6 +1150,34 @@ async function loadModelMigrationRecords() {
   const body = await response.json() as ApiEnvelope<ModelMigrationRecord[]>
   if (!response.ok || !body.success) throw new Error(body.message || '迁移记录读取失败。')
   modelMigrationRecords.value = body.data
+  const approvalResponse = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/migration-approvals', {
+    credentials: 'same-origin', headers: { Accept: 'application/json' },
+  })
+  const approvalBody = await approvalResponse.json() as ApiEnvelope<ModelMigrationApproval[]>
+  if (!approvalResponse.ok || !approvalBody.success) throw new Error(approvalBody.message || '迁移审批记录读取失败。')
+  modelMigrationApprovals.value = approvalBody.data
+}
+async function decideModelMigration(recordId: number, decision: 'approve' | 'reject') {
+  if (modelMigrationDecisionBusy.value !== null) return
+  const note = window.prompt(decision === 'approve' ? '填写审批说明（可留空）' : '填写拒绝原因（可留空）') ?? null
+  if (note === null) return
+  modelMigrationDecisionBusy.value = recordId
+  dataModelError.value = ''
+  try {
+    const headers = await csrfHeaders()
+    headers.set('Content-Type', 'application/json')
+    const response = await fetch('/api/v1/developer/models/migration-records/' + recordId + '/' + decision, {
+      method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ note }),
+    })
+    const body = await response.json() as ApiEnvelope<ModelMigrationApproval>
+    if (!response.ok || !body.success) throw new Error(body.message || '迁移审批提交失败。')
+    await loadModelMigrationRecords()
+    dataModelMessage.value = decision === 'approve' ? '迁移计划审批已通过，有效期24小时。' : '迁移计划已拒绝。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '迁移审批提交失败。'
+  } finally {
+    modelMigrationDecisionBusy.value = null
+  }
 }
 async function recordModelMigrationPlan() {
   if (modelDraftId.value === null || modelMigrationRecording.value || modelSaving.value) return
@@ -1812,6 +1844,13 @@ watch(securityTab, (tab) => {
                   <strong>记录 #{{ record.id }} · 草稿 v{{ record.targetDraftVersion }}</strong>
                   <span>发布版本 {{ record.fromRelease }} · {{ record.integrityVerified ? '摘要校验通过' : '完整性异常' }}</span>
                   <small>SHA-256：{{ record.planSha256.slice(0, 20) }}…</small>
+                  <template v-if="modelMigrationApprovals.find(item => item.migrationRecordId === record.id)">
+                    <span>{{ modelMigrationApprovals.find(item => item.migrationRecordId === record.id)?.decision === 'APPROVED' ? '已批准' : '已拒绝' }} · {{ modelMigrationApprovals.find(item => item.migrationRecordId === record.id)?.valid ? '校验有效' : '已过期或完整性异常' }}</span>
+                  </template>
+                  <div v-else class="model-preview-actions">
+                    <button class="secondary-button" type="button" :disabled="modelMigrationDecisionBusy !== null || !record.integrityVerified" @click="decideModelMigration(record.id, 'approve')">{{ modelMigrationDecisionBusy === record.id ? '提交中…' : '批准（24小时）' }}</button>
+                    <button class="text-button" type="button" :disabled="modelMigrationDecisionBusy !== null || !record.integrityVerified" @click="decideModelMigration(record.id, 'reject')">拒绝</button>
+                  </div>
                 </div>
               </div>
               <p v-else class="security-note">尚无迁移计划留档。保存后将生成不可修改的审计快照，不会执行 SQL。</p>
