@@ -14,6 +14,10 @@ This document describes the current Duno development implementation. It is not a
 
 The UI displays the secret and `otpauth://` provisioning URI for manual entry. QR-code rendering is not currently included.
 
+## Recovery-code rotation
+
+An MFA-authenticated user can rotate recovery codes from **安全策略 → 多因素认证** using `POST /api/v1/security/mfa/recovery-codes/rotate`. The request must include either a fresh six-digit TOTP code or an unused 32-character recovery code. The service consumes that factor, revokes all remaining unused recovery codes, issues a replacement set, and returns the new codes once. The rotation and factor consumption share one transaction; if rotation fails, the factor consumption rolls back. The user must confirm before rotating because old codes become invalid immediately.
+
 ## Login
 
 1. A normal account uses the standard Spring Security form login.
