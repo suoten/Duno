@@ -14,7 +14,7 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Loads account credentials and authorities from the identity tables.
+ * Loads account credentials and only currently active role authorities.
  * MFA-enabled accounts remain disabled until a complete second-factor flow exists.
  */
 @Service
@@ -48,6 +48,7 @@ public class DunoUserDetailsService implements UserDetailsService {
                   JOIN duno_role r ON r.id = ur.role_id
                   JOIN duno_user u ON u.id = ur.user_id
                  WHERE u.username = ?
+                   AND r.status = 'ACTIVE'
                  ORDER BY r.role_code
                 """, (rs, rowNum) -> new SimpleGrantedAuthority(
                 "ROLE_" + rs.getString("role_code").toUpperCase()), username);

@@ -48,6 +48,14 @@ class DunoUserDetailsServiceTest {
     }
 
     @Test
+    void onlyActiveRolesAreLoadedAsAuthorities() {
+        service.loadUserByUsername("alice");
+
+        verify(jdbc).query(argThat(sql -> sql.contains("r.status = 'ACTIVE'")),
+                any(RowMapper.class), eq("alice"));
+    }
+
+    @Test
     void disabledAccountCannotAuthenticate() throws Exception {
         when(accountRow.getString("status")).thenReturn("DISABLED");
 
