@@ -31,7 +31,6 @@ public class MfaRecoveryCodeService {
     public List<String> rotate(long userId) {
         requireUserId(userId);
         try {
-            // Serialize rotations per account, otherwise concurrent rotations could leave two live sets.
             jdbc.queryForObject("""
                     SELECT id FROM duno_user
                      WHERE id = ? AND status = 'ACTIVE'
@@ -60,13 +59,13 @@ public class MfaRecoveryCodeService {
             codes.add(code);
         }
         jdbc.update("""
-                INSERT INTO duno_security_event (event_type, subject_user_id, detail_json)
-                VALUES ('MFA_RECOVERY_CODES_ROTATED', ?, jsonb_build_object('codeCount', ?))
-                """, userId, CODE_COUNT);
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('MFA_RECOVERY_CODES_ROTATED', ?, ?, jsonb_build_object('codeCount', ?))
+                """, userId, userId, CODE_COUNT);
         return List.copyOf(codes);
     }
 
-    /** Atomic conditional UPDATE ensures concurrent attempts can consume a code only once. */
+    /** Atomic conditional UPDATE ensures only an active, MFA-protected account can consume a code once. */
     @Transactional
     public boolean consume(long userId, String code) {
         requireUserId(userId);
@@ -74,16 +73,23 @@ public class MfaRecoveryCodeService {
             return false;
         }
         int changed = jdbc.update("""
-                UPDATE duno_mfa_recovery_code
+                UPDATE duno_mfa_recovery_code recovery
                    SET used_at = CURRENT_TIMESTAMP
-                 WHERE user_id = ? AND code_hash = ?
-                   AND used_at IS NULL AND revoked_at IS NULL
+                 WHERE recovery.user_id = ? AND recovery.code_hash = ?
+                   AND recovery.used_at IS NULL AND recovery.revoked_at IS NULL
+                   AND EXISTS (
+                       SELECT 1 FROM duno_user account
+                        WHERE account.id = recovery.user_id
+                          AND account.status = 'ACTIVE'
+                          AND account.mfa_enabled = TRUE
+                          AND account.mfa_confirmed_at IS NOT NULL
+                   )
                 """, userId, hash(code));
         if (changed == 1) {
             jdbc.update("""
-                    INSERT INTO duno_security_event (event_type, subject_user_id, detail_json)
-                    VALUES ('MFA_RECOVERY_CODE_USED', ?, '{}'::jsonb)
-                    """, userId);
+                    INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                    VALUES ('MFA_RECOVERY_CODE_USED', ?, ?, '{}'::jsonb)
+                    """, userId, userId);
             return true;
         }
         return false;

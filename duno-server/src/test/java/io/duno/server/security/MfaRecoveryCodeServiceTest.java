@@ -25,7 +25,7 @@ class MfaRecoveryCodeServiceTest {
         assertTrue(codes.stream().allMatch(code -> code.matches("[A-Za-z0-9_-]{32}")));
         verify(jdbc, times(10)).update(contains("INSERT INTO duno_mfa_recovery_code"), eq(8L), argThat(
                 digest -> digest instanceof String value && value.matches("[0-9a-f]{64}")));
-        verify(jdbc).update(contains("MFA_RECOVERY_CODES_ROTATED"), eq(8L), eq(10));
+        verify(jdbc).update(contains("MFA_RECOVERY_CODES_ROTATED"), eq(8L), eq(8L), eq(10));
     }
 
     @Test
@@ -37,19 +37,21 @@ class MfaRecoveryCodeServiceTest {
     }
 
     @Test
-    void consumesRecoveryCodeWithSingleConditionalUpdateAndAuditsSuccess() {
+    void consumesRecoveryCodeOnlyForActiveMfaAccountAndAuditsActorAndSubject() {
         String code = "Abcdefghijklmnopqrstuvwx12345678";
-        when(jdbc.update(contains("SET used_at = CURRENT_TIMESTAMP"), eq(8L), anyString())).thenReturn(1);
+        when(jdbc.update(contains("EXISTS ("), eq(8L), anyString())).thenReturn(1);
         assertTrue(service.consume(8L, code));
-        verify(jdbc).update(contains("used_at IS NULL AND revoked_at IS NULL"), eq(8L), argThat(
+        verify(jdbc).update(contains("account.status = 'ACTIVE'"), eq(8L), argThat(
                 digest -> digest instanceof String value && value.matches("[0-9a-f]{64}")));
-        verify(jdbc).update(contains("MFA_RECOVERY_CODE_USED"), eq(8L));
+        verify(jdbc).update(contains("MFA_RECOVERY_CODE_USED"), eq(8L), eq(8L));
     }
 
     @Test
-    void rejectsMalformedCodesWithoutDatabaseAccess() {
+    void rejectsUnavailableAccountOrInvalidCodeWithoutAuditing() {
+        when(jdbc.update(contains("EXISTS ("), eq(8L), anyString())).thenReturn(0);
+        assertFalse(service.consume(8L, "Abcdefghijklmnopqrstuvwx12345678"));
         assertFalse(service.consume(8L, "not-a-recovery-code"));
-        verifyNoInteractions(jdbc);
+        verify(jdbc, never()).update(contains("MFA_RECOVERY_CODE_USED"), anyLong(), anyLong());
     }
 
     @Test
