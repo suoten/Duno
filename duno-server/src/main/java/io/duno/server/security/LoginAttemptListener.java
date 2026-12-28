@@ -2,7 +2,7 @@ package io.duno.server.security;
 
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.event.AbstractAuthenticationFailureEvent;
+import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent;
 import org.springframework.security.authentication.event.AuthenticationSuccessEvent;
 import org.springframework.stereotype.Component;
 
@@ -22,7 +22,7 @@ public class LoginAttemptListener {
     }
 
     @EventListener
-    public void onAuthenticationFailure(AbstractAuthenticationFailureEvent event) {
+    public void onAuthenticationFailure(AuthenticationFailureBadCredentialsEvent event) {
         String username = event.getAuthentication().getName();
         if (username == null || username.isBlank()) {
             return;
