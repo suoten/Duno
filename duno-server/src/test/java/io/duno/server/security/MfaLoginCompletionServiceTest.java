@@ -48,7 +48,7 @@ class MfaLoginCompletionServiceTest {
                 .thenAnswer(invocation -> {
                     org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
                     java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
-                    when(rs.getLong("id")).thenReturn(challengePrincipal());
+                    when(rs.getLong("id")).thenReturn(73L);
                     when(rs.getString("username")).thenReturn("alice");
                     return java.util.List.of(mapper.mapRow(rs, 0));
                 });
@@ -291,6 +291,41 @@ class MfaLoginCompletionServiceTest {
         verifyNoInteractions(challenges);
         verify(repository, never()).saveContext(any(), any(), any());
         verify(request, never()).changeSessionId();
+    }
+
+    @Test
+    void completedChallengeCannotBeReusedEvenIfOldSessionStateRemains() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(sessions.requireChallenge(request)).thenReturn(challengePrincipal());
+        when(jdbc.query(contains("FROM duno_mfa_login_challenge"),
+                any(org.springframework.jdbc.core.RowMapper.class), eq(CHALLENGE_ID), eq(73L)))
+                .thenReturn(java.util.List.of());
+
+        assertThrows(MfaChallengeRequiredException.class,
+                () -> service.complete(request, response, "123456"));
+
+        verifyNoInteractions(challenges);
+        verify(jdbc, never()).query(contains("FROM duno_user"),
+                any(org.springframework.jdbc.core.RowMapper.class), eq(73L));
+        verify(repository, never()).saveContext(any(), any(), any());
+    }
+
+    @Test
+    void malformedChallengeIdentifierFailsClosedBeforeDatabaseAccess() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(sessions.requireChallenge(request)).thenReturn(
+                new MfaChallengeSessionService.ChallengePrincipal(73L, "alice", "not-a-uuid", Long.MAX_VALUE));
+
+        assertThrows(MfaChallengeRequiredException.class,
+                () -> service.complete(request, response, "123456"));
+
+        verifyNoInteractions(jdbc, challenges, repository);
     }
 
     @Test
