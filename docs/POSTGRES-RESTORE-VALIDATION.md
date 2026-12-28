@@ -39,3 +39,9 @@ Each application instance may run the check. The conditional `UPDATE ... WHERE s
 Migration `V34__postgres_restore_execution_progress.sql` adds a constrained progress stage, the latest heartbeat timestamp, and the final elapsed duration in milliseconds. Restore history returns these fields through the existing `GET /api/v1/developer/backup-artifacts/restores` endpoint.
 
 A restore advances through `PREPARING`, `RESTORING`, and `VERIFYING`. While `pg_restore` is active, Duno refreshes the heartbeat every ten seconds. Terminal records use `COMPLETED` for successful restores and `FAILED` for unsuccessful restores, with the duration calculated by PostgreSQL from the recorded start and completion times. The migration enforces valid stage/status combinations and non-negative durations. This heartbeat is execution progress evidence; it does not replace the PostgreSQL activity check used by abandoned-execution reconciliation.
+
+## Consolidated restore evidence report
+
+The read-only endpoint `GET /api/v1/developer/backup-artifacts/{artifactId}/restore-report?limit=20` consolidates the backup manifest and attestation, the latest platform-read file verification, the latest PostgreSQL archive inspection, recent actual restore executions (including stage, heartbeat, duration, and post-restore verification evidence), and recent operator-reported restore rehearsals.
+
+The response keeps platform-observed evidence separate from operator-reported rehearsal outcomes. An operator-reported PASS is not represented as a platform-executed restore. The endpoint requires the developer model read permission, validates its bounded history limit, and does not mutate backup or audit records.

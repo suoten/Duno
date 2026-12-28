@@ -19,7 +19,7 @@ CREATE TRIGGER trg_duno_backup_restore_execution_guard
 
 -- Also complete progress metadata when an older application instance finishes a
 -- restore during a rolling deployment after this migration has been applied.
-CREATE FUNCTION duno_set_backup_restore_execution_progress() RETURNS trigger AS $
+CREATE FUNCTION duno_set_backup_restore_execution_progress() RETURNS trigger AS $duno$
 BEGIN
     IF OLD.status = 'RUNNING' AND NEW.status <> 'RUNNING' THEN
         IF NEW.progress_stage = OLD.progress_stage THEN
@@ -33,7 +33,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$ LANGUAGE plpgsql;
+$duno$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trg_duno_backup_restore_execution_progress
     BEFORE UPDATE ON duno_backup_restore_execution

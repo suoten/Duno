@@ -7,6 +7,7 @@ import io.duno.server.developer.BackupArtifactStorageService;
 import io.duno.server.developer.PostgresBackupExecutionService;
 import io.duno.server.developer.BackupArchiveInspectionService;
 import io.duno.server.developer.PostgresRestoreExecutionService;
+import io.duno.server.developer.RestoreReportService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -27,18 +28,21 @@ public class BackupArtifactController {
     private final PostgresBackupExecutionService postgresBackup;
     private final BackupArchiveInspectionService archiveInspection;
     private final PostgresRestoreExecutionService restoreExecution;
+    private final RestoreReportService restoreReports;
     private final BackupArtifactStorageService storage;
     private final BackupArtifactVerificationService verification;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
                                     BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
-                                    BackupArchiveInspectionService archiveInspection, PostgresRestoreExecutionService restoreExecution) {
+                                    BackupArchiveInspectionService archiveInspection, PostgresRestoreExecutionService restoreExecution,
+                                    RestoreReportService restoreReports) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
         this.postgresBackup = postgresBackup;
         this.archiveInspection = archiveInspection;
         this.restoreExecution = restoreExecution;
+        this.restoreReports = restoreReports;
     }
 
     @GetMapping
@@ -104,6 +108,13 @@ public class BackupArtifactController {
     public ApiResponse<List<PostgresRestoreExecutionService.RestoreHistory>> restores(
             @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
         return ApiResponse.ok(restoreExecution.list(limit), traceId(request));
+    }
+
+    @GetMapping("/{artifactId}/restore-report")
+    public ApiResponse<RestoreReportService.RestoreReport> restoreReport(
+            @PathVariable long artifactId, @RequestParam(defaultValue = "20") @Min(1) int limit,
+            HttpServletRequest request) {
+        return ApiResponse.ok(restoreReports.report(artifactId, limit), traceId(request));
     }
 
     @PostMapping("/{artifactId}/verify")
