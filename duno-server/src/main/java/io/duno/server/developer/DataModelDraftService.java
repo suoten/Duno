@@ -356,6 +356,55 @@ public class DataModelDraftService {
                 }, modelId);
     }
 
+    @Transactional(readOnly = true)
+    public MigrationPreflight migrationPreflight(long recordId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
+        return jdbc.query("""
+                SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
+                       r.target_draft_version, r.from_release,
+                       a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       m.status AS model_status, m.version AS model_version,
+                       m.published_version
+                  FROM duno_data_model_migration_record r
+                  JOIN duno_data_model m ON m.id = r.model_id
+                  LEFT JOIN duno_data_model_migration_approval a
+                    ON a.migration_record_id = r.id
+                 WHERE r.id = ?
+                """, rs -> {
+                    if (!rs.next()) throw new IllegalArgumentException("迁移记录不存在");
+                    Instant now = Instant.now();
+                    String digest = rs.getString("plan_sha256");
+                    boolean integrity = verifyMigrationPlanSnapshot(
+                            rs.getString("plan_snapshot"), digest);
+                    String decision = rs.getString("decision");
+                    String approvalHash = rs.getString("approval_hash");
+                    java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
+                    Instant expiresAt = expiry == null ? null : expiry.toInstant();
+                    boolean approvalValid = "APPROVED".equals(decision)
+                            && digest.equals(approvalHash)
+                            && integrity && expiresAt != null && expiresAt.isAfter(now);
+                    String status = rs.getString("model_status");
+                    int version = rs.getInt("model_version");
+                    int targetVersion = rs.getInt("target_draft_version");
+                    int publishedVersion = rs.getInt("published_version");
+                    int fromRelease = rs.getInt("from_release");
+                    boolean draftCurrent = "DRAFT".equals(status)
+                            && version == targetVersion && publishedVersion == fromRelease;
+                    List<String> blockers = new ArrayList<>();
+                    if (!integrity) blockers.add("迁移计划快照摘要校验失败");
+                    if (!"APPROVED".equals(decision)) {
+                        blockers.add("迁移计划尚未获得批准" + ("REJECTED".equals(decision) ? "（已拒绝）" : ""));
+                    } else if (!approvalValid) {
+                        blockers.add("审批已失效、摘要不匹配或已过期");
+                    }
+                    if (!draftCurrent) blockers.add("模型状态或版本已变化，需要重新生成并审批迁移计划");
+                    return new MigrationPreflight(recordId, rs.getLong("model_id"), digest,
+                            integrity, approvalValid, draftCurrent, blockers.isEmpty(),
+                            false, blockers);
+                }, recordId);
+    }
+
     @Transactional
     public ModelRelease publish(long modelId, int expectedVersion) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
@@ -718,6 +767,10 @@ public class DataModelDraftService {
     public record MigrationApproval(long id, long migrationRecordId, long modelId, String planSha256,
                                     String decision, long decidedBy, Instant decidedAt, Instant expiresAt,
                                     String decisionNote, boolean valid) { }
+    public record MigrationPreflight(long recordId, long modelId, String planSha256,
+                                     boolean integrityVerified, boolean approvalValid,
+                                     boolean draftCurrent, boolean reviewReady,
+                                     boolean executionEnabled, List<String> blockers) { }
     public record FieldDefinition(String fieldCode, String fieldName, String fieldType,
                                   boolean required, boolean uniqueValue, Integer lengthLimit, int sortOrder) { }
 }

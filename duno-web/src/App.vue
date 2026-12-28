@@ -938,6 +938,7 @@ type DataModelDetail = { model: DataModelSummary; fields: DataModelField[] }
 type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
 type ModelMigrationRecord = { id: number; modelId: number; fromRelease: number; targetDraftVersion: number; tableName: string; planSha256: string; integrityVerified: boolean; created: boolean; snapshot: string }
 type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: number; planSha256: string; decision: 'APPROVED' | 'REJECTED'; decidedBy: number; decidedAt: string; expiresAt: string | null; decisionNote: string; valid: boolean }
+type ModelMigrationPreflight = { recordId: number; modelId: number; planSha256: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; reviewReady: boolean; executionEnabled: boolean; blockers: string[] }
 type ModelMigrationPlan = {
   fromRelease: number; draftVersion: number; tableName: string
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
@@ -964,6 +965,8 @@ const modelMigrationLoading = ref(false)
 const modelMigrationRecords = ref<ModelMigrationRecord[]>([])
 const modelMigrationApprovals = ref<ModelMigrationApproval[]>([])
 const modelMigrationDecisionBusy = ref<number | null>(null)
+const modelMigrationPreflightBusy = ref<number | null>(null)
+const modelMigrationPreflights = ref<Record<number, ModelMigrationPreflight>>({})
 const modelMigrationRecording = ref(false)
 const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
@@ -988,6 +991,7 @@ function resetModelDraft() {
   modelMigrationPlan.value = null
   modelMigrationRecords.value = []
   modelMigrationApprovals.value = []
+  modelMigrationPreflights.value = {}
   modelPreview.value = null
   modelReleases.value = []
   modelDraftId.value = null
@@ -1156,6 +1160,23 @@ async function loadModelMigrationRecords() {
   const approvalBody = await approvalResponse.json() as ApiEnvelope<ModelMigrationApproval[]>
   if (!approvalResponse.ok || !approvalBody.success) throw new Error(approvalBody.message || '迁移审批记录读取失败。')
   modelMigrationApprovals.value = approvalBody.data
+}
+async function preflightModelMigration(recordId: number) {
+  if (modelMigrationPreflightBusy.value !== null) return
+  modelMigrationPreflightBusy.value = recordId
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/migration-records/' + recordId + '/preflight', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelMigrationPreflight>
+    if (!response.ok || !body.success) throw new Error(body.message || '迁移预检失败。')
+    modelMigrationPreflights.value = { ...modelMigrationPreflights.value, [recordId]: body.data }
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '迁移预检失败。'
+  } finally {
+    modelMigrationPreflightBusy.value = null
+  }
 }
 async function decideModelMigration(recordId: number, decision: 'approve' | 'reject') {
   if (modelMigrationDecisionBusy.value !== null) return
@@ -1843,6 +1864,14 @@ watch(securityTab, (tab) => {
                   <strong>记录 #{{ record.id }} · 草稿 v{{ record.targetDraftVersion }}</strong>
                   <span>发布版本 {{ record.fromRelease }} · {{ record.integrityVerified ? '摘要校验通过' : '完整性异常' }}</span>
                   <small>SHA-256：{{ record.planSha256.slice(0, 20) }}…</small>
+                  <div class="model-preview-actions">
+                    <button class="text-button" type="button" :disabled="modelMigrationPreflightBusy !== null" @click="preflightModelMigration(record.id)">{{ modelMigrationPreflightBusy === record.id ? '检查中…' : '执行前安全预检' }}</button>
+                  </div>
+                  <div v-if="modelMigrationPreflights[record.id]" class="security-note">
+                    <strong>{{ modelMigrationPreflights[record.id].reviewReady ? '审批与版本预检通过' : '预检未通过' }}</strong>
+                    <span v-if="modelMigrationPreflights[record.id].blockers.length">{{ modelMigrationPreflights[record.id].blockers.join('；') }}</span>
+                    <span v-if="!modelMigrationPreflights[record.id].executionEnabled">真实 DDL 执行当前未开放；预检通过不代表已经执行。</span>
+                  </div>
                   <template v-if="modelMigrationApprovals.find(item => item.migrationRecordId === record.id)">
                     <span v-if="modelMigrationApprovals.find(item => item.migrationRecordId === record.id)?.decision === 'REJECTED'">已拒绝</span>
                     <span v-else>{{ modelMigrationApprovals.find(item => item.migrationRecordId === record.id)?.valid ? '批准有效' : '批准已失效（版本变化、过期或完整性异常）' }}</span>

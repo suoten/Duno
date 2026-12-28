@@ -75,6 +75,12 @@ public class DataModelController {
         return ApiResponse.ok(models.listMigrationApprovals(modelId), traceId(request));
     }
 
+    @GetMapping("/migration-records/{recordId}/preflight")
+    public ApiResponse<DataModelDraftService.MigrationPreflight> migrationPreflight(
+            @PathVariable long recordId, HttpServletRequest request) {
+        return ApiResponse.ok(models.migrationPreflight(recordId), traceId(request));
+    }
+
     @PostMapping("/migration-records/{recordId}/approve")
     public ApiResponse<DataModelDraftService.MigrationApproval> approveMigrationPlan(
             @PathVariable long recordId, @Valid @RequestBody MigrationDecisionRequest body,
