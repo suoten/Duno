@@ -465,11 +465,14 @@ public class DataModelDraftService {
         if (!isMigrationTaskCancellationAllowed(current.status(), current.executionEnabled())) {
             throw new IllegalStateException("只有尚未执行且执行开关关闭的 PREPARED 任务可以取消");
         }
-        jdbc.update("""
+        int changed = jdbc.update("""
                 UPDATE duno_data_model_migration_task
                    SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP
                  WHERE id = ? AND status = 'PREPARED' AND execution_enabled = FALSE
                 """, taskId);
+        if (changed != 1) {
+            throw new IllegalStateException("迁移任务状态已变化，取消操作未完成");
+        }
         jdbc.update("""
                 INSERT INTO duno_data_model_migration_task_event
                     (task_id, event_type, from_status, to_status, actor_user_id, detail)
