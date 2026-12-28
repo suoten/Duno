@@ -3,6 +3,8 @@ package io.duno.server.api;
 import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.RolePermissionManagementService;
 import io.duno.server.identity.RoleQueryService;
+import io.duno.server.identity.RoleStatusManagementService;
+import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -19,10 +21,13 @@ import java.util.Map;
 public class RoleController {
     private final RoleQueryService queries;
     private final RolePermissionManagementService permissions;
+    private final RoleStatusManagementService statuses;
 
-    public RoleController(RoleQueryService queries, RolePermissionManagementService permissions) {
+    public RoleController(RoleQueryService queries, RolePermissionManagementService permissions,
+                          RoleStatusManagementService statuses) {
         this.queries = queries;
         this.permissions = permissions;
+        this.statuses = statuses;
     }
 
     @GetMapping
@@ -54,6 +59,17 @@ public class RoleController {
         boolean changed = permissions.revoke(roleCode, permissionCode);
         return ResponseEntity.ok(ApiResponse.ok(Map.of("changed", changed), traceId(request)));
     }
+
+    @PatchMapping("/{roleCode}/status")
+    public ApiResponse<Map<String, Boolean>> changeStatus(
+            @PathVariable @NotBlank @Size(max = 64) String roleCode,
+            @Valid @RequestBody RoleStatusRequest body,
+            HttpServletRequest request) {
+        boolean changed = statuses.changeStatus(roleCode, body.status());
+        return ApiResponse.ok(Map.of("changed", changed), traceId(request));
+    }
+
+    public record RoleStatusRequest(@NotBlank @Size(max = 16) String status) { }
 
     private String traceId(HttpServletRequest request) {
         Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);

@@ -55,7 +55,7 @@ public class UserRoleAssignmentService {
         try {
             roleId = jdbc.queryForObject("""
                     SELECT id FROM duno_role
-                     WHERE role_code = ? AND privileged_sod = FALSE
+                     WHERE role_code = ? AND privileged_sod = FALSE AND status = 'ACTIVE'
                      FOR UPDATE
                     """, Long.class, roleCode);
         } catch (EmptyResultDataAccessException missingOrPrivileged) {

@@ -21,16 +21,17 @@ public class RoleQueryService {
     public List<RoleSummary> listRoles() {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.ROLE_READ);
         return jdbc.query("""
-                SELECT r.role_code, r.role_name, r.privileged_sod,
+                SELECT r.role_code, r.role_name, r.privileged_sod, r.status,
                        COUNT(rp.permission_id) AS permission_count
                   FROM duno_role r
                   LEFT JOIN duno_role_permission rp ON rp.role_id = r.id
-                 GROUP BY r.id, r.role_code, r.role_name, r.privileged_sod
+                 GROUP BY r.id, r.role_code, r.role_name, r.privileged_sod, r.status
                  ORDER BY r.privileged_sod DESC, r.role_code ASC
                 """, (rs, rowNum) -> new RoleSummary(
                 rs.getString("role_code"),
                 rs.getString("role_name"),
                 rs.getBoolean("privileged_sod"),
+                rs.getString("status"),
                 rs.getLong("permission_count")));
     }
 
@@ -53,12 +54,12 @@ public class RoleQueryService {
                 rs.getString("resource_code"), rs.getString("action_code"),
                 rs.getString("description")), roleCode);
         List<RoleSummary> roles = jdbc.query("""
-                SELECT role_code, role_name, privileged_sod,
+                SELECT role_code, role_name, privileged_sod, status,
                        (SELECT COUNT(*) FROM duno_role_permission rp WHERE rp.role_id = duno_role.id) AS permission_count
                   FROM duno_role WHERE role_code = ?
                 """, (rs, rowNum) -> new RoleSummary(rs.getString("role_code"),
                 rs.getString("role_name"), rs.getBoolean("privileged_sod"),
-                rs.getLong("permission_count")), roleCode);
+                rs.getString("status"), rs.getLong("permission_count")), roleCode);
         if (roles.isEmpty()) {
             throw new IllegalArgumentException("角色不存在");
         }
@@ -87,6 +88,6 @@ public class RoleQueryService {
     }
 
     public record RoleSummary(String roleCode, String roleName,
-                               boolean privileged, long permissionCount) {
+                               boolean privileged, String status, long permissionCount) {
     }
 }

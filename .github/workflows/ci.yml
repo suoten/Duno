@@ -159,6 +159,15 @@ jobs:
             END;
           END $identity$;
           SQL
+      - name: Verify role lifecycle status baseline
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          role_status_column=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'duno_role' AND column_name = 'status')")
+          active_privileged_roles=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_role WHERE privileged_sod = TRUE AND status = 'ACTIVE'")
+          test "$role_status_column" = "t"
+          test "$active_privileged_roles" -eq 3
       - name: Verify
         run: mvn --batch-mode --no-transfer-progress clean verify
       - name: Smoke test standalone audit verifier

@@ -9,6 +9,8 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.List;
+import org.mockito.ArgumentCaptor;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -50,6 +52,22 @@ class PermissionAuthorizationServiceTest {
 
         assertThrows(IdentityAccessDeniedException.class,
                 () -> service.requireCurrentUserPermission("identity.user.manage"));
+    }
+
+    @Test
+    void permissionLookupRequiresAnActiveRoleInTheDatabase() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("alice", "n/a", List.of()));
+        when(jdbc.queryForObject(anyString(), eq(Integer.class),
+                eq("alice"), eq("identity.user.read"))).thenReturn(1);
+
+        service.requireCurrentUserPermission("identity.user.read");
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(), eq(Integer.class),
+                eq("alice"), eq("identity.user.read"));
+        assertTrue(sql.getValue().contains("JOIN duno_role r ON r.id = ur.role_id"));
+        assertTrue(sql.getValue().contains("r.status = 'ACTIVE'"));
     }
 
     @Test
