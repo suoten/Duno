@@ -1017,8 +1017,8 @@ async function openDataModel(modelId: number) {
     modelDraftDescription.value = body.data.model.description
     modelDraftStatus.value = body.data.model.status
     modelDraftVersion.value = body.data.model.version
-    modelDraftFields.value = body.data.fields
-    await loadModelReleases(modelId).map(field => ({ ...field }))
+    modelDraftFields.value = body.data.fields.map(field => ({ ...field }))
+    await loadModelReleases(modelId)
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '数据模型详情暂时不可用。'
   }
