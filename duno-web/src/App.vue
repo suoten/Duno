@@ -34,6 +34,7 @@ const sections = [
   { id: 'overview', label: '总览', icon: '◫' },
   { id: 'identity', label: '身份与组织', icon: '◎' },
   { id: 'security', label: '安全策略', icon: '◇' },
+  { id: 'developer', label: '开发工具', icon: '▦' },
   { id: 'audit', label: '审计中心', icon: '≋' },
 ]
 const title = computed(() => sections.find((item) => item.id === activeSection.value)?.label ?? '总览')
@@ -924,6 +925,155 @@ async function changeUserStatus() {
   }
 }
 
+
+type DataModelSummary = {
+  id: number; modelCode: string; modelName: string; description: string
+  status: 'DRAFT' | 'ARCHIVED'; version: number; fieldCount: number; updatedAt: string
+}
+type DataModelField = {
+  fieldCode: string; fieldName: string; fieldType: 'STRING' | 'TEXT' | 'INTEGER' | 'DECIMAL' | 'BOOLEAN' | 'DATE' | 'DATETIME'
+  required: boolean; uniqueValue: boolean; lengthLimit: number | null; sortOrder: number
+}
+type DataModelDetail = { model: DataModelSummary; fields: DataModelField[] }
+const dataModels = ref<DataModelSummary[]>([])
+const dataModelLoading = ref(false)
+const dataModelLoaded = ref(false)
+const dataModelError = ref('')
+const dataModelMessage = ref('')
+const modelDraftId = ref<number | null>(null)
+const modelDraftCode = ref('')
+const modelDraftName = ref('')
+const modelDraftDescription = ref('')
+const modelDraftStatus = ref<'DRAFT' | 'ARCHIVED'>('DRAFT')
+const modelDraftVersion = ref(1)
+const modelDraftFields = ref<DataModelField[]>([])
+const modelSaving = ref(false)
+const fieldTypeOptions = [
+  { value: 'STRING', label: '短文本' }, { value: 'TEXT', label: '长文本' },
+  { value: 'INTEGER', label: '整数' }, { value: 'DECIMAL', label: '小数' },
+  { value: 'BOOLEAN', label: '布尔值' }, { value: 'DATE', label: '日期' },
+  { value: 'DATETIME', label: '日期时间' },
+] as const
+
+function resetModelDraft() {
+  modelDraftId.value = null
+  modelDraftCode.value = ''
+  modelDraftName.value = ''
+  modelDraftDescription.value = ''
+  modelDraftStatus.value = 'DRAFT'
+  modelDraftVersion.value = 1
+  modelDraftFields.value = []
+  dataModelMessage.value = ''
+  dataModelError.value = ''
+}
+async function loadDataModels() {
+  dataModelLoading.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<DataModelSummary[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '数据模型目录读取失败。')
+    dataModels.value = body.data
+    dataModelLoaded.value = true
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '数据模型目录暂时不可用。'
+  } finally {
+    dataModelLoading.value = false
+  }
+}
+async function openDataModel(modelId: number) {
+  dataModelError.value = ''
+  dataModelMessage.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId, {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<DataModelDetail>
+    if (!response.ok || !body.success) throw new Error(body.message || '数据模型详情读取失败。')
+    modelDraftId.value = body.data.model.id
+    modelDraftCode.value = body.data.model.modelCode
+    modelDraftName.value = body.data.model.modelName
+    modelDraftDescription.value = body.data.model.description
+    modelDraftStatus.value = body.data.model.status
+    modelDraftVersion.value = body.data.model.version
+    modelDraftFields.value = body.data.fields.map(field => ({ ...field }))
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '数据模型详情暂时不可用。'
+  }
+}
+function addModelField() {
+  if (modelDraftFields.value.length >= 100) {
+    dataModelError.value = '单个模型最多支持100个字段。'
+    return
+  }
+  modelDraftFields.value.push({
+    fieldCode: '', fieldName: '', fieldType: 'STRING', required: false,
+    uniqueValue: false, lengthLimit: 255, sortOrder: modelDraftFields.value.length,
+  })
+}
+function removeModelField(index: number) {
+  modelDraftFields.value.splice(index, 1)
+  modelDraftFields.value.forEach((field, order) => { field.sortOrder = order })
+}
+async function saveModelDraft() {
+  if (modelSaving.value) return
+  dataModelError.value = ''
+  dataModelMessage.value = ''
+  if (!modelDraftName.value.trim()) { dataModelError.value = '请填写模型名称。'; return }
+  if (modelDraftFields.value.length > 100) { dataModelError.value = '单个模型最多支持100个字段。'; return }
+  modelSaving.value = true
+  try {
+    const headers = await csrfHeaders()
+    const payload = {
+      ...(modelDraftId.value === null ? { modelCode: modelDraftCode.value.trim() } : {}),
+      modelName: modelDraftName.value.trim(),
+      description: modelDraftDescription.value,
+      fields: modelDraftFields.value.map((field, index) => ({
+        ...field, fieldCode: field.fieldCode.trim(), fieldName: field.fieldName.trim(), sortOrder: index,
+      })),
+    }
+    const response = await fetch(
+      modelDraftId.value === null ? '/api/v1/developer/models' : '/api/v1/developer/models/' + modelDraftId.value,
+      { method: modelDraftId.value === null ? 'POST' : 'PUT', credentials: 'same-origin',
+        headers, body: JSON.stringify(payload) },
+    )
+    const body = await response.json() as ApiEnvelope<number | boolean>
+    if (!response.ok || !body.success) throw new Error(body.message || '数据模型草稿保存失败。')
+    const savedId = modelDraftId.value ?? Number(body.data)
+    await loadDataModels()
+    await openDataModel(savedId)
+    dataModelMessage.value = '模型草稿已保存。当前只保存元数据，不会创建或修改业务数据表。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '数据模型草稿保存失败。'
+  } finally {
+    modelSaving.value = false
+  }
+}
+async function archiveDataModel() {
+  if (modelDraftId.value === null || modelDraftStatus.value !== 'DRAFT' || modelSaving.value) return
+  if (!window.confirm('归档后此模型草稿将变为只读，确定继续吗？')) return
+  modelSaving.value = true
+  dataModelError.value = ''
+  dataModelMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/models/' + modelDraftId.value, {
+      method: 'DELETE', credentials: 'same-origin', headers,
+    })
+    const body = await response.json() as ApiEnvelope<boolean>
+    if (!response.ok || !body.success) throw new Error(body.message || '模型归档失败。')
+    await loadDataModels()
+    await openDataModel(modelDraftId.value)
+    dataModelMessage.value = '模型草稿已归档，字段定义保留供审计与后续迁移使用。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '模型归档失败。'
+  } finally {
+    modelSaving.value = false
+  }
+}
+
 type AuditEvent = {
   id: number
   eventType: string
@@ -1061,6 +1211,7 @@ watch(activeSection, (section) => {
     if (securityTab.value === 'roles' && !roleCatalogLoaded.value) void loadRoles()
     if (securityTab.value === 'mfa' && !mfaStatus.value) void loadMfaStatus()
   }
+  if (section === 'developer' && !dataModelLoaded.value) void loadDataModels()
   if (section === 'audit' && !auditLoaded.value) void loadAuditEvents()
 })
 watch(securityTab, (tab) => {
@@ -1440,6 +1591,65 @@ watch(securityTab, (tab) => {
             <div class="pagination"><span>第 {{ auditPage + 1 }} / {{ auditPageCount }} 页</span><div><button type="button" :disabled="auditPage === 0 || auditLoading" @click="auditPage--; loadAuditEvents()">上一页</button><button type="button" :disabled="auditPage + 1 >= auditPageCount || auditLoading" @click="auditPage++; loadAuditEvents()">下一页</button></div></div>
           </div>
           <p class="security-note">此处为只读检索界面，不提供审计记录修改或删除操作。审计哈希链支持独立完整性核验；筛选结果按发生时间倒序排列。</p>
+        </template>
+        <template v-else-if="activeSection === 'developer'">
+          <div class="page-toolbar">
+            <div><h2>数据模型草稿</h2><p>定义业务实体和字段。当前阶段仅保存模型元数据，不会直接执行建表或修改业务数据。</p></div>
+            <div class="toolbar-actions">
+              <button class="back-button" type="button" :disabled="dataModelLoading" @click="loadDataModels">{{ dataModelLoading ? '正在刷新…' : '刷新目录' }}</button>
+              <button class="primary-button" type="button" @click="resetModelDraft">新建模型</button>
+            </div>
+          </div>
+          <div v-if="dataModelError" class="feedback error-feedback" role="alert"><strong>数据模型操作未完成</strong><p>{{ dataModelError }}</p></div>
+          <div v-if="dataModelMessage" class="action-success" role="status">{{ dataModelMessage }}</div>
+          <div class="model-workspace">
+            <section class="role-list-panel model-list-panel">
+              <div class="table-meta"><span>模型目录</span><span>{{ dataModelLoading ? '正在加载…' : dataModels.length + ' 个模型' }}</span></div>
+              <button v-for="model in dataModels" :key="model.id" type="button" class="role-item"
+                :class="{ selected: modelDraftId === model.id }" @click="openDataModel(model.id)">
+                <span class="role-symbol">模</span>
+                <span class="role-copy"><strong>{{ model.modelName }}</strong><small>{{ model.modelCode }}</small></span>
+                <span class="role-count">{{ model.fieldCount }} 字段 · {{ model.status === 'DRAFT' ? '草稿' : '已归档' }}</span>
+              </button>
+              <div v-if="!dataModelLoading && !dataModels.length" class="role-empty">还没有模型，创建第一个业务模型开始建模。</div>
+            </section>
+            <section class="permission-panel model-editor-panel">
+              <template v-if="modelDraftId === null || modelDraftId !== null">
+                <div class="permission-heading">
+                  <div><span class="detail-kicker">DATA MODEL DESIGNER</span><h2>{{ modelDraftId === null ? '新建模型' : modelDraftName }}</h2>
+                    <p>{{ modelDraftId === null ? '先定义模型标识，再添加字段。' : '版本 v' + modelDraftVersion + ' · ' + modelDraftCode }}</p></div>
+                  <span class="editable-label">{{ modelDraftStatus === 'DRAFT' ? '草稿' : '已归档' }}</span>
+                </div>
+                <div class="model-form-grid">
+                  <label v-if="modelDraftId === null">模型编码<input v-model="modelDraftCode" maxlength="63" placeholder="例如 customer_profile" autocomplete="off"></label>
+                  <label>模型名称<input v-model="modelDraftName" maxlength="128" placeholder="例如 客户档案"></label>
+                  <label class="model-description-field">模型说明<textarea v-model="modelDraftDescription" maxlength="512" rows="2" placeholder="描述模型用途和业务边界"></textarea></label>
+                </div>
+                <div class="model-fields-heading"><div><strong>字段定义</strong><span>{{ modelDraftFields.length }} / 100</span></div>
+                  <button class="secondary-button" type="button" :disabled="modelDraftStatus !== 'DRAFT' || modelDraftFields.length >= 100" @click="addModelField">添加字段</button></div>
+                <div v-if="modelDraftFields.length" class="model-field-list">
+                  <div v-for="(field, index) in modelDraftFields" :key="index" class="model-field-row">
+                    <label>字段编码<input v-model="field.fieldCode" maxlength="63" :disabled="modelDraftStatus !== 'DRAFT'" placeholder="customer_name"></label>
+                    <label>字段名称<input v-model="field.fieldName" maxlength="128" :disabled="modelDraftStatus !== 'DRAFT'" placeholder="客户名称"></label>
+                    <label>数据类型<select v-model="field.fieldType" :disabled="modelDraftStatus !== 'DRAFT'"><option v-for="option in fieldTypeOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label>
+                    <label v-if="field.fieldType === 'STRING' || field.fieldType === 'TEXT'">最大长度<input v-model.number="field.lengthLimit" type="number" min="1" max="4000" :disabled="modelDraftStatus !== 'DRAFT'"></label>
+                    <div class="model-field-options">
+                      <label><input v-model="field.required" type="checkbox" :disabled="modelDraftStatus !== 'DRAFT'"> 必填</label>
+                      <label><input v-model="field.uniqueValue" type="checkbox" :disabled="modelDraftStatus !== 'DRAFT'"> 唯一值</label>
+                      <button class="text-button danger-text" type="button" :disabled="modelDraftStatus !== 'DRAFT'" @click="removeModelField(index)">移除</button>
+                    </div>
+                  </div>
+                </div>
+                <div v-else class="role-detail-empty model-empty"><span class="placeholder-icon">▦</span><strong>尚未添加字段</strong><p>字段编码使用小写字母、数字和下划线，例如 customer_name。</p></div>
+                <div class="model-editor-footer">
+                  <span>系统保留字段（id、created_at、updated_at 等）由平台统一管理。</span>
+                  <div><button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving" @click="archiveDataModel">归档草稿</button>
+                    <button class="primary-button" type="button" :disabled="modelSaving || modelDraftStatus !== 'DRAFT'" @click="saveModelDraft">{{ modelSaving ? '正在保存…' : '保存模型草稿' }}</button></div>
+                </div>
+              </template>
+            </section>
+          </div>
+          <p class="security-note">模型编码和字段编码只允许安全标识符；系统字段不可覆盖；字段数量上限为100。模型编辑需要独立的 developer.model.manage 权限，读取使用 developer.model.read。</p>
         </template>
         <div v-else class="placeholder-card">
           <span class="placeholder-icon">◇</span><h2>{{ title }}模块正在建设</h2>
