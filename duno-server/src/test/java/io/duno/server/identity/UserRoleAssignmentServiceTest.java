@@ -83,6 +83,25 @@ class UserRoleAssignmentServiceTest {
         verify(jdbc, never()).update(contains("INSERT INTO duno_security_event"), any(), any(), any(), any());
     }
 
+    @Test
+    void disabledOrdinaryRoleCanStillBeRevoked() {
+        authenticate();
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("security-operator")))
+                .thenReturn(2L);
+        when(jdbc.queryForObject(contains("SELECT status FROM duno_user"), eq(String.class), eq(7L)))
+                .thenReturn("ACTIVE");
+        when(jdbc.queryForObject(contains("privileged_sod = FALSE"), eq(Long.class), eq("operator")))
+                .thenReturn(4L);
+        when(jdbc.update(contains("DELETE FROM duno_user_role"), eq(7L), eq(4L))).thenReturn(1);
+        when(jdbc.update(contains("INSERT INTO duno_security_event"), eq("USER_ROLE_REVOKED"),
+                eq(2L), eq(7L), eq("operator"))).thenReturn(1);
+
+        assertTrue(service.revoke(7L, "operator"));
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(), eq(Long.class), eq("operator"));
+        assertFalse(sql.getValue().contains("status = 'ACTIVE'"));
+    }
+
     private static void authenticate() {
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated("security-operator", "n/a", List.of()));

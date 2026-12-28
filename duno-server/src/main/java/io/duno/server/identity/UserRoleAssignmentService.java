@@ -53,11 +53,16 @@ public class UserRoleAssignmentService {
 
         Long roleId;
         try {
-            roleId = jdbc.queryForObject("""
+            String roleLookup = assign ? """
                     SELECT id FROM duno_role
                      WHERE role_code = ? AND privileged_sod = FALSE AND status = 'ACTIVE'
                      FOR UPDATE
-                    """, Long.class, roleCode);
+                    """ : """
+                    SELECT id FROM duno_role
+                     WHERE role_code = ? AND privileged_sod = FALSE
+                     FOR UPDATE
+                    """;
+            roleId = jdbc.queryForObject(roleLookup, Long.class, roleCode);
         } catch (EmptyResultDataAccessException missingOrPrivileged) {
             throw new IdentityAccessDeniedException("角色不存在或属于受保护的三员角色");
         }
