@@ -214,3 +214,18 @@ tbody tr:hover { background: #fbfcfe; }
 .danger-text:disabled { opacity: .4; cursor: not-allowed; }
 td strong { color: #3b4d63; font-size: 11px; font-weight: 650; }
 @media (max-width: 480px) { .identity-tabs { width: 100%; } .identity-tabs button { flex: 1; } }
+
+
+/* User role and position assignment controls */
+.assignment-section { padding: 15px 0; border-top: 1px solid #edf1f5; }
+.assignment-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.assignment-title strong { color: #40536a; font-size: 11px; }
+.assignment-title span { color: #9aa5b2; font-size: 9px; text-align: right; }
+.assignment-controls { display: flex; gap: 8px; }
+.assignment-controls select { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid #dce3eb; border-radius: 6px; background: #fff; color: #4b5d73; font: inherit; font-size: 10px; }
+.assignment-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; align-items: center; }
+.assignment-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 7px; border: 1px solid #dce6f0; border-radius: 5px; background: #f5f8fb; color: #506982; font-size: 9px; }
+.assignment-chip button { border: 0; padding: 0 1px; background: transparent; color: #8a98a8; cursor: pointer; font-size: 13px; line-height: 1; }
+.assignment-chip button:hover { color: #ad6259; }
+.assignment-chip button:disabled { opacity: .45; cursor: wait; }
+@media (max-width: 420px) { .assignment-title { align-items: flex-start; flex-direction: column; } .assignment-title span { text-align: left; } }
