@@ -74,3 +74,12 @@ The catalog stores identifiers and metadata as bound SQL parameters. It never co
 | POST | /api/v1/developer/backup-artifacts/{id}/attest | developer.model.manage | Record an operator-observed SHA-256 and byte size; marks the manifest ATTESTED or MISMATCH |
 
 Backup artifact records are append-only. The manifest cannot be edited after registration, and its attestation cannot be overwritten. This is deliberately a metadata-only foundation: the API does not connect to object storage, read artifact bytes, create database backups, or perform restore tests. An ATTESTED result means only that the operator-submitted digest and size match the registered manifest; it is not an independent content-integrity check or proof that the backup is restorable. A mismatch is retained as an auditable result and cannot be retried by editing the original record; register a new manifest after investigating the discrepancy.
+
+## Restore rehearsal records (operator-reported)
+
+| Method | Endpoint | Permission | Purpose |
+| --- | --- | --- | --- |
+| GET | /api/v1/developer/backup-artifacts/{artifactId}/restore-rehearsals?limit={size} | developer.model.read | List immutable restore rehearsal records |
+| POST | /api/v1/developer/backup-artifacts/{artifactId}/restore-rehearsals | developer.model.manage | Record a PASS, FAIL or INCOMPLETE operator-reported rehearsal with an evidence reference |
+
+A rehearsal can only reference an artifact whose manifest has an ATTESTED metadata match, and the rehearsal recorder must differ from the backup attester. PostgreSQL enforces both rules and makes rehearsal records append-only. These records are operator reports, not proof of a platform-executed restore: Duno does not yet connect to backup storage or launch an isolated restore environment. Evidence references are retained for later integration with a storage/evidence provider.
