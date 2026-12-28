@@ -45,7 +45,7 @@ jobs:
           while IFS= read -r migration; do
             echo "Applying $migration"
             psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --file "$migration"
-          done < <(printf '%s\\n' duno-server/src/main/resources/db/migration/V*.sql | sort -V)
+          done < <(find duno-server/src/main/resources/db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
       - name: Verify append-only audit chain protections
         env:
           PGPASSWORD: duno_ci_only
