@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
@@ -24,11 +25,11 @@ class MfaChallengeSessionServiceTest {
     void beginInvalidatesPreviousSessionAndPersistsChallengeOnlyAuthentication() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         MockHttpServletResponse response = new MockHttpServletResponse();
-        HttpSession previous = request.getSession(true);
+        MockHttpSession previous = (MockHttpSession) request.getSession(true);
 
         service.begin(request, response, 42L, "alice");
 
-        assertThrows(IllegalStateException.class, previous::getId);
+        assertTrue(previous.isInvalid());
         HttpSession session = request.getSession(false);
         assertNotNull(session);
         assertEquals(300, session.getMaxInactiveInterval());
@@ -77,11 +78,11 @@ class MfaChallengeSessionServiceTest {
     void clearInvalidatesSessionAndSecurityContext() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         service.begin(request, new MockHttpServletResponse(), 42L, "alice");
-        HttpSession session = request.getSession(false);
+        MockHttpSession session = (MockHttpSession) request.getSession(false);
 
         service.clear(request);
 
-        assertThrows(IllegalStateException.class, session::getId);
+        assertTrue(session.isInvalid());
         assertNull(SecurityContextHolder.getContext().getAuthentication());
     }
 
