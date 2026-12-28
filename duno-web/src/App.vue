@@ -311,6 +311,8 @@ const recoveryCodes = ref<string[]>([])
 const recoveryCodesVisible = ref(false)
 const recoveryRotateOpen = ref(false)
 const recoveryRotateCode = ref('')
+const mfaResetOpen = ref(false)
+const mfaResetCode = ref('')
 const mfaActivationPendingLogout = ref(false)
 
 type Role = { roleCode: string; roleName: string; privileged: boolean; status: 'ACTIVE' | 'DISABLED'; permissionCount: number }
@@ -534,6 +536,38 @@ async function activateMfa() {
     mfaMessage.value = '多因素认证已启用。请立即保存以下一次性恢复码；离开此页面后将无法再次查看。'
   } catch (cause) {
     mfaError.value = cause instanceof Error ? cause.message : '启用多因素认证失败，请稍后重试。'
+  } finally {
+    mfaBusy.value = false
+  }
+}
+
+async function resetMfaAuthenticator() {
+  if (mfaBusy.value) return
+  if (!window.confirm('这将立即停用旧认证器并撤销所有旧恢复码。你必须重新绑定并启用 MFA。确定继续吗？')) return
+  const factor = mfaResetCode.value.trim()
+  if (!/^\\d{6}$/.test(factor) && !/^[A-Za-z0-9_-]{32}$/.test(factor)) {
+    mfaError.value = '请输入6位动态验证码或32位未使用的恢复码。'
+    return
+  }
+  mfaBusy.value = true
+  mfaError.value = ''
+  mfaMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/security/mfa/recovery/reset-authenticator', {
+      method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ code: factor }),
+    })
+    const body = await response.json() as ApiEnvelope<{ secret: string; provisioningUri: string; expiresAt: string }>
+    if (!response.ok || !body.success || !body.data) throw new Error(body.message || '认证器重置失败。')
+    mfaSecret.value = body.data.secret
+    mfaProvisioningUri.value = body.data.provisioningUri
+    mfaConfirmCode.value = ''
+    mfaResetCode.value = ''
+    mfaResetOpen.value = false
+    mfaStatus.value = { enabled: false, confirmed: false, pending: true, pendingExpiresAt: body.data.expiresAt }
+    mfaMessage.value = '身份验证成功，旧认证器与恢复码已失效。请立即添加新密钥，并重新完成绑定确认和启用。'
+  } catch (cause) {
+    mfaError.value = cause instanceof Error ? cause.message : '认证器重置失败，请稍后重试。'
   } finally {
     mfaBusy.value = false
   }
@@ -1266,7 +1300,15 @@ watch(securityTab, (tab) => {
               </template>
               <template v-else-if="mfaStatus.enabled">
                 <p class="mfa-guidance">此账号已启用多因素认证。登录时需要密码和认证器动态验证码；恢复码只能使用一次。轮换恢复码需要再次验证当前动态验证码或一枚未使用的恢复码。</p>
-                <button class="secondary-button" type="button" @click="recoveryRotateOpen = !recoveryRotateOpen">{{ recoveryRotateOpen ? '取消轮换' : '轮换恢复码' }}</button>
+                <div class="mfa-actions">
+                  <button class="secondary-button" type="button" @click="recoveryRotateOpen = !recoveryRotateOpen">{{ recoveryRotateOpen ? '取消轮换' : '轮换恢复码' }}</button>
+                  <button class="secondary-button" type="button" @click="mfaResetOpen = !mfaResetOpen">{{ mfaResetOpen ? '取消重置' : '更换或丢失认证器' }}</button>
+                </div>
+                <form v-if="mfaResetOpen" class="mfa-inline-form" @submit.prevent="resetMfaAuthenticator">
+                  <label>当前动态验证码或未使用恢复码<input v-model="mfaResetCode" maxlength="32" autocomplete="one-time-code" placeholder="6位验证码或32位恢复码" required></label>
+                  <button class="primary-button" type="submit" :disabled="mfaBusy">{{ mfaBusy ? '正在重置…' : '验证并重新绑定认证器' }}</button>
+                  <p class="form-hint">重置会撤销旧认证器和全部旧恢复码。验证成功后请立即绑定新认证器并重新启用 MFA。</p>
+                </form>
                 <form v-if="recoveryRotateOpen" class="mfa-inline-form" @submit.prevent="rotateRecoveryCodes">
                   <label>当前动态验证码或未使用恢复码<input v-model="recoveryRotateCode" maxlength="32" autocomplete="one-time-code" placeholder="6位验证码或32位恢复码" required></label>
                   <button class="primary-button" type="submit" :disabled="mfaBusy">{{ mfaBusy ? '正在轮换…' : '验证并轮换恢复码' }}</button>
