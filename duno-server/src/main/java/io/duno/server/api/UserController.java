@@ -4,6 +4,7 @@ import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.UserQueryService;
 import io.duno.server.identity.UserStatusManagementService;
 import io.duno.server.identity.UserDepartmentAssignmentService;
+import io.duno.server.identity.UserManagementService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -21,12 +22,38 @@ public class UserController {
     private final UserQueryService queries;
     private final UserStatusManagementService statusManagement;
     private final UserDepartmentAssignmentService departmentAssignments;
+    private final UserManagementService management;
 
     public UserController(UserQueryService queries, UserStatusManagementService statusManagement,
-                          UserDepartmentAssignmentService departmentAssignments) {
+                          UserDepartmentAssignmentService departmentAssignments, UserManagementService management) {
         this.queries = queries;
         this.statusManagement = statusManagement;
         this.departmentAssignments = departmentAssignments;
+        this.management = management;
+    }
+
+    @PostMapping
+    public ApiResponse<Long> create(@Valid @RequestBody UserCreateRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(management.create(body.username(), body.displayName(),
+                body.initialPassword(), body.departmentId()), traceId(request));
+    }
+
+    @PatchMapping("/{userId}/profile")
+    public ApiResponse<Boolean> updateProfile(@PathVariable long userId,
+            @Valid @RequestBody UserProfileRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(management.updateProfile(userId, body.displayName()), traceId(request));
+    }
+
+    public record UserCreateRequest(@NotBlank @jakarta.validation.constraints.Size(max = 64) String username,
+            @NotBlank @jakarta.validation.constraints.Size(max = 128) String displayName,
+            @NotBlank @jakarta.validation.constraints.Size(min = 12, max = 128) String initialPassword,
+            @jakarta.validation.constraints.Positive Long departmentId) { }
+
+    public record UserProfileRequest(@NotBlank @jakarta.validation.constraints.Size(max = 128) String displayName) { }
+
+    private static String traceId(HttpServletRequest request) {
+        Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
+        return value instanceof String id ? id : "unknown";
     }
 
     @PatchMapping("/{userId}/status")
