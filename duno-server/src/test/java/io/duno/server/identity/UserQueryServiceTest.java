@@ -16,7 +16,30 @@ class UserQueryServiceTest {
         doThrow(new IdentityAccessDeniedException("denied"))
                 .when(authorization).requireCurrentUserPermission(PermissionCodes.Identity.USER_READ);
 
-        assertThrows(IdentityAccessDeniedException.class, service::listUsers);
+        assertThrows(IdentityAccessDeniedException.class,
+                () -> service.searchUsers(null, null, null, 0, 20));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsInvalidPageAndSizeBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.searchUsers(null, null, null, -1, 20));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.searchUsers(null, null, null, 0, 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.searchUsers(null, null, null, 0, 101));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsInvalidDepartmentAndOversizedFiltersBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.searchUsers(null, null, 0L, 0, 20));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.searchUsers("x".repeat(101), null, null, 0, 20));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.searchUsers(null, "x".repeat(21), null, 0, 20));
         verifyNoInteractions(jdbc);
     }
 }
