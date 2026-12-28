@@ -16,8 +16,9 @@ class MfaEnrollmentServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final TotpService totp = new TotpService();
     private final MfaSecretEncryptionService encryption = mock(MfaSecretEncryptionService.class);
+    private final MfaEnrollmentAttemptService attempts = mock(MfaEnrollmentAttemptService.class);
     private final Clock clock = Clock.fixed(Instant.ofEpochSecond(1_700_000_000L), ZoneOffset.UTC);
-    private final MfaEnrollmentService service = new MfaEnrollmentService(jdbc, totp, encryption, clock);
+    private final MfaEnrollmentService service = new MfaEnrollmentService(jdbc, totp, encryption, attempts, clock);
 
     @Test
     void beginStoresEncryptedPendingSeedAndReturnsTenMinuteExpiry() {
@@ -41,13 +42,15 @@ class MfaEnrollmentServiceTest {
         String secret = totp.generateSecret();
         String ciphertext = "v1.pending";
         String code = totp.codeAt(secret, clock.instant(), 6);
-        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
+        when(jdbc.queryForObject(contains("WHERE username = ?"), any(RowMapper.class), eq("alice")))
                 .thenReturn(account(12L, false, null, ciphertext, clock.instant().plusSeconds(600)));
         when(encryption.decrypt(ciphertext)).thenReturn(secret);
         when(jdbc.update(contains("SET mfa_secret_ciphertext = mfa_pending_secret_ciphertext"),
                 anyLong(), eq(12L), eq(ciphertext))).thenReturn(1);
 
         assertDoesNotThrow(() -> service.confirm("alice", code));
+        verify(attempts).assertAllowed(12L);
+        verify(attempts).recordSuccess(12L);
         verify(jdbc).update(contains("mfa_enabled = FALSE"), anyLong(), eq(12L), eq(ciphertext));
         verify(jdbc).update(contains("MFA_ENROLLMENT_CONFIRMED"), eq(12L), eq(12L));
     }
@@ -55,7 +58,7 @@ class MfaEnrollmentServiceTest {
     @Test
     void rejectsExpiredEnrollmentWithoutDecryptingOrUpdating() {
         String ciphertext = "v1.pending";
-        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
+        when(jdbc.queryForObject(contains("WHERE username = ?"), any(RowMapper.class), eq("alice")))
                 .thenReturn(account(12L, false, null, ciphertext, clock.instant().minusSeconds(1)));
         assertThrows(IllegalStateException.class, () -> service.confirm("alice", "123456"));
         verify(encryption, never()).decrypt(anyString());
@@ -66,10 +69,12 @@ class MfaEnrollmentServiceTest {
     @Test
     void rejectsInvalidCodeWithoutChangingEnrollment() {
         String ciphertext = "v1.pending";
-        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
+        when(jdbc.queryForObject(contains("WHERE username = ?"), any(RowMapper.class), eq("alice")))
                 .thenReturn(account(12L, false, null, ciphertext, clock.instant().plusSeconds(600)));
         when(encryption.decrypt(ciphertext)).thenReturn(totp.generateSecret());
         assertThrows(IllegalArgumentException.class, () -> service.confirm("alice", "000000"));
+        verify(attempts).assertAllowed(12L);
+        verify(attempts).recordFailure(12L);
         verify(jdbc, never()).update(contains("SET mfa_secret_ciphertext = mfa_pending_secret_ciphertext"),
                 anyLong(), anyLong(), anyString());
     }

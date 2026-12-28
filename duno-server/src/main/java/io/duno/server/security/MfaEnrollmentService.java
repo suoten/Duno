@@ -17,22 +17,26 @@ public class MfaEnrollmentService {
     private final JdbcTemplate jdbc;
     private final TotpService totp;
     private final MfaSecretEncryptionService encryption;
+    private final MfaEnrollmentAttemptService attempts;
     private final Clock clock;
 
-    public MfaEnrollmentService(JdbcTemplate jdbc, TotpService totp, MfaSecretEncryptionService encryption) {
-        this(jdbc, totp, encryption, Clock.systemUTC());
+    public MfaEnrollmentService(JdbcTemplate jdbc, TotpService totp, MfaSecretEncryptionService encryption,
+                                MfaEnrollmentAttemptService attempts) {
+        this(jdbc, totp, encryption, attempts, Clock.systemUTC());
     }
 
-    MfaEnrollmentService(JdbcTemplate jdbc, TotpService totp, MfaSecretEncryptionService encryption, Clock clock) {
+    MfaEnrollmentService(JdbcTemplate jdbc, TotpService totp, MfaSecretEncryptionService encryption,
+                         MfaEnrollmentAttemptService attempts, Clock clock) {
         this.jdbc = jdbc;
         this.totp = totp;
         this.encryption = encryption;
+        this.attempts = attempts;
         this.clock = clock;
     }
 
     @Transactional
     public Enrollment begin(String username) {
-        Account account = lockActiveAccount(username);
+        Account account = loadActiveAccount(username, true);
         if (account.mfaEnabled()) throw new IllegalStateException("MFA is already active for this account");
         String secret = totp.generateSecret();
         String ciphertext = encryption.encrypt(secret);
@@ -53,7 +57,8 @@ public class MfaEnrollmentService {
 
     @Transactional
     public void confirm(String username, String code) {
-        Account account = lockActiveAccount(username);
+        Account account = loadActiveAccount(username, false);
+        attempts.assertAllowed(account.id());
         Instant now = Instant.now(clock);
         if (account.mfaEnabled() || account.confirmedAt() != null
                 || account.pendingSecretCiphertext() == null || account.pendingSecretCiphertext().isBlank()
@@ -62,7 +67,10 @@ public class MfaEnrollmentService {
         }
         String secret = encryption.decrypt(account.pendingSecretCiphertext());
         var matching = totp.matchingStep(secret, code, now);
-        if (matching.isEmpty()) throw new IllegalArgumentException("Invalid MFA verification code");
+        if (matching.isEmpty()) {
+            attempts.recordFailure(account.id());
+            throw new IllegalArgumentException("Invalid MFA verification code");
+        }
 
         long acceptedStep = matching.getAsLong();
         int changed = jdbc.update("""
@@ -78,20 +86,21 @@ public class MfaEnrollmentService {
                    AND mfa_enrollment_expires_at > CURRENT_TIMESTAMP
                 """, acceptedStep, account.id(), account.pendingSecretCiphertext());
         if (changed != 1) throw new IllegalArgumentException("MFA enrollment has changed or expired; start again");
+        attempts.recordSuccess(account.id());
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('MFA_ENROLLMENT_CONFIRMED', ?, ?, '{}'::jsonb)
                 """, account.id(), account.id());
     }
 
-    private Account lockActiveAccount(String username) {
+    private Account loadActiveAccount(String username, boolean lock) {
         if (username == null || username.isBlank()) throw new IllegalArgumentException("Authenticated account is required");
         try {
             Account account = jdbc.queryForObject("""
                     SELECT id, status, mfa_enabled, mfa_confirmed_at,
                            mfa_pending_secret_ciphertext, mfa_enrollment_expires_at
-                      FROM duno_user WHERE username = ? FOR UPDATE
-                    """, (rs, rowNum) -> new Account(
+                      FROM duno_user WHERE username = ?
+                    """ + (lock ? " FOR UPDATE" : ""), (rs, rowNum) -> new Account(
                     rs.getLong("id"), rs.getString("status"), rs.getBoolean("mfa_enabled"),
                     rs.getTimestamp("mfa_confirmed_at") == null ? null : rs.getTimestamp("mfa_confirmed_at").toInstant(),
                     rs.getString("mfa_pending_secret_ciphertext"),
