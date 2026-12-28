@@ -625,7 +625,7 @@ watch(activeSection, (section) => {
                     </select>
                     <button class="permission-action grant" type="button" :disabled="!roleToAssign || assignmentLoading" @click="changeUserAssignment('roles', true)">分配</button>
                   </div>
-                  <div class="assignment-chips"><span v-for="code in selectedUser.roleCodes" :key="code" class="assignment-chip">{{ code }} <button type="button" :disabled="assignmentLoading" :aria-label="`撤销角色 ${code}`" @click="roleToAssign = code; changeUserAssignment('roles', false)">×</button></span><span v-if="!selectedUser.roleCodes.length" class="muted">尚未分配普通角色</span></div>
+                  <div class="assignment-chips"><span v-for="code in (selectedUser?.roleCodes ?? [])" :key="code" class="assignment-chip">{{ code }} <button type="button" :disabled="assignmentLoading" :aria-label="`撤销角色 ${code}`" @click="roleToAssign = code; changeUserAssignment('roles', false)">×</button></span><span v-if="!(selectedUser?.roleCodes?.length)" class="muted">尚未分配普通角色</span></div>
                 </div>
                 <div class="assignment-section">
                   <div class="assignment-title"><strong>岗位分配</strong><span>岗位必须属于用户当前部门</span></div>
@@ -636,7 +636,7 @@ watch(activeSection, (section) => {
                     </select>
                     <button class="permission-action grant" type="button" :disabled="!positionToAssign || assignmentLoading" @click="changeUserAssignment('positions', true)">分配</button>
                   </div>
-                  <div class="assignment-chips"><span v-for="code in selectedUser.positionCodes" :key="code" class="assignment-chip">{{ code }} <button type="button" :disabled="assignmentLoading" :aria-label="`撤销岗位 ${code}`" @click="positionToAssign = code; changeUserAssignment('positions', false)">×</button></span><span v-if="!selectedUser.positionCodes.length" class="muted">尚未分配岗位</span></div>
+                  <div class="assignment-chips"><span v-for="code in (selectedUser?.positionCodes ?? [])" :key="code" class="assignment-chip">{{ code }} <button type="button" :disabled="assignmentLoading" :aria-label="`撤销岗位 ${code}`" @click="positionToAssign = code; changeUserAssignment('positions', false)">×</button></span><span v-if="!(selectedUser?.positionCodes?.length)" class="muted">尚未分配岗位</span></div>
                 </div>
 
                 <div v-if="actionMessage" class="action-success" role="status">{{ actionMessage }}</div>
