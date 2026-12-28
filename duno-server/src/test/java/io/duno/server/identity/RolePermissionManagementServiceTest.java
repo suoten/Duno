@@ -47,12 +47,12 @@ class RolePermissionManagementServiceTest {
         authenticate();
         stubLookups();
         when(jdbc.update(anyString(), eq(20L), eq(30L), eq(7L))).thenReturn(1);
-        when(jdbc.update(anyString(), eq("ROLE_PERMISSION_GRANTED"), eq(7L), anyString())).thenReturn(1);
+        when(jdbc.update(anyString(), eq("ROLE_PERMISSION_GRANTED"), eq(7L), eq("operator"), eq("ticket.read"))).thenReturn(1);
 
         assertTrue(service.grant("operator", "ticket.read"));
 
         verify(authorization).requireCurrentUserPermission(PermissionCodes.Security.PERMISSION_MANAGE);
-        verify(jdbc).update(anyString(), eq("ROLE_PERMISSION_GRANTED"), eq(7L), anyString());
+        verify(jdbc).update(anyString(), eq("ROLE_PERMISSION_GRANTED"), eq(7L), eq("operator"), eq("ticket.read"));
     }
 
     @Test
@@ -62,7 +62,7 @@ class RolePermissionManagementServiceTest {
         when(jdbc.update(anyString(), eq(20L), eq(30L), eq(7L))).thenReturn(0);
 
         assertFalse(service.grant("operator", "ticket.read"));
-        verify(jdbc, never()).update(anyString(), eq("ROLE_PERMISSION_GRANTED"), eq(7L), anyString());
+        verify(jdbc, never()).update(anyString(), eq("ROLE_PERMISSION_GRANTED"), eq(7L), anyString(), anyString());
     }
 
     @Test
@@ -91,9 +91,9 @@ class RolePermissionManagementServiceTest {
         authenticate();
         stubLookups();
         when(jdbc.update(anyString(), eq(20L), eq(30L))).thenReturn(1);
-        when(jdbc.update(anyString(), eq("ROLE_PERMISSION_REVOKED"), eq(7L), anyString())).thenReturn(1);
+        when(jdbc.update(anyString(), eq("ROLE_PERMISSION_REVOKED"), eq(7L), eq("operator"), eq("ticket.read"))).thenReturn(1);
 
         assertDoesNotThrow(() -> service.revoke("operator", "ticket.read"));
-        verify(jdbc).update(anyString(), eq("ROLE_PERMISSION_REVOKED"), eq(7L), anyString());
+        verify(jdbc).update(anyString(), eq("ROLE_PERMISSION_REVOKED"), eq(7L), eq("operator"), eq("ticket.read"));
     }
 }
