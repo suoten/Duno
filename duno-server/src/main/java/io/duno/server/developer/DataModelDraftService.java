@@ -213,7 +213,7 @@ public class DataModelDraftService {
 
     private static void validateFields(List<FieldDefinition> fields) {
         if (fields == null || fields.size() > MAX_FIELDS) {
-            throw new IllegalArgumentException("字段定义不能为空，且单个模型最多支持100个字段");
+            throw new IllegalArgumentException("字段定义集合不能为空，且单个模型最多支持100个字段");
         }
         Set<String> codes = new HashSet<>();
         for (FieldDefinition field : fields) {

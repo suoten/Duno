@@ -8,6 +8,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.validation.annotation.Validated;
@@ -65,7 +66,7 @@ public class DataModelController {
             @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{1,62}") String modelCode,
             @NotBlank @Size(max = 128) String modelName,
             @Size(max = 512) String description,
-            @NotNull @Size(max = 100) List<@Valid FieldRequest> fields) { }
+            @NotNull @Size(max = 100) List<@NotNull @Valid FieldRequest> fields) { }
 
     public record ModelUpdateRequest(
             @Min(1) int expectedVersion,
@@ -79,8 +80,8 @@ public class DataModelController {
             @NotBlank @Size(max = 16) String fieldType,
             boolean required,
             boolean uniqueValue,
-            Integer lengthLimit,
-            int sortOrder) {
+            @Min(1) @Max(4000) Integer lengthLimit,
+            @Min(0) int sortOrder) {
         FieldDefinition toDefinition() {
             return new FieldDefinition(fieldCode, fieldName, fieldType, required,
                     uniqueValue, lengthLimit, sortOrder);

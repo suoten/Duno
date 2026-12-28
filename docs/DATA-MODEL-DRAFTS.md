@@ -23,9 +23,9 @@ The initial sys_admin role receives read and manage permissions through Flyway m
 - Model codes use lowercase ASCII letters, digits and underscores; the first character must be a letter.
 - Field codes use the same alphabet and cannot use platform-owned names such as id, created_at, updated_at, tenant_id or version.
 - Supported metadata types: STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE and DATETIME.
-- A model supports at most 100 fields.
+- A model supports at most 100 fields. An empty field list is allowed while a draft is being designed.
 - Length limits (1–4000) apply only to STRING and TEXT.
-- Duplicate field codes and unsupported types are rejected before persistence.
+- Duplicate field codes and unsupported types are rejected before persistence. Database constraints independently reject reserved platform field names, blank names and negative sort positions.
 - Model changes and their audit events are committed in the same transaction.
 - Only DRAFT models can be edited. Updates require the version currently loaded by the editor; stale edits return HTTP 409 instead of silently overwriting newer changes. Archival preserves the model and its field definitions.
 

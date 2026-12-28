@@ -92,6 +92,19 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void rejectsNullFieldEntriesAndNegativeSortOrdersBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("customer", "客户", "", java.util.Arrays.asList(
+                        new DataModelDraftService.FieldDefinition("name", "名称", "STRING",
+                                false, false, null, 0), null)));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("customer", "客户", "", List.of(
+                        new DataModelDraftService.FieldDefinition("name", "名称", "STRING",
+                                false, false, null, -1))));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void enforcesTheOneHundredFieldLimit() {
         var fields = java.util.stream.IntStream.range(0, 101)
                 .mapToObj(i -> new DataModelDraftService.FieldDefinition(

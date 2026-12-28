@@ -146,6 +146,46 @@ jobs:
           END $model$;
           SQL
 
+      - name: Verify hardened developer model metadata constraints
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $model_constraints$
+          DECLARE
+            model_id BIGINT;
+          BEGIN
+            INSERT INTO duno_data_model (model_code, model_name)
+            VALUES ('ci_constraints', 'CI constraints')
+            RETURNING id INTO model_id;
+            BEGIN
+              INSERT INTO duno_data_model_field (model_id, field_code, field_name, field_type)
+              VALUES (model_id, 'tenant_id', 'Tenant', 'STRING');
+              RAISE EXCEPTION 'Expected reserved field code to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              INSERT INTO duno_data_model_field (model_id, field_code, field_name, field_type)
+              VALUES (model_id, 'display_name', '   ', 'STRING');
+              RAISE EXCEPTION 'Expected blank field name to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              INSERT INTO duno_data_model_field (model_id, field_code, field_name, field_type, sort_order)
+              VALUES (model_id, 'display_name', 'Display name', 'STRING', -1);
+              RAISE EXCEPTION 'Expected negative field sort order to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              INSERT INTO duno_data_model (model_code, model_name)
+              VALUES ('ci_blank_name', '   ');
+              RAISE EXCEPTION 'Expected blank model name to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+          END $model_constraints$;
+          SQL
+
       - name: Verify single-use MFA login challenge schema
         env:
           PGPASSWORD: duno_ci_only
