@@ -12,7 +12,7 @@ This document describes the current Duno development implementation. It is not a
 6. The user submits a fresh code to `POST /api/v1/security/mfa/activate`. The service atomically enables MFA, records the accepted time step, creates ten recovery codes, and audits activation.
 7. The controller invalidates the current session. The browser shows the recovery codes once and asks the user to save them before returning to login.
 
-The UI displays the secret and `otpauth://` provisioning URI for manual entry. QR-code rendering is not currently included.
+The UI displays the secret and `otpauth://` provisioning URI for manual entry. QR-code rendering is not currently included. If the user loses the authenticator after confirmation but before activation, calling `POST /api/v1/security/mfa/enrollment` again replaces the confirmed-but-inactive secret and starts a fresh 10-minute enrollment.
 
 ## Lost-authenticator reset
 
