@@ -936,6 +936,11 @@ type DataModelField = {
 }
 type DataModelDetail = { model: DataModelSummary; fields: DataModelField[] }
 type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
+type ModelMigrationPlan = {
+  fromRelease: number; draftVersion: number; tableName: string
+  changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
+  safeSqlSuggestions: string[]; manualReviewRequired: boolean; notes: string[]
+}
 type ModelRelease = { releaseNumber: number; sourceModelVersion: number; tableName: string; sqlSha256: string; snapshot: string; releasedAt: string }
 const dataModels = ref<DataModelSummary[]>([])
 const dataModelLoading = ref(false)
@@ -952,6 +957,8 @@ const modelDraftFields = ref<DataModelField[]>([])
 const modelSaving = ref(false)
 const modelPreview = ref<ModelSqlPreview | null>(null)
 const modelPreviewLoading = ref(false)
+const modelMigrationPlan = ref<ModelMigrationPlan | null>(null)
+const modelMigrationLoading = ref(false)
 const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
 const fieldTypeOptions = [
@@ -972,6 +979,7 @@ async function copyModelPreview() {
 }
 
 function resetModelDraft() {
+  modelMigrationPlan.value = null
   modelPreview.value = null
   modelReleases.value = []
   modelDraftId.value = null
@@ -1002,6 +1010,7 @@ async function loadDataModels() {
   }
 }
 async function openDataModel(modelId: number) {
+  modelMigrationPlan.value = null
   modelPreview.value = null
   dataModelError.value = ''
   dataModelMessage.value = ''
@@ -1105,6 +1114,23 @@ async function saveModelDraft() {
     dataModelError.value = cause instanceof Error ? cause.message : '数据模型草稿保存失败。'
   } finally {
     modelSaving.value = false
+  }
+}
+async function loadModelMigrationPlan() {
+  if (modelDraftId.value === null || modelDraftStatus.value !== 'DRAFT' || modelMigrationLoading.value) return
+  modelMigrationLoading.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/migration-plan', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelMigrationPlan>
+    if (!response.ok || !body.success) throw new Error(body.message || '迁移计划读取失败。')
+    modelMigrationPlan.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '迁移计划暂时不可用。'
+  } finally {
+    modelMigrationLoading.value = false
   }
 }
 async function previewModelSql() {
@@ -1717,6 +1743,7 @@ watch(securityTab, (tab) => {
                 <div class="model-editor-footer">
                   <span>系统保留字段（id、created_at、updated_at 等）由平台统一管理。</span>
                   <div><button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving || modelPreviewLoading" @click="previewModelSql">{{ modelPreviewLoading ? '生成中…' : 'SQL 预览' }}</button>
+                    <button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelMigrationLoading" @click="loadModelMigrationPlan">{{ modelMigrationLoading ? '分析中…' : '迁移风险分析' }}</button>
                     <button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving || modelPublishing || modelPreviewLoading" @click="publishModelDraft">{{ modelPublishing ? '发布中…' : '发布版本' }}</button>
                     <button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving" @click="archiveDataModel">归档草稿</button>
                     <button class="primary-button" type="button" :disabled="modelSaving || modelDraftStatus !== 'DRAFT'" @click="saveModelDraft">{{ modelSaving ? '正在保存…' : '保存模型草稿' }}</button></div>
@@ -1730,6 +1757,25 @@ watch(securityTab, (tab) => {
                 </div>
                 <p class="security-note">发布记录保存完整字段定义与 SQL 摘要，可用于后续迁移审查；发布不会直接创建物理业务表。</p>
               </div>
+            </section>
+          </div>
+          <div v-if="modelMigrationPlan" class="model-preview-backdrop" role="presentation" @click.self="modelMigrationPlan = null">
+            <section class="model-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="model-migration-title">
+              <div class="model-preview-heading"><div><span class="detail-kicker">SCHEMA MIGRATION PLAN</span><h2 id="model-migration-title">结构变更与迁移风险</h2><p>{{ modelMigrationPlan.tableName }} · 对比发布版本 {{ modelMigrationPlan.fromRelease }} 与草稿 v{{ modelMigrationPlan.draftVersion }}</p></div>
+                <button class="text-button" type="button" aria-label="关闭迁移分析" @click="modelMigrationPlan = null">关闭</button></div>
+              <p v-if="modelMigrationPlan.manualReviewRequired" class="model-migration-warning">存在需要人工评审的变更；系统不会自动执行这些操作。</p>
+              <p v-else class="model-migration-safe">当前差异仅包含可空新增字段。</p>
+              <div v-if="modelMigrationPlan.changes.length" class="model-migration-changes">
+                <div v-for="change in modelMigrationPlan.changes" :key="change.operation + ':' + change.fieldCode" class="model-migration-change">
+                  <strong>{{ change.fieldCode }}</strong><span>{{ change.operation }} · {{ change.previousType || '—' }} → {{ change.nextType || '—' }}</span><small>{{ change.risk }}：{{ change.explanation }}</small>
+                </div>
+              </div>
+              <p v-else class="security-note">没有检测到字段结构变化。</p>
+              <h3 class="model-migration-subtitle">可空新增字段 SQL 建议</h3>
+              <pre v-if="modelMigrationPlan.safeSqlSuggestions.length" class="model-preview-code"><code>{{ modelMigrationPlan.safeSqlSuggestions.join('\n') }}</code></pre>
+              <p v-else class="security-note">当前没有可安全建议的自动追加语句。</p>
+              <ul class="model-preview-notes"><li v-for="note in modelMigrationPlan.notes" :key="note">{{ note }}</li></ul>
+              <div class="model-preview-actions"><button class="primary-button" type="button" @click="modelMigrationPlan = null">完成</button></div>
             </section>
           </div>
           <div v-if="modelPreview" class="model-preview-backdrop" role="presentation" @click.self="modelPreview = null">

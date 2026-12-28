@@ -172,7 +172,7 @@ class DataModelDraftServiceTest {
         var plan = DataModelDraftService.buildMigrationPlan(model, 2, previous, current);
 
         assertEquals(2, plan.fromRelease());
-        assertEquals(2, plan.safeSqlSuggestions().size() - 1 + 1); // one additive statement is emitted
+        assertEquals(1, plan.safeSqlSuggestions().size());
         assertTrue(plan.safeSqlSuggestions().stream().anyMatch(sql -> sql.contains("\"email\" VARCHAR(160)")));
         assertTrue(plan.changes().stream().anyMatch(change ->
                 change.fieldCode().equals("status") && change.risk().equals("REQUIRES_BACKFILL")));

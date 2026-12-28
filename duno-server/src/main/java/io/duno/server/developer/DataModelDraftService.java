@@ -145,7 +145,7 @@ public class DataModelDraftService {
                         safeAdd ? "新增可空字段，可生成非执行性 SQL 建议"
                                 : "新增必填字段需要默认值或数据回填，不能自动迁移"));
                 if (safeAdd && fromRelease > 0) {
-                    safeStatements.add("ALTER TABLE \\"" + table + "\\" ADD COLUMN \\""
+                    safeStatements.add("ALTER TABLE \"" + table + "\" ADD COLUMN \""
                             + field.fieldCode() + "\\" " + postgresType(field) + ";");
                 } else if (!safeAdd) {
                     manualReview = true;
