@@ -50,7 +50,7 @@ public class RolePermissionManagementService {
             throw new IdentityAccessDeniedException("当前操作者账户不可用");
         }
 
-        Long roleId = findRoleIdForUpdate(roleCode);
+        Long roleId = findRoleIdForUpdate(roleCode, grant);
         Long permissionId = findPermissionId(permissionCode);
 
         if (grant) {
@@ -77,13 +77,18 @@ public class RolePermissionManagementService {
         return true;
     }
 
-    private Long findRoleIdForUpdate(String roleCode) {
+    private Long findRoleIdForUpdate(String roleCode, boolean grant) {
         try {
-            Long roleId = jdbc.queryForObject("""
+            String roleLookup = grant ? """
+                    SELECT id FROM duno_role
+                     WHERE role_code = ? AND privileged_sod = FALSE AND status = 'ACTIVE'
+                     FOR UPDATE
+                    """ : """
                     SELECT id FROM duno_role
                      WHERE role_code = ? AND privileged_sod = FALSE
                      FOR UPDATE
-                    """, Long.class, roleCode);
+                    """;
+            Long roleId = jdbc.queryForObject(roleLookup, Long.class, roleCode);
             if (roleId == null) {
                 throw new IdentityAccessDeniedException("不能通过普通角色授权服务修改三员角色");
             }

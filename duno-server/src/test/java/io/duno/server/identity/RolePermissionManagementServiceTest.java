@@ -86,6 +86,23 @@ class RolePermissionManagementServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.revoke("operator", null));
     }
 
+
+    @Test
+    void disabledOrdinaryRoleCannotReceiveNewPermissions() {
+        authenticate();
+        stubLookups();
+        when(jdbc.queryForObject(anyString(), eq(Long.class), eq("operator")))
+                .thenThrow(new EmptyResultDataAccessException(1));
+
+        assertThrows(IdentityAccessDeniedException.class,
+                () -> service.grant("operator", "ticket.read"));
+
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(), eq(Long.class), eq("operator"));
+        org.junit.jupiter.api.Assertions.assertTrue(sql.getValue().contains("status = 'ACTIVE'"));
+        verify(jdbc, never()).update(anyString(), eq(20L), eq(30L), eq(7L));
+    }
+
     @Test
     void revokeIsAuditedOnlyWhenGrantActuallyExisted() {
         authenticate();
