@@ -58,13 +58,13 @@ public class MfaEnrollmentService {
     @Transactional
     public void confirm(String username, String code) {
         Account account = loadActiveAccount(username, false);
-        attempts.assertAllowed(account.id());
         Instant now = Instant.now(clock);
         if (account.mfaEnabled() || account.confirmedAt() != null
                 || account.pendingSecretCiphertext() == null || account.pendingSecretCiphertext().isBlank()
                 || account.enrollmentExpiresAt() == null || !account.enrollmentExpiresAt().isAfter(now)) {
             throw new IllegalStateException("No valid pending MFA enrollment is available; start again");
         }
+        attempts.reserveAttempt(account.id());
         String secret = encryption.decrypt(account.pendingSecretCiphertext());
         var matching = totp.matchingStep(secret, code, now);
         if (matching.isEmpty()) {

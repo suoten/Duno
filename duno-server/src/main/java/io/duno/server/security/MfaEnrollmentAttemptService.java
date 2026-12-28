@@ -20,14 +20,42 @@ public class MfaEnrollmentAttemptService {
         this.jdbc = jdbc;
     }
 
-    public void assertAllowed(long userId) {
-        Boolean locked = jdbc.queryForObject("""
-                SELECT EXISTS (
-                    SELECT 1 FROM duno_mfa_enrollment_attempt
-                     WHERE user_id = ? AND locked_until > CURRENT_TIMESTAMP
-                )
-                """, Boolean.class, userId);
-        if (Boolean.TRUE.equals(locked)) {
+    /**
+     * Reserves one of the five confirmation attempts in its own transaction.
+     * Reserving before checking the TOTP prevents concurrent requests from all
+     * passing a read-only throttle check before any failure is recorded.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void reserveAttempt(long userId) {
+        jdbc.update("""
+                INSERT INTO duno_mfa_enrollment_attempt
+                    (user_id, window_started_at, failed_attempts, locked_until)
+                VALUES (?, CURRENT_TIMESTAMP, 0, NULL)
+                ON CONFLICT (user_id) DO NOTHING
+                """, userId);
+        int reserved = jdbc.update("""
+                UPDATE duno_mfa_enrollment_attempt
+                   SET window_started_at = CASE
+                           WHEN window_started_at <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                           THEN CURRENT_TIMESTAMP ELSE window_started_at END,
+                       failed_attempts = CASE
+                           WHEN window_started_at <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                           THEN 1 ELSE failed_attempts + 1 END,
+                       locked_until = CASE
+                           WHEN window_started_at <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                           THEN NULL ELSE locked_until END
+                 WHERE user_id = ?
+                   AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)
+                   AND (window_started_at <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                        OR failed_attempts < ?)
+                """, userId, MAX_FAILURES);
+        if (reserved != 1) {
+            jdbc.update("""
+                    UPDATE duno_mfa_enrollment_attempt
+                       SET locked_until = COALESCE(locked_until, CURRENT_TIMESTAMP + INTERVAL '15 minutes')
+                     WHERE user_id = ? AND failed_attempts >= ?
+                       AND window_started_at > CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                    """, userId, MAX_FAILURES);
             throw new MfaEnrollmentRateLimitException();
         }
     }
@@ -35,32 +63,14 @@ public class MfaEnrollmentAttemptService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordFailure(long userId) {
         jdbc.update("""
-                INSERT INTO duno_mfa_enrollment_attempt
-                    (user_id, window_started_at, failed_attempts, locked_until)
-                VALUES (?, CURRENT_TIMESTAMP, 1, NULL)
-                ON CONFLICT (user_id) DO UPDATE
-                   SET window_started_at = CASE
-                           WHEN duno_mfa_enrollment_attempt.window_started_at
-                                <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
-                           THEN CURRENT_TIMESTAMP
-                           ELSE duno_mfa_enrollment_attempt.window_started_at
-                       END,
-                       failed_attempts = CASE
-                           WHEN duno_mfa_enrollment_attempt.window_started_at
-                                <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
-                           THEN 1
-                           ELSE LEAST(duno_mfa_enrollment_attempt.failed_attempts + 1, ?)
-                       END,
-                       locked_until = CASE
-                           WHEN duno_mfa_enrollment_attempt.window_started_at
-                                <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
-                           THEN NULL
-                           WHEN duno_mfa_enrollment_attempt.failed_attempts + 1 >= ?
-                           THEN COALESCE(duno_mfa_enrollment_attempt.locked_until,
-                                         CURRENT_TIMESTAMP + INTERVAL '15 minutes')
-                           ELSE duno_mfa_enrollment_attempt.locked_until
+                UPDATE duno_mfa_enrollment_attempt
+                   SET locked_until = CASE
+                           WHEN failed_attempts >= ?
+                           THEN COALESCE(locked_until, CURRENT_TIMESTAMP + INTERVAL '15 minutes')
+                           ELSE locked_until
                        END
-                """, userId, MAX_FAILURES, MAX_FAILURES);
+                 WHERE user_id = ?
+                """, MAX_FAILURES, userId);
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('MFA_ENROLLMENT_FAILED', ?, ?, jsonb_build_object('reason', 'INVALID_CODE'))
