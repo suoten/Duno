@@ -541,6 +541,7 @@ async function activateMfa() {
 
 async function rotateRecoveryCodes() {
   if (mfaBusy.value) return
+  if (!window.confirm('轮换后旧恢复码会立即全部失效，新恢复码只展示一次。确定继续吗？')) return
   const factor = recoveryRotateCode.value.trim()
   if (!/^\d{6}$/.test(factor) && !/^[A-Za-z0-9_-]{32}$/.test(factor)) {
     mfaError.value = '请输入6位动态验证码或32位未使用的恢复码。'

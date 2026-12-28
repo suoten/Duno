@@ -224,7 +224,7 @@ class MfaLoginCompletionServiceTest {
         verify(repository).saveContext(any(), eq(request), eq(response));
         verify(jdbc).update(contains("last_login_at"), eq(73L));
         verify(jdbc).update(contains("MFA_LOGIN_SUCCEEDED"), eq(73L), eq(73L), eq("TOTP"));
-        verify(challenges).recordSuccessfulLogin(73L);
+        verify(challenges).recordSuccessfulFactorUse(73L);
         verify(jdbc).update(contains("UPDATE duno_mfa_login_challenge"), eq(CHALLENGE_ID), eq(73L));
         org.mockito.InOrder order = inOrder(jdbc, challenges);
         order.verify(jdbc).query(contains("FROM duno_mfa_login_challenge"),
@@ -250,7 +250,7 @@ class MfaLoginCompletionServiceTest {
 
         verify(sessions).clear(request);
         verify(jdbc, never()).update(contains("MFA_LOGIN_SUCCEEDED"), anyLong(), anyLong(), anyString());
-        verify(challenges, never()).recordSuccessfulLogin(anyLong());
+        verify(challenges, never()).recordSuccessfulFactorUse(anyLong());
         verify(repository, never()).saveContext(any(), any(), any());
         verify(request, never()).changeSessionId();
     }
@@ -343,7 +343,7 @@ class MfaLoginCompletionServiceTest {
                 () -> service.complete(request, response, "123456"));
 
         verify(jdbc, never()).update(contains("MFA_LOGIN_SUCCEEDED"), anyLong(), anyLong(), anyString());
-        verify(challenges, never()).recordSuccessfulLogin(anyLong());
+        verify(challenges, never()).recordSuccessfulFactorUse(anyLong());
         verify(repository, never()).saveContext(any(), any(), any());
         verify(request, never()).changeSessionId();
     }

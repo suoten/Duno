@@ -27,7 +27,7 @@ class MfaRecoveryCodeManagementServiceTest {
 
         verify(challenges).verify(73L, "123456");
         verify(recoveryCodes).rotate(73L);
-        verify(challenges).recordSuccessfulLogin(73L);
+        verify(challenges).recordSuccessfulFactorUse(73L);
     }
 
     @Test
@@ -40,7 +40,7 @@ class MfaRecoveryCodeManagementServiceTest {
 
         verify(challenges).verify(73L, "000000");
         verifyNoInteractions(recoveryCodes);
-        verify(challenges, never()).recordSuccessfulLogin(anyLong());
+        verify(challenges, never()).recordSuccessfulFactorUse(anyLong());
     }
 
     @Test

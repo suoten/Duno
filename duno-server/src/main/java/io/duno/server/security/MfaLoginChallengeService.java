@@ -77,8 +77,8 @@ public class MfaLoginChallengeService {
         return true;
     }
 
-    /** Clears the challenge throttle only after the full login transaction is eligible to commit. */
-    public void recordSuccessfulLogin(long userId) {
+    /** Clears the factor throttle after the caller's complete security operation is eligible to commit. */
+    public void recordSuccessfulFactorUse(long userId) {
         attempts.recordSuccess(userId);
     }
 

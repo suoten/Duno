@@ -58,7 +58,7 @@ public class MfaRecoveryCodeManagementService {
         // Rotation and throttle reset join this transaction, so a failed rotation
         // cannot burn the step/code without issuing the replacement set.
         List<String> issued = recoveryCodes.rotate(userId);
-        challenges.recordSuccessfulLogin(userId);
+        challenges.recordSuccessfulFactorUse(userId);
         return issued;
     }
 }

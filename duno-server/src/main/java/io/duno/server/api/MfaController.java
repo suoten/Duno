@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** MFA enrollment and two-stage login endpoints. */
+/** MFA enrollment, activation, recovery-code management and two-stage login endpoints. */
 @RestController
 @RequestMapping("/api/v1/security/mfa")
 public class MfaController {
