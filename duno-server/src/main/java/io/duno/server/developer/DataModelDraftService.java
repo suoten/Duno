@@ -215,6 +215,9 @@ public class DataModelDraftService {
         long actor = actorId();
         try {
             String snapshot = JSON.writeValueAsString(plan);
+            // Hash PostgreSQL's canonical JSONB representation so the digest remains
+            // verifiable when the immutable snapshot is read back from JSONB::text.
+            snapshot = jdbc.queryForObject("SELECT ?::jsonb::text", String.class, snapshot);
             String digest = sha256(snapshot);
             Long id = jdbc.query("""
                     INSERT INTO duno_data_model_migration_record
