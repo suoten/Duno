@@ -949,6 +949,8 @@ const auditTo = ref('')
 const auditLoading = ref(false)
 const auditLoaded = ref(false)
 const auditError = ref('')
+const auditExportLoading = ref(false)
+const auditExportError = ref('')
 const auditPageCount = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditPageSize)))
 type AuditChainVerification = { valid: boolean; checkedEvents: number; firstInvalidPosition: number | null; failureCode: string | null }
 const chainVerification = ref<AuditChainVerification | null>(null)
@@ -970,6 +972,47 @@ async function verifyAuditChain() {
     chainVerifyLoading.value = false
   }
 }
+async function exportAuditEvents() {
+  if (auditExportLoading.value) return
+  auditExportLoading.value = true
+  auditExportError.value = ''
+  const params = new URLSearchParams()
+  if (auditEventType.value.trim()) params.set('eventType', auditEventType.value.trim())
+  if (auditActorUsername.value.trim()) params.set('actorUsername', auditActorUsername.value.trim())
+  if (auditSubjectUsername.value.trim()) params.set('subjectUsername', auditSubjectUsername.value.trim())
+  if (auditFrom.value) params.set('from', new Date(auditFrom.value).toISOString())
+  if (auditTo.value) params.set('to', new Date(auditTo.value).toISOString())
+  try {
+    const response = await fetch('/api/v1/audit/events/export?' + params.toString(), {
+      credentials: 'same-origin', headers: { Accept: 'text/csv' },
+    })
+    if (!response.ok) {
+      let message = '审计事件导出失败（HTTP ' + response.status + '）。'
+      try {
+        const body = await response.json() as Partial<ApiEnvelope<unknown>>
+        if (body.message) message = body.message
+      } catch { /* Keep the HTTP fallback for non-JSON errors. */ }
+      if (response.status === 401 || response.status === 403) {
+        message = '当前账号没有审计导出权限，或登录会话已失效。'
+      }
+      throw new Error(message)
+    }
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'duno-audit-events-' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (cause) {
+    auditExportError.value = cause instanceof Error ? cause.message : '审计事件导出失败，请稍后重试。'
+  } finally {
+    auditExportLoading.value = false
+  }
+}
+
 async function loadAuditEvents(resetPage = false) {
   if (resetPage) auditPage.value = 0
   auditLoading.value = true
@@ -1362,7 +1405,7 @@ watch(securityTab, (tab) => {
         <template v-else-if="activeSection === 'audit'">
           <div class="page-toolbar">
             <div><h2>安全审计事件</h2><p>按事件类型、操作者、关联用户和发生时间检索安全操作记录。审计详情仅向具备审计读取权限的账号开放。</p></div>
-            <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents()">{{ auditLoading ? '正在加载…' : '刷新事件' }}</button><button class="back-button" type="button" :disabled="chainVerifyLoading" @click="verifyAuditChain">{{ chainVerifyLoading ? '正在核验…' : '核验审计链' }}</button>
+            <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents()">{{ auditLoading ? '正在加载…' : '刷新事件' }}</button><button class="secondary-button" type="button" :disabled="auditExportLoading" @click="exportAuditEvents">{{ auditExportLoading ? '正在导出…' : '导出筛选结果 CSV' }}</button><button class="back-button" type="button" :disabled="chainVerifyLoading" @click="verifyAuditChain">{{ chainVerifyLoading ? '正在核验…' : '核验审计链' }}</button>
           </div>
           <div v-if="chainVerification || chainVerifyError" class="chain-verification" :class="{ 'chain-valid': chainVerification?.valid, 'chain-invalid': chainVerification && !chainVerification.valid }" role="status">
             <div v-if="chainVerification"><strong>{{ chainVerification.valid ? '审计链完整性校验通过' : '发现审计链完整性异常' }}</strong><span>已核验 {{ chainVerification.checkedEvents }} 条记录</span><span v-if="!chainVerification.valid">异常位置：{{ chainVerification.firstInvalidPosition }} · {{ chainVerification.failureCode }}</span></div>
@@ -1378,6 +1421,7 @@ watch(securityTab, (tab) => {
             <button class="text-button" type="button" :disabled="auditLoading" @click="auditEventType = ''; auditActorUsername = ''; auditSubjectUsername = ''; auditFrom = ''; auditTo = ''; loadAuditEvents(true)">清除</button>
           </div>
           <div v-if="auditError" class="feedback error-feedback" role="alert"><strong>审计事件暂不可用</strong><p>{{ auditError }}</p><button class="text-button" type="button" @click="loadAuditEvents()">重试</button></div>
+          <div v-if="auditExportError" class="feedback error-feedback" role="alert"><strong>导出未完成</strong><p>{{ auditExportError }}</p></div>
           <div v-else class="table-panel">
             <div class="table-meta"><span>事件记录</span><span>{{ auditLoading ? '正在加载…' : `共 ${auditTotal} 条记录` }}</span></div>
             <div class="table-scroll"><table><thead><tr><th>发生时间</th><th>事件类型</th><th>操作者</th><th>关联用户</th><th>详情</th></tr></thead>
