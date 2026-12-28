@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.validation.annotation.Validated;
@@ -45,7 +46,7 @@ public class DataModelController {
     @PutMapping("/{modelId}")
     public ApiResponse<Boolean> update(@PathVariable long modelId,
             @Valid @RequestBody ModelUpdateRequest body, HttpServletRequest request) {
-        return ApiResponse.ok(models.update(modelId, body.modelName(), body.description(),
+        return ApiResponse.ok(models.update(modelId, body.expectedVersion(), body.modelName(), body.description(),
                 body.fields().stream().map(FieldRequest::toDefinition).toList()),
                 traceId(request));
     }
@@ -67,6 +68,7 @@ public class DataModelController {
             @NotNull @Size(max = 100) List<@Valid FieldRequest> fields) { }
 
     public record ModelUpdateRequest(
+            @Min(1) int expectedVersion,
             @NotBlank @Size(max = 128) String modelName,
             @Size(max = 512) String description,
             @NotNull @Size(max = 100) List<@Valid FieldRequest> fields) { }

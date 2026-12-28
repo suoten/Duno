@@ -1027,7 +1027,7 @@ async function saveModelDraft() {
   try {
     const headers = await csrfHeaders()
     const payload = {
-      ...(modelDraftId.value === null ? { modelCode: modelDraftCode.value.trim() } : {}),
+      ...(modelDraftId.value === null ? { modelCode: modelDraftCode.value.trim() } : { expectedVersion: modelDraftVersion.value }),
       modelName: modelDraftName.value.trim(),
       description: modelDraftDescription.value,
       fields: modelDraftFields.value.map((field, index) => ({
@@ -1614,7 +1614,7 @@ watch(securityTab, (tab) => {
               <div v-if="!dataModelLoading && !dataModels.length" class="role-empty">还没有模型，创建第一个业务模型开始建模。</div>
             </section>
             <section class="permission-panel model-editor-panel">
-              <template v-if="modelDraftId === null || modelDraftId !== null">
+              <template>
                 <div class="permission-heading">
                   <div><span class="detail-kicker">DATA MODEL DESIGNER</span><h2>{{ modelDraftId === null ? '新建模型' : modelDraftName }}</h2>
                     <p>{{ modelDraftId === null ? '先定义模型标识，再添加字段。' : '版本 v' + modelDraftVersion + ' · ' + modelDraftCode }}</p></div>

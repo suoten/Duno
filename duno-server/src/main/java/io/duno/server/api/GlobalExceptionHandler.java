@@ -4,6 +4,7 @@ import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.UserNotFoundException;
 import io.duno.server.identity.UsernameAlreadyExistsException;
+import io.duno.server.developer.DataModelVersionConflictException;
 import io.duno.server.security.MfaAuthenticationException;
 import io.duno.server.security.MfaChallengeRequiredException;
 import io.duno.server.security.MfaEnrollmentRateLimitException;
@@ -47,6 +48,13 @@ public class GlobalExceptionHandler {
             IllegalArgumentException exception, HttpServletRequest request) {
         return ResponseEntity.badRequest().body(ApiResponse.failure(
                 "INVALID_ARGUMENT", exception.getMessage(), traceId(request)));
+    }
+
+    @ExceptionHandler(DataModelVersionConflictException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDataModelVersionConflict(
+            DataModelVersionConflictException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.failure(
+                "DATA_MODEL_VERSION_CONFLICT", exception.getMessage(), traceId(request)));
     }
 
     @ExceptionHandler(UsernameAlreadyExistsException.class)

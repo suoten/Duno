@@ -30,6 +30,21 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void staleDataModelDraftVersionReturnsConflict() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE, "trace-model-conflict");
+
+        var response = handler.handleDataModelVersionConflict(
+                new io.duno.server.developer.DataModelVersionConflictException(), request);
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("DATA_MODEL_VERSION_CONFLICT", response.getBody().code());
+        assertEquals("模型草稿已被其他操作更新，请刷新后重新编辑", response.getBody().message());
+        assertEquals("trace-model-conflict", response.getBody().traceId());
+    }
+
+    @Test
     void unexpectedFailureReturnsGenericMessageAndTraceId() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE, "trace-123");

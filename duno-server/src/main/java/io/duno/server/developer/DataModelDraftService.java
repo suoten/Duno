@@ -86,9 +86,10 @@ public class DataModelDraftService {
     }
 
     @Transactional
-    public boolean update(long modelId, String name, String description, List<FieldDefinition> fields) {
+    public boolean update(long modelId, int expectedVersion, String name, String description, List<FieldDefinition> fields) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
+        if (expectedVersion < 1) throw new IllegalArgumentException("模型版本必须大于0");
         validateModelName(name, description);
         validateFields(fields);
         long actor = actorId();
@@ -96,12 +97,17 @@ public class DataModelDraftService {
         if (!"DRAFT".equals(status)) {
             throw new IdentityAccessDeniedException("只有草稿状态的数据模型可以编辑");
         }
+        Integer currentVersion = jdbc.queryForObject(
+                "SELECT version FROM duno_data_model WHERE id = ?", Integer.class, modelId);
+        if (currentVersion == null || currentVersion != expectedVersion) {
+            throw new DataModelVersionConflictException();
+        }
         int changed = jdbc.update("""
                 UPDATE duno_data_model
                    SET model_name = ?, description = ?, version = version + 1,
                        updated_by = ?, updated_at = CURRENT_TIMESTAMP
-                 WHERE id = ? AND status = 'DRAFT'
-                """, name, normalizeDescription(description), actor, modelId);
+                 WHERE id = ? AND status = 'DRAFT' AND version = ?
+                """, name, normalizeDescription(description), actor, modelId, expectedVersion);
         if (changed != 1) throw new IllegalArgumentException("数据模型不存在或状态已变化");
         replaceFields(modelId, fields);
         audit(actor, modelId, "DATA_MODEL_DRAFT_UPDATED");

@@ -27,7 +27,7 @@ The initial sys_admin role receives read and manage permissions through Flyway m
 - Length limits (1–4000) apply only to STRING and TEXT.
 - Duplicate field codes and unsupported types are rejected before persistence.
 - Model changes and their audit events are committed in the same transaction.
-- Only DRAFT models can be edited. Archival preserves the model and its field definitions.
+- Only DRAFT models can be edited. Updates require the version currently loaded by the editor; stale edits return HTTP 409 instead of silently overwriting newer changes. Archival preserves the model and its field definitions.
 
 ## Safety boundary
 
