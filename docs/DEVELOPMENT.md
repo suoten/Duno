@@ -26,7 +26,7 @@ The application applies versioned SQL migrations from `duno-server/src/main/reso
 - System info: `GET /api/v1/system/info`
 - Correlation header: `X-Trace-Id`
 
-If a request supplies an `X-Trace-Id` containing 1–64 ASCII letters, digits, dots, underscores or hyphens, the server echoes it. Otherwise the server generates a random identifier.
+The server always generates a new random `X-Trace-Id` for each request. Client-supplied values are not trusted or echoed as canonical log identifiers.
 
 ## Important
 

@@ -22,19 +22,30 @@ These settings are defense-in-depth, not a claim that the full authentication or
 
 ## Multi-factor authentication status
 
-MFA is partially implemented and is not ready for production use:
+The repository now contains a two-stage MFA login flow and a self-service enrollment/activation flow. This is a tested development implementation, not a production certification.
 
-- TOTP generation and verification primitives are implemented.
-- Pending enrollment endpoints store the encrypted seed separately from the active MFA credential. Pending enrollment expires after 10 minutes; confirmation verifies possession and atomically promotes the seed to the confirmed-secret column.
-- Confirmed enrollment deliberately does **not** set `mfa_enabled`; a complete login challenge, recovery flow integration, attempt throttling, and session lifecycle controls are still required.
-- Enrollment start and confirmation are attributed to the authenticated account in the append-only security audit log.
-- Enrollment confirmation uses a database-backed per-account failure window: five invalid codes trigger a 15-minute lockout; a successful confirmation resets the counter.
-- Invalid enrollment confirmation attempts are individually written to the append-only, hash-chained security audit log with the account as actor and subject; the failure counter and audit event commit together in an independent transaction.
-- Accounts with `mfa_enabled = true` remain blocked by the current password-login user-details service. Do not manually enable this flag; doing so will prevent normal password login until the MFA challenge flow is deployed.
-- Recovery-code generation and one-time consumption primitives exist, but are not yet exposed as a complete user recovery workflow.
-- MFA encryption requires an externally managed `DUNO_MFA_ENCRYPTION_KEY` containing Base64-encoded 32-byte key material. No default key is provided.
+### Enrollment and activation
 
-Do not treat enrollment confirmation as activation or as evidence that the account is protected by an end-to-end MFA login flow.
+- `GET /api/v1/security/mfa/status` reports whether the authenticated account is enabled, confirmed, or has a pending enrollment.
+- `POST /api/v1/security/mfa/enrollment` creates a pending TOTP seed. The seed is encrypted with AES-256-GCM and expires after 10 minutes.
+- `POST /api/v1/security/mfa/enrollment/confirm` proves possession of the pending seed and moves it to the confirmed-secret column. Confirmation alone deliberately does **not** enable MFA.
+- `POST /api/v1/security/mfa/activate` requires a fresh TOTP proof, atomically enables MFA, consumes that time step, issues ten one-time recovery codes, and invalidates the current authenticated session. The next login must complete MFA.
+- Recovery codes are returned only once at activation. The database stores SHA-256 digests; each code is consumed atomically once. Self-service recovery-code rotation and lost-device recovery are not yet exposed.
+
+### Login and session boundary
+
+- `POST /api/v1/security/mfa/login/challenge` verifies the password for MFA-enabled accounts and creates a five-minute restricted challenge session with only `MFA_CHALLENGE` authority.
+- `POST /api/v1/security/mfa/login/complete` accepts a TOTP or recovery code. A successful transaction consumes the challenge ID exactly once, reloads current roles, rotates the session ID, and grants `MFA_COMPLETE`.
+- Challenge IDs are persisted in PostgreSQL and locked during completion. The account row is also locked, so a challenge cannot be completed twice by concurrent requests handled on different application instances.
+- Every non-public application route requires `MFA_COMPLETE`. The two login challenge POST endpoints are public, but CSRF protection remains enabled.
+- Password-stage failures and second-factor failures use database-backed five-attempt / 15-minute limits. TOTP time steps cannot be replayed.
+
+### Key management and remaining limitations
+
+- MFA encryption requires an externally managed `DUNO_MFA_ENCRYPTION_KEY` containing Base64-encoded 32-byte key material. No default key is provided. Use a managed secret store and rotate keys through a reviewed migration procedure.
+- Accounts with `mfa_enabled = true` are intentionally blocked from password-only authentication. Do not set this flag manually; use the activation endpoint.
+- The browser UI currently displays the TOTP secret and provisioning URI for manual authenticator setup; QR rendering is not included.
+- Recovery-code rotation, lost-device recovery, full browser end-to-end tests, operational key rotation, backup/restore exercises, and production deployment review remain outstanding.
 
 ## Secure development rules
 
