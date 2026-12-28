@@ -13,6 +13,7 @@ import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -46,6 +47,7 @@ public class MfaLoginCompletionService {
      * Completes the challenge in the current server-side session.
      * Synchronization serializes completion attempts sharing the same HTTP session.
      */
+    @Transactional
     public boolean complete(HttpServletRequest request, HttpServletResponse response, String code) {
         HttpSession session = request.getSession(false);
         if (session == null) {

@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
 
@@ -20,6 +21,13 @@ class MfaLoginCompletionServiceTest {
     private final SecurityContextRepository repository = mock(SecurityContextRepository.class);
     private final MfaLoginCompletionService service =
             new MfaLoginCompletionService(jdbc, sessions, challenges, repository);
+
+    @Test
+    void completionRunsInTransactionToSerializeRoleSnapshotWithRoleChanges() throws Exception {
+        assertNotNull(MfaLoginCompletionService.class
+                .getMethod("complete", HttpServletRequest.class, HttpServletResponse.class, String.class)
+                .getAnnotation(Transactional.class));
+    }
 
     @AfterEach
     void clearContext() {
