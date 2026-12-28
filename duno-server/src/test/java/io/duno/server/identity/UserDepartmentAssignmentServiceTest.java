@@ -57,7 +57,7 @@ class UserDepartmentAssignmentServiceTest {
     @Test
     void sameDepartmentIsIdempotent() {
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken("operator", "n/a"));
+                new UsernamePasswordAuthenticationToken("operator", "n/a", java.util.List.of()));
         when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator")))
                 .thenReturn(1L);
         when(jdbc.queryForObject(contains("SELECT department_id FROM duno_user"), eq(Long.class), eq(8L)))
