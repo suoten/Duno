@@ -64,3 +64,13 @@ The migration-plan endpoint compares current draft fields with the latest immuta
 ## Safety boundary
 
 The catalog stores identifiers and metadata as bound SQL parameters. It never concatenates model or field identifiers into SQL and never executes user-supplied SQL. Physical schema migration, generated CRUD, data-scope enforcement and source generation require separate implementation and security review before being advertised as available.
+
+## Backup artifact manifest and attestation (metadata-only)
+
+| Method | Endpoint | Permission | Purpose |
+| --- | --- | --- | --- |
+| GET | /api/v1/developer/backup-artifacts?limit={size} | developer.model.read | List recent backup manifests and operator attestations |
+| POST | /api/v1/developer/backup-artifacts | developer.model.manage | Register a storage reference, expected SHA-256, byte size and backup kind |
+| POST | /api/v1/developer/backup-artifacts/{id}/attest | developer.model.manage | Record an operator-observed SHA-256 and byte size; marks the manifest ATTESTED or MISMATCH |
+
+Backup artifact records are append-only. The manifest cannot be edited after registration, and its attestation cannot be overwritten. This is deliberately a metadata-only foundation: the API does not connect to object storage, read artifact bytes, create database backups, or perform restore tests. An ATTESTED result means only that the operator-submitted digest and size match the registered manifest; it is not an independent content-integrity check or proof that the backup is restorable. A mismatch is retained as an auditable result and cannot be retried by editing the original record; register a new manifest after investigating the discrepancy.

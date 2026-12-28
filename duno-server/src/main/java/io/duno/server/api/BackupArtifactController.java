@@ -1,0 +1,56 @@
+package io.duno.server.api;
+
+import io.duno.core.api.ApiResponse;
+import io.duno.server.developer.BackupArtifactService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@Validated
+@RequestMapping("/api/v1/developer/backup-artifacts")
+public class BackupArtifactController {
+    private final BackupArtifactService backups;
+
+    public BackupArtifactController(BackupArtifactService backups) {
+        this.backups = backups;
+    }
+
+    @GetMapping
+    public ApiResponse<List<BackupArtifactService.BackupArtifact>> list(
+            @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(backups.list(limit), traceId(request));
+    }
+
+    @PostMapping
+    public ApiResponse<BackupArtifactService.BackupArtifact> register(
+            @Valid @RequestBody RegisterRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(backups.register(body.storageReference(), body.sha256(),
+                body.sizeBytes(), body.backupKind()), traceId(request));
+    }
+
+    @PostMapping("/{artifactId}/attest")
+    public ApiResponse<BackupArtifactService.BackupAttestation> attest(
+            @PathVariable long artifactId, @Valid @RequestBody AttestRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(backups.attest(artifactId, body.observedSha256(),
+                body.observedSizeBytes()), traceId(request));
+    }
+
+    private static String traceId(HttpServletRequest request) {
+        Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
+        return value instanceof String id ? id : "unknown";
+    }
+
+    public record RegisterRequest(@NotBlank @Size(max = 512) String storageReference,
+                                  @NotBlank @Size(min = 64, max = 64) String sha256,
+                                  @Min(1) long sizeBytes, @NotBlank String backupKind) { }
+    public record AttestRequest(@NotBlank @Size(min = 64, max = 64) String observedSha256,
+                                @Min(1) long observedSizeBytes) { }
+}
