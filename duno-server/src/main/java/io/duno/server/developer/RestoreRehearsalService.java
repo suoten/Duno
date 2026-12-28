@@ -34,6 +34,9 @@ public class RestoreRehearsalService {
         validateInput(artifactId, environment, result, evidenceReference, notes);
         long actor = actorId();
         ArtifactWitness witness = findAttestedArtifact(artifactId);
+        if (!"ATTESTED".equals(witness.status())) {
+            throw new IllegalStateException("只有已提交匹配摘要与大小见证的备份记录可以登记恢复演练");
+        }
         if (witness.attestedBy() == actor) {
             throw new IdentityAccessDeniedException("恢复演练记录人必须独立于备份完整性见证人");
         }
