@@ -33,6 +33,12 @@ class MfaEnrollmentAttemptServiceTest {
     }
 
     @Test
+    void recordsFailedEnrollmentInIndependentSecurityAudit() {
+        service.recordFailure(7L);
+        verify(jdbc).update(contains("MFA_ENROLLMENT_FAILED"), eq(7L), eq(7L));
+    }
+
+    @Test
     void resetsFailureWindowAfterSuccessfulConfirmation() {
         service.recordSuccess(7L);
         verify(jdbc).update(contains("failed_attempts = 0"), eq(7L));

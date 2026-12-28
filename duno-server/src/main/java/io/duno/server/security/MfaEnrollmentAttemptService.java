@@ -61,7 +61,12 @@ public class MfaEnrollmentAttemptService {
                            ELSE duno_mfa_enrollment_attempt.locked_until
                        END
                 """, userId, MAX_FAILURES, MAX_FAILURES);
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('MFA_ENROLLMENT_FAILED', ?, ?, jsonb_build_object('reason', 'INVALID_CODE'))
+                """, userId, userId);
     }
+
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordSuccess(long userId) {
