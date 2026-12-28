@@ -11,7 +11,7 @@ CREATE TABLE duno_backup_verification (
         CHECK (status IN ('MATCH', 'MISMATCH', 'UNAVAILABLE')),
     CONSTRAINT ck_duno_backup_verification_observation CHECK (
         (status IN ('MATCH', 'MISMATCH') AND observed_sha256 ~ '^[0-9a-f]{64}$'
-            AND observed_size_bytes > 0)
+            AND observed_size_bytes >= 0)
         OR
         (status = 'UNAVAILABLE' AND observed_sha256 IS NULL AND observed_size_bytes IS NULL)
     )
