@@ -48,7 +48,7 @@ class MfaLoginCompletionServiceTest {
                 .thenAnswer(invocation -> {
                     org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
                     java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
-                    when(rs.getLong("id")).thenReturn(73L);
+                    when(rs.getLong("id")).thenReturn(challengePrincipal());
                     when(rs.getString("username")).thenReturn("alice");
                     return java.util.List.of(mapper.mapRow(rs, 0));
                 });
@@ -70,9 +70,8 @@ class MfaLoginCompletionServiceTest {
         when(request.getSession(false)).thenReturn(session);
         when(request.getServletContext()).thenReturn(servletContext);
         when(servletContext.getSessionTimeout()).thenReturn(30);
-        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
-        when(challenges.verify(73L, "123456")).thenReturn(true);
+        when(sessions.requireChallenge(request)).thenReturn(challengePrincipal());
+                when(challenges.verify(73L, "123456")).thenReturn(true);
         when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(1);
 
         TransactionSynchronizationManager.initSynchronization();
@@ -100,9 +99,8 @@ class MfaLoginCompletionServiceTest {
         org.springframework.mock.web.MockHttpSession session = new org.springframework.mock.web.MockHttpSession();
         when(firstRequest.getSession(false)).thenReturn(session);
         when(secondRequest.getSession(false)).thenReturn(session);
-        when(sessions.requireChallengeUserId(firstRequest)).thenReturn(73L);
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
-        when(challenges.verify(73L, "123456")).thenReturn(false);
+        when(sessions.requireChallenge(firstRequest)).thenReturn(challengePrincipal());
+                when(challenges.verify(73L, "123456")).thenReturn(false);
 
         TransactionSynchronizationManager.initSynchronization();
         try {
@@ -129,9 +127,8 @@ class MfaLoginCompletionServiceTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
         org.springframework.mock.web.MockHttpSession session = new org.springframework.mock.web.MockHttpSession();
         when(request.getSession(false)).thenReturn(session);
-        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
-        when(challenges.verify(73L, "123456")).thenReturn(false);
+        when(sessions.requireChallenge(request)).thenReturn(challengePrincipal());
+                when(challenges.verify(73L, "123456")).thenReturn(false);
 
         TransactionSynchronizationManager.initSynchronization();
         try {
@@ -184,9 +181,8 @@ class MfaLoginCompletionServiceTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
         HttpSession session = mock(HttpSession.class);
         when(request.getSession(false)).thenReturn(session);
-        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
-        when(challenges.verify(73L, "123456")).thenReturn(false);
+        when(sessions.requireChallenge(request)).thenReturn(challengePrincipal());
+                when(challenges.verify(73L, "123456")).thenReturn(false);
 
         assertFalse(service.complete(request, response, "123456"));
 
@@ -207,9 +203,8 @@ class MfaLoginCompletionServiceTest {
         when(request.getSession(false)).thenReturn(session);
         when(request.getServletContext()).thenReturn(servletContext);
         when(servletContext.getSessionTimeout()).thenReturn(30);
-        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
-        when(challenges.verify(73L, "123456")).thenReturn(true);
+        when(sessions.requireChallenge(request)).thenReturn(challengePrincipal());
+                when(challenges.verify(73L, "123456")).thenReturn(true);
         when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(1);
 
         assertTrue(service.complete(request, response, "123456"));
@@ -231,9 +226,14 @@ class MfaLoginCompletionServiceTest {
         verify(jdbc).update(contains("MFA_LOGIN_SUCCEEDED"), eq(73L), eq(73L), eq("TOTP"));
         verify(challenges).recordSuccessfulLogin(73L);
         verify(jdbc).update(contains("UPDATE duno_mfa_login_challenge"), eq(CHALLENGE_ID), eq(73L));
-        org.mockito.InOrder order = inOrder(jdbc);
+        org.mockito.InOrder order = inOrder(jdbc, challenges);
+        order.verify(jdbc).query(contains("FROM duno_mfa_login_challenge"),
+                any(org.springframework.jdbc.core.RowMapper.class), eq(CHALLENGE_ID), eq(73L));
+        order.verify(jdbc).query(contains("FROM duno_user"),
+                any(org.springframework.jdbc.core.RowMapper.class), eq(73L));
+        order.verify(challenges).verify(73L, "123456");
         order.verify(jdbc).update(contains("last_login_at"), eq(73L));
-        order.verify(jdbc).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L));
+        order.verify(jdbc).update(contains("UPDATE duno_mfa_login_challenge"), eq(CHALLENGE_ID), eq(73L));
     }
 
     @Test
@@ -242,9 +242,8 @@ class MfaLoginCompletionServiceTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
         HttpSession session = mock(HttpSession.class);
         when(request.getSession(false)).thenReturn(session);
-        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
-        when(challenges.verify(73L, "123456")).thenReturn(true);
+        when(sessions.requireChallenge(request)).thenReturn(challengePrincipal());
+                when(challenges.verify(73L, "123456")).thenReturn(true);
         when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(0);
 
         assertFalse(service.complete(request, response, "123456"));
@@ -262,9 +261,8 @@ class MfaLoginCompletionServiceTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
         HttpSession session = mock(HttpSession.class);
         when(request.getSession(false)).thenReturn(session);
-        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
-        when(challenges.verify(73L, "123456")).thenReturn(true);
+        when(sessions.requireChallenge(request)).thenReturn(challengePrincipal());
+                when(challenges.verify(73L, "123456")).thenReturn(true);
         // The guarded UPDATE affects no row because the account was disabled,
         // locked, or had MFA changed after the preceding account read.
         when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(0);
@@ -283,7 +281,7 @@ class MfaLoginCompletionServiceTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
         HttpSession session = mock(HttpSession.class);
         when(request.getSession(false)).thenReturn(session);
-        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
+        when(sessions.requireChallenge(request)).thenReturn(challengePrincipal());
         when(jdbc.query(contains("FROM duno_user"), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
                 .thenReturn(java.util.List.of());
 
@@ -308,8 +306,8 @@ class MfaLoginCompletionServiceTest {
         assertThrows(MfaChallengeRequiredException.class,
                 () -> service.complete(request, response, "123456"));
 
-        verify(jdbc).query(contains("FOR UPDATE"),
-                any(org.springframework.jdbc.core.RowMapper.class), eq(73L));
+        verify(jdbc).query(contains("FROM duno_mfa_login_challenge"),
+                any(org.springframework.jdbc.core.RowMapper.class), eq(CHALLENGE_ID), eq(73L));
         verify(sessions, times(2)).requireChallenge(request);
         verifyNoInteractions(challenges);
         verify(repository, never()).saveContext(any(), any(), any());
