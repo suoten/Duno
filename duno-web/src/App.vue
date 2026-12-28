@@ -593,6 +593,26 @@ const auditLoading = ref(false)
 const auditLoaded = ref(false)
 const auditError = ref('')
 const auditPageCount = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditPageSize)))
+type AuditChainVerification = { valid: boolean; checkedEvents: number; firstInvalidPosition: number | null; failureCode: string | null }
+const chainVerification = ref<AuditChainVerification | null>(null)
+const chainVerifyLoading = ref(false)
+const chainVerifyError = ref('')
+async function verifyAuditChain() {
+  chainVerifyLoading.value = true
+  chainVerifyError.value = ''
+  try {
+    const response = await fetch('/api/v1/audit/chain/verify', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<AuditChainVerification>
+    if (!response.ok || !body.success) throw new Error(body.message || `审计链核验失败（HTTP ${response.status}）`)
+    chainVerification.value = body.data
+  } catch (cause) {
+    chainVerifyError.value = cause instanceof Error ? cause.message : '审计链核验暂时不可用。'
+  } finally {
+    chainVerifyLoading.value = false
+  }
+}
 async function loadAuditEvents(resetPage = false) {
   if (resetPage) auditPage.value = 0
   auditLoading.value = true
@@ -872,7 +892,11 @@ watch(activeSection, (section) => {
         <template v-else-if="activeSection === 'audit'">
           <div class="page-toolbar">
             <div><h2>安全审计事件</h2><p>按事件类型检索安全操作记录。审计详情仅向具备审计读取权限的账号开放。</p></div>
-            <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents()">{{ auditLoading ? '正在加载…' : '刷新事件' }}</button>
+            <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents()">{{ auditLoading ? '正在加载…' : '刷新事件' }}</button><button class="back-button" type="button" :disabled="chainVerifyLoading" @click="verifyAuditChain">{{ chainVerifyLoading ? '正在核验…' : '核验审计链' }}</button>
+          </div>
+          <div v-if="chainVerification || chainVerifyError" class="chain-verification" :class="{ 'chain-valid': chainVerification?.valid, 'chain-invalid': chainVerification && !chainVerification.valid }" role="status">
+            <div v-if="chainVerification"><strong>{{ chainVerification.valid ? '审计链完整性校验通过' : '发现审计链完整性异常' }}</strong><span>已核验 {{ chainVerification.checkedEvents }} 条记录</span><span v-if="!chainVerification.valid">异常位置：{{ chainVerification.firstInvalidPosition }} · {{ chainVerification.failureCode }}</span></div>
+            <div v-if="chainVerifyError" class="detail-error">{{ chainVerifyError }}</div>
           </div>
           <div class="filter-toolbar">
             <label>事件类型<input v-model="auditEventType" maxlength="80" placeholder="例如 USER_CREATED、USER_LOGIN_LOCK_RELEASED" @keydown.enter="loadAuditEvents(true)"></label>
