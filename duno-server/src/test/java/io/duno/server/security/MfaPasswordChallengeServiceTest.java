@@ -71,6 +71,20 @@ class MfaPasswordChallengeServiceTest {
     }
 
     @Test
+    void wrongPasswordDuringActiveLockDoesNotIncrementOrExtendLock() throws Exception {
+        stubAccount(91L, "alice", "encoded", "ACTIVE", true, new Timestamp(1L),
+                Timestamp.from(java.time.Instant.now().plusSeconds(600)));
+        var request = mock(jakarta.servlet.http.HttpServletRequest.class);
+        var response = mock(jakarta.servlet.http.HttpServletResponse.class);
+
+        assertThrows(MfaAuthenticationException.class,
+                () -> service.begin("alice", "wrong", request, response));
+
+        verifyNoInteractions(passwords, sessions);
+        verify(jdbc, never()).update(anyString(), (Object[]) any());
+    }
+
+    @Test
     void validMfaPasswordCreatesOnlyRestrictedChallengeSession() throws Exception {
         stubAccount(91L, "alice", "encoded", "ACTIVE", true, new Timestamp(1L), null);
         when(passwords.matches("correct", "encoded")).thenReturn(true);

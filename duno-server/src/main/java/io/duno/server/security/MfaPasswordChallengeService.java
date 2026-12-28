@@ -49,6 +49,14 @@ public class MfaPasswordChallengeService {
             throw new MfaAuthenticationException();
         }
 
+        boolean unlocked = account.lockedUntil() == null
+                || !account.lockedUntil().toInstant().isAfter(Instant.now());
+        if (!"ACTIVE".equals(account.status()) || !unlocked) {
+            // Do not keep incrementing or extending a lock for requests that arrive
+            // while the account is already temporarily locked.
+            throw new MfaAuthenticationException();
+        }
+
         if (!passwords.matches(password, account.passwordHash())) {
             // Ordinary accounts are throttled by Spring Security's authentication
             // provider; only MFA accounts use this dedicated password-stage counter.
@@ -58,10 +66,7 @@ public class MfaPasswordChallengeService {
             throw new MfaAuthenticationException();
         }
 
-        boolean unlocked = account.lockedUntil() == null
-                || !account.lockedUntil().toInstant().isAfter(Instant.now());
-        if (!"ACTIVE".equals(account.status()) || !unlocked
-                || !account.mfaEnabled() || account.confirmedAt() == null) {
+        if (!account.mfaEnabled() || account.confirmedAt() == null) {
             throw new MfaAuthenticationException();
         }
 
