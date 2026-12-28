@@ -3,6 +3,7 @@ package io.duno.server.identity;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -90,7 +91,8 @@ public class UserRoleAssignmentService {
 
     private long resolveActorId() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()
+        if (authentication == null || authentication instanceof AnonymousAuthenticationToken
+                || !authentication.isAuthenticated()
                 || authentication.getName() == null || authentication.getName().isBlank()
                 || "anonymousUser".equals(authentication.getName())) {
             throw new IdentityAccessDeniedException("需要有效的登录身份");
