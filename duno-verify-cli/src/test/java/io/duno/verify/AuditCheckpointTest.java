@@ -38,7 +38,7 @@ class AuditCheckpointTest {
     @Test
     void rejectsNonGenesisHashAtPositionZeroAndBlankLines() {
         assertThrows(IllegalArgumentException.class, () -> new AuditCheckpoint(0, "a".repeat(64), Instant.EPOCH));
-        assertThrows(IllegalArgumentException.class, () -> AuditCheckpoint.parse(VALID.replace("chain_position=12\\n", "chain_position=12\\n\\n")));
+        assertThrows(IllegalArgumentException.class, () -> AuditCheckpoint.parse(VALID.replace("chain_position=12\n", "chain_position=12\n\n")));
     }
 
     @Test
