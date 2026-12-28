@@ -45,7 +45,7 @@ class PostgresBackupExecutionServiceTest {
   Path executable = root.resolve("fake-pg-dump-failure");
   Files.writeString(executable, "#!/bin/sh\nexit 9\n");
   assertTrue(executable.toFile().setExecutable(true));
-  SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("operator", "n/a"));
+  SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("operator", "n/a", java.util.List.of()));
   when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator"))).thenReturn(7L);
   when(jdbc.queryForObject(contains("INSERT INTO duno_backup_execution"), eq(Long.class), eq(7L))).thenReturn(12L);
   PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, authorization,

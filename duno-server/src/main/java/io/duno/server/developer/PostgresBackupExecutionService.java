@@ -71,6 +71,7 @@ public class PostgresBackupExecutionService {
         Path temporary = null;
         Path errorLog = null;
         Path stored = null;
+        boolean artifactRegistered = false;
         try {
             Path root = Path.of(storageRoot).toRealPath();
             if (!Files.isDirectory(root)) throw new IllegalStateException("备份存储根目录不可用");
@@ -119,6 +120,7 @@ public class PostgresBackupExecutionService {
             }
             BackupArtifactService.BackupArtifact artifact = artifacts.register(
                     "local://" + filename, digest.sha256(), digest.sizeBytes(), "FULL");
+            artifactRegistered = true;
             jdbc.update("""
                     UPDATE duno_backup_execution SET status = 'SUCCEEDED', backup_artifact_id = ?,
                         completed_at = CURRENT_TIMESTAMP, detail = 'pg_dump completed successfully'
@@ -138,9 +140,7 @@ public class PostgresBackupExecutionService {
         } finally {
             deleteQuietly(temporary);
             deleteQuietly(errorLog);
-            if (stored != null) {
-                // The artifact registration is the commit point; a later failure is handled by the DB execution status.
-            }
+            if (stored != null && !artifactRegistered) deleteQuietly(stored);
         }
     }
 
