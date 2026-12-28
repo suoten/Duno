@@ -308,6 +308,9 @@ const mfaProvisioningUri = ref('')
 const mfaConfirmCode = ref('')
 const mfaActivateCode = ref('')
 const recoveryCodes = ref<string[]>([])
+const recoveryCodesVisible = ref(false)
+const recoveryRotateOpen = ref(false)
+const recoveryRotateCode = ref('')
 const mfaActivationPendingLogout = ref(false)
 
 type Role = { roleCode: string; roleName: string; privileged: boolean; status: 'ACTIVE' | 'DISABLED'; permissionCount: number }
@@ -524,12 +527,43 @@ async function activateMfa() {
     const body = await response.json() as ApiEnvelope<{ recoveryCodes: string[] }>
     if (!response.ok || !body.success || !body.data) throw new Error(body.message || '启用多因素认证失败。')
     recoveryCodes.value = body.data.recoveryCodes
+    recoveryCodesVisible.value = true
     mfaStatus.value = { enabled: true, confirmed: true, pending: false, pendingExpiresAt: null }
     mfaActivationPendingLogout.value = true
     mfaActivateCode.value = ''
     mfaMessage.value = '多因素认证已启用。请立即保存以下一次性恢复码；离开此页面后将无法再次查看。'
   } catch (cause) {
     mfaError.value = cause instanceof Error ? cause.message : '启用多因素认证失败，请稍后重试。'
+  } finally {
+    mfaBusy.value = false
+  }
+}
+
+async function rotateRecoveryCodes() {
+  if (mfaBusy.value) return
+  const factor = recoveryRotateCode.value.trim()
+  if (!/^\\d{6}$/.test(factor) && !/^[A-Za-z0-9_-]{32}$/.test(factor)) {
+    mfaError.value = '请输入6位动态验证码或32位未使用的恢复码。'
+    return
+  }
+  mfaBusy.value = true
+  mfaError.value = ''
+  mfaMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/security/mfa/recovery-codes/rotate', {
+      method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ code: factor }),
+    })
+    const body = await response.json() as ApiEnvelope<{ recoveryCodes: string[] }>
+    if (!response.ok || !body.success || !body.data) throw new Error(body.message || '恢复码轮换失败。')
+    recoveryCodes.value = body.data.recoveryCodes
+    recoveryCodesVisible.value = true
+    mfaActivationPendingLogout.value = false
+    recoveryRotateOpen.value = false
+    recoveryRotateCode.value = ''
+    mfaMessage.value = '恢复码已轮换，旧恢复码全部失效。请立即保存新恢复码。'
+  } catch (cause) {
+    mfaError.value = cause instanceof Error ? cause.message : '恢复码轮换失败，请稍后重试。'
   } finally {
     mfaBusy.value = false
   }
@@ -1220,16 +1254,23 @@ watch(securityTab, (tab) => {
                 <div><span class="detail-kicker">ACCOUNT SECURITY</span><h3>登录保护</h3><p>绑定确认与正式启用是两个独立步骤，避免未验证的密钥改变登录方式。</p></div>
                 <span class="mfa-state-pill" :class="mfaStatus.enabled ? 'enabled' : 'inactive'">{{ mfaStatus.enabled ? '已启用' : mfaStatus.confirmed ? '待启用' : mfaStatus.pending ? '待验证' : '未绑定' }}</span>
               </div>
-              <template v-if="mfaActivationPendingLogout">
+              <template v-if="recoveryCodesVisible">
                 <p class="mfa-guidance">多因素认证已经启用。恢复码仅展示这一次，请逐条保存到安全位置，不要发送给他人。</p>
                 <div class="recovery-code-grid"><code v-for="code in recoveryCodes" :key="code">{{ code }}</code></div>
                 <div class="mfa-actions">
                   <button class="secondary-button" type="button" @click="copyRecoveryCodes">复制全部恢复码</button>
-                  <button class="primary-button" type="button" @click="finishMfaActivation">我已保存，前往重新登录</button>
+                  <button v-if="mfaActivationPendingLogout" class="primary-button" type="button" @click="finishMfaActivation">我已保存，前往重新登录</button>
+                  <button v-else class="primary-button" type="button" @click="recoveryCodesVisible = false">我已保存，返回安全设置</button>
                 </div>
               </template>
               <template v-else-if="mfaStatus.enabled">
-                <p class="mfa-guidance">此账号已启用多因素认证。登录时需要密码和认证器动态验证码；恢复码只能使用一次。</p>
+                <p class="mfa-guidance">此账号已启用多因素认证。登录时需要密码和认证器动态验证码；恢复码只能使用一次。轮换恢复码需要再次验证当前动态验证码或一枚未使用的恢复码。</p>
+                <button class="secondary-button" type="button" @click="recoveryRotateOpen = !recoveryRotateOpen">{{ recoveryRotateOpen ? '取消轮换' : '轮换恢复码' }}</button>
+                <form v-if="recoveryRotateOpen" class="mfa-inline-form" @submit.prevent="rotateRecoveryCodes">
+                  <label>当前动态验证码或未使用恢复码<input v-model="recoveryRotateCode" maxlength="32" autocomplete="one-time-code" placeholder="6位验证码或32位恢复码" required></label>
+                  <button class="primary-button" type="submit" :disabled="mfaBusy">{{ mfaBusy ? '正在轮换…' : '验证并轮换恢复码' }}</button>
+                  <p class="form-hint">轮换成功后，旧恢复码立即全部失效，新恢复码只展示一次。</p>
+                </form>
               </template>
               <template v-else-if="mfaStatus.confirmed">
                 <p class="mfa-guidance">认证器已绑定并验证，但尚未启用。绑定确认时使用的验证码已被标记为已使用；请等待认证器刷新到下一组6位动态验证码，再启用 MFA。</p>
