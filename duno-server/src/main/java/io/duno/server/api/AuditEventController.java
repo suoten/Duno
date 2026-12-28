@@ -2,8 +2,14 @@ package io.duno.server.api;
 
 import io.duno.core.api.ApiResponse;
 import io.duno.server.audit.AuditEventQueryService;
+import io.duno.server.audit.AuditEventExportService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+
+import java.nio.charset.StandardCharsets;
 
 import java.time.Instant;
 
@@ -11,7 +17,11 @@ import java.time.Instant;
 @RequestMapping("/api/v1/audit/events")
 public class AuditEventController {
     private final AuditEventQueryService queries;
-    public AuditEventController(AuditEventQueryService queries) { this.queries = queries; }
+    private final AuditEventExportService exports;
+    public AuditEventController(AuditEventQueryService queries, AuditEventExportService exports) {
+        this.queries = queries;
+        this.exports = exports;
+    }
 
     @GetMapping
     public ApiResponse<AuditEventQueryService.AuditPage> search(
@@ -24,6 +34,21 @@ public class AuditEventController {
             @RequestParam(defaultValue = "20") int size,
             HttpServletRequest request) {
         return ApiResponse.ok(queries.search(eventType, actorUsername, subjectUsername, from, to, page, size), traceId(request));
+    }
+
+    @GetMapping(value = "/export", produces = "text/csv")
+    public ResponseEntity<byte[]> export(
+            @RequestParam(required = false) String eventType,
+            @RequestParam(required = false) String actorUsername,
+            @RequestParam(required = false) String subjectUsername,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to) {
+        byte[] csv = exports.exportCsv(eventType, actorUsername, subjectUsername, from, to);
+        return ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"duno-audit-events.csv\"")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(csv);
     }
 
     private String traceId(HttpServletRequest request) {
