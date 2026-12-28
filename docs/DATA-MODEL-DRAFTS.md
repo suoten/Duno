@@ -43,6 +43,9 @@ Publishing locks the draft row, verifies the editor's expected version, and stor
 
 ## Migration planning
 
+Migration plans can be persisted as immutable audit records with `POST /api/v1/developer/models/{id}/migration-records` and listed with `GET /api/v1/developer/models/{id}/migration-records`. Records are deduplicated by model, source release, target draft version and canonical JSONB SHA-256. The snapshot is hashed after PostgreSQL JSONB canonicalization so read-time verification is stable. Records are immutable at the database layer. Recording a plan does not approve or execute DDL.
+
+
 The migration-plan endpoint compares current draft fields with the latest immutable release snapshot. It classifies nullable additions as additive, required additions as requiring backfill, modifications as requiring review, and removals as destructive. It emits SQL suggestions only for nullable added columns on an existing released table. First-release plans never emit executable DDL. No migration plan is executed by the application.
 
 ## Safety boundary

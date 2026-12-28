@@ -261,7 +261,7 @@ public class DataModelDraftService {
                     String digest = rs.getString("plan_sha256");
                     return new MigrationRecord(rs.getLong("id"), rs.getLong("model_id"),
                             rs.getInt("from_release"), rs.getInt("target_draft_version"),
-                            rs.getString("table_name"), digest, sha256(snapshot).equals(digest),
+                            rs.getString("table_name"), digest, verifyMigrationPlanSnapshot(snapshot, digest),
                             false, snapshot);
                 }, modelId);
     }
@@ -325,6 +325,11 @@ public class DataModelDraftService {
         if (changed != 1) throw new DataModelVersionConflictException();
         audit(actor, modelId, "DATA_MODEL_RELEASE_PUBLISHED");
         return release;
+    }
+
+    static boolean verifyMigrationPlanSnapshot(String snapshot, String expectedDigest) {
+        return snapshot != null && expectedDigest != null && expectedDigest.matches("[0-9a-f]{64}")
+                && sha256(snapshot).equals(expectedDigest);
     }
 
     static boolean verifyReleaseSnapshot(String tableName, String expectedDigest, String snapshot) {

@@ -177,6 +177,18 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationRecordDigestDetectsSnapshotTampering() throws Exception {
+        String snapshot = "{\"tableName\":\"duno_biz_customer_profile_12345678\",\"fromRelease\":2}";
+        String digest = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(snapshot.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertTrue(DataModelDraftService.verifyMigrationPlanSnapshot(snapshot, digest));
+        assertFalse(DataModelDraftService.verifyMigrationPlanSnapshot(snapshot + " ", digest));
+        assertFalse(DataModelDraftService.verifyMigrationPlanSnapshot(snapshot, "x".repeat(64)));
+        assertFalse(DataModelDraftService.verifyMigrationPlanSnapshot(null, digest));
+    }
+
+    @Test
     void migrationPlanOnlySuggestsNullableAdditionsAndFlagsDestructiveChanges() {
         var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
                 "客户档案", "", "DRAFT", 4, 3, java.time.Instant.EPOCH);
