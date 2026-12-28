@@ -49,7 +49,8 @@ class LoginAttemptListenerTest {
 
         listener.onAuthenticationSuccess(new AuthenticationSuccessEvent(authentication));
 
-        verify(jdbc).update((String) contains("failed_login_count = 0"),
+        verify(jdbc).update((String) argThat(sql -> sql.contains("failed_login_count = 0")
+                        && sql.contains("mfa_enabled = FALSE")),
                 (Object) org.mockito.ArgumentMatchers.eq("alice"));
     }
 

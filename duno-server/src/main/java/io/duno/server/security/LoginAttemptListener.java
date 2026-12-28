@@ -55,7 +55,7 @@ public class LoginAttemptListener {
                        locked_until = NULL,
                        last_login_at = CURRENT_TIMESTAMP,
                        updated_at = CURRENT_TIMESTAMP
-                 WHERE username = ? AND status = 'ACTIVE'
+                 WHERE username = ? AND status = 'ACTIVE' AND mfa_enabled = FALSE
                 """, username);
     }
 }
