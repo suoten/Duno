@@ -2,7 +2,7 @@
 
 ## Scope in this release
 
-The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Publishing records the exact model definition, generated SQL and SHA-256 digest; it does not create physical business tables, execute user-authored SQL, generate CRUD endpoints, or generate application source code.
+The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Publishing records the exact model definition, generated SQL and SHA-256 digest; the editor exposes the published version history; it does not create physical business tables, execute user-authored SQL, generate CRUD endpoints, or generate application source code.
 
 ## API
 

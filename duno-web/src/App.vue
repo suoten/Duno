@@ -936,6 +936,7 @@ type DataModelField = {
 }
 type DataModelDetail = { model: DataModelSummary; fields: DataModelField[] }
 type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
+type ModelRelease = { releaseNumber: number; sourceModelVersion: number; tableName: string; sqlSha256: string; snapshot: string; releasedAt: string }
 const dataModels = ref<DataModelSummary[]>([])
 const dataModelLoading = ref(false)
 const dataModelLoaded = ref(false)
@@ -951,6 +952,8 @@ const modelDraftFields = ref<DataModelField[]>([])
 const modelSaving = ref(false)
 const modelPreview = ref<ModelSqlPreview | null>(null)
 const modelPreviewLoading = ref(false)
+const modelPublishing = ref(false)
+const modelReleases = ref<ModelRelease[]>([])
 const fieldTypeOptions = [
   { value: 'STRING', label: '短文本' }, { value: 'TEXT', label: '长文本' },
   { value: 'INTEGER', label: '整数' }, { value: 'DECIMAL', label: '小数' },
@@ -970,6 +973,7 @@ async function copyModelPreview() {
 
 function resetModelDraft() {
   modelPreview.value = null
+  modelReleases.value = []
   modelDraftId.value = null
   modelDraftCode.value = ''
   modelDraftName.value = ''
@@ -1013,7 +1017,8 @@ async function openDataModel(modelId: number) {
     modelDraftDescription.value = body.data.model.description
     modelDraftStatus.value = body.data.model.status
     modelDraftVersion.value = body.data.model.version
-    modelDraftFields.value = body.data.fields.map(field => ({ ...field }))
+    modelDraftFields.value = body.data.fields
+    await loadModelReleases(modelId).map(field => ({ ...field }))
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '数据模型详情暂时不可用。'
   }
@@ -1031,6 +1036,42 @@ function addModelField() {
 function removeModelField(index: number) {
   modelDraftFields.value.splice(index, 1)
   modelDraftFields.value.forEach((field, order) => { field.sortOrder = order })
+}
+async function loadModelReleases(modelId: number) {
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/releases', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelRelease[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '模型发布历史读取失败。')
+    modelReleases.value = body.data
+  } catch (cause) {
+    modelReleases.value = []
+    dataModelError.value = cause instanceof Error ? cause.message : '模型发布历史暂时不可用。'
+  }
+}
+async function publishModelDraft() {
+  if (modelDraftId.value === null || modelDraftStatus.value !== 'DRAFT' || modelPublishing.value || modelSaving.value) return
+  if (!window.confirm('将当前模型定义发布为不可变版本快照？此操作不会创建物理业务表。')) return
+  modelPublishing.value = true
+  dataModelError.value = ''
+  dataModelMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/releases', {
+      method: 'POST', credentials: 'same-origin', headers,
+      body: JSON.stringify({ expectedVersion: modelDraftVersion.value }),
+    })
+    const body = await response.json() as ApiEnvelope<ModelRelease>
+    if (!response.ok || !body.success) throw new Error(body.message || '模型版本发布失败。')
+    await loadDataModels()
+    await openDataModel(modelDraftId.value)
+    dataModelMessage.value = '模型版本 v' + body.data.releaseNumber + ' 已发布并生成不可变快照；尚未创建物理业务表。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '模型版本发布失败。'
+  } finally {
+    modelPublishing.value = false
+  }
 }
 async function saveModelDraft() {
   if (modelSaving.value) return
@@ -1676,10 +1717,19 @@ watch(securityTab, (tab) => {
                 <div class="model-editor-footer">
                   <span>系统保留字段（id、created_at、updated_at 等）由平台统一管理。</span>
                   <div><button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving || modelPreviewLoading" @click="previewModelSql">{{ modelPreviewLoading ? '生成中…' : 'SQL 预览' }}</button>
+                    <button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving || modelPublishing || modelPreviewLoading" @click="publishModelDraft">{{ modelPublishing ? '发布中…' : '发布版本' }}</button>
                     <button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving" @click="archiveDataModel">归档草稿</button>
                     <button class="primary-button" type="button" :disabled="modelSaving || modelDraftStatus !== 'DRAFT'" @click="saveModelDraft">{{ modelSaving ? '正在保存…' : '保存模型草稿' }}</button></div>
                 </div>
               </template>
+              <div v-if="modelReleases.length" class="model-release-history">
+                <div class="model-fields-heading"><div><strong>已发布版本</strong><span>{{ modelReleases.length }} 个不可变快照</span></div></div>
+                <div v-for="release in modelReleases" :key="release.releaseNumber" class="model-release-row">
+                  <div><strong>版本 v{{ release.releaseNumber }}</strong><small>源草稿 v{{ release.sourceModelVersion }} · {{ new Date(release.releasedAt).toLocaleString() }}</small></div>
+                  <code :title="release.sqlSha256">{{ release.sqlSha256.slice(0, 16) }}…</code>
+                </div>
+                <p class="security-note">发布记录保存完整字段定义与 SQL 摘要，可用于后续迁移审查；发布不会直接创建物理业务表。</p>
+              </div>
             </section>
           </div>
           <div v-if="modelPreview" class="model-preview-backdrop" role="presentation" @click.self="modelPreview = null">
