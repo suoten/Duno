@@ -68,6 +68,21 @@ class MfaLoginCompletionServiceTest {
     }
 
     @Test
+    void recoveryCodeConsumptionAndTotpReplayProtectionJoinCompletionTransaction() throws Exception {
+        org.springframework.transaction.annotation.Transactional recovery =
+                MfaRecoveryCodeService.class.getMethod("consume", long.class, String.class)
+                        .getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        org.springframework.transaction.annotation.Transactional replay =
+                MfaTotpReplayProtectionService.class.getMethod("consumeStep", long.class, long.class)
+                        .getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+
+        assertNotNull(recovery);
+        assertNotNull(replay);
+        assertEquals(org.springframework.transaction.annotation.Propagation.REQUIRED, recovery.propagation());
+        assertEquals(org.springframework.transaction.annotation.Propagation.REQUIRED, replay.propagation());
+    }
+
+    @Test
     void completionRunsInTransactionToSerializeRoleSnapshotWithRoleChanges() throws Exception {
         assertNotNull(MfaLoginCompletionService.class
                 .getMethod("complete", HttpServletRequest.class, HttpServletResponse.class, String.class)

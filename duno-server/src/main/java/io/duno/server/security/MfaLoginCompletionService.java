@@ -14,6 +14,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -77,6 +78,7 @@ public class MfaLoginCompletionService {
                     """, (rs, rowNum) -> new Account(rs.getLong("id"), rs.getString("username")), userId);
             if (accounts.size() != 1) {
                 challengeSessions.clear(request);
+                rollbackAcceptedFactor();
                 return false;
             }
 
@@ -99,6 +101,7 @@ public class MfaLoginCompletionService {
                     """, account.id());
             if (updated != 1) {
                 challengeSessions.clear(request);
+                rollbackAcceptedFactor();
                 return false;
             }
             // Reset the MFA challenge throttle only after the account passes the
@@ -163,6 +166,18 @@ public class MfaLoginCompletionService {
         } else {
             // Allows focused unit tests to invoke the service without a Spring proxy.
             promotion.run();
+        }
+    }
+
+    /**
+     * Factor consumption (recovery code or TOTP replay step) participates in this
+     * transaction. If account eligibility changes after factor verification, roll
+     * those writes and the factor-verification audit back instead of burning a factor
+     * for a login that can never be promoted.
+     */
+    private void rollbackAcceptedFactor() {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
         }
     }
 
