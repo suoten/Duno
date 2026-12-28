@@ -199,6 +199,29 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationTaskInspectionRequiresReadPermissionBeforeDatabaseAccess() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.inspectMigrationTask(12L));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void migrationTaskInspectionRejectsInvalidIdBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.inspectMigrationTask(0L));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void migrationTaskCancellationRejectsInvalidIdBeforeResolvingActorOrDatabase() {
+        assertThrows(IllegalArgumentException.class, () -> service.cancelMigrationTask(0L));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void migrationTaskInspectionAlwaysFailsClosedUntilDdlExecutionIsImplemented() {
         var validPrepared = DataModelDraftService.migrationTaskInspectionBlockers(
                 true, true, true, "PREPARED", false);
