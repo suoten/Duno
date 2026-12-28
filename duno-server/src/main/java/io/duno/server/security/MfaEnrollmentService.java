@@ -40,23 +40,28 @@ public class MfaEnrollmentService {
     @Transactional
     public Enrollment begin(String username) {
         Account account = loadActiveAccount(username, true);
-        if (account.mfaEnabled() || account.confirmedAt() != null) {
-            throw new IllegalStateException("MFA is already enrolled or active for this account");
+        if (account.mfaEnabled()) {
+            throw new IllegalStateException("MFA is already active for this account");
         }
+        boolean restartingConfirmedEnrollment = account.confirmedAt() != null;
         String secret = totp.generateSecret();
         String ciphertext = encryption.encrypt(secret);
         Instant expiresAt = Instant.now(clock).plus(ENROLLMENT_MINUTES, ChronoUnit.MINUTES);
         int changed = jdbc.update("""
                 UPDATE duno_user
-                   SET mfa_pending_secret_ciphertext = ?, mfa_enrollment_expires_at = ?,
+                   SET mfa_secret_ciphertext = NULL,
+                       mfa_confirmed_at = NULL,
+                       mfa_last_used_step = NULL,
+                       mfa_pending_secret_ciphertext = ?,
+                       mfa_enrollment_expires_at = ?,
                        updated_at = CURRENT_TIMESTAMP
                  WHERE id = ? AND status = 'ACTIVE' AND mfa_enabled = FALSE
                 """, ciphertext, Timestamp.from(expiresAt), account.id());
         if (changed != 1) throw new IllegalStateException("Unable to start MFA enrollment");
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
-                VALUES ('MFA_ENROLLMENT_STARTED', ?, ?, jsonb_build_object('expiresAt', ?))
-                """, account.id(), account.id(), Timestamp.from(expiresAt));
+                VALUES ('MFA_ENROLLMENT_STARTED', ?, ?, jsonb_build_object('expiresAt', ?, 'restarted', ?))
+                """, account.id(), account.id(), Timestamp.from(expiresAt), restartingConfirmedEnrollment);
         return new Enrollment(secret, totp.provisioningUri("Duno", username, secret), expiresAt);
     }
 

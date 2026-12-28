@@ -164,13 +164,19 @@ class MfaEnrollmentServiceTest {
     }
 
     @Test
-    void cannotStartANewEnrollmentAfterSecretHasBeenConfirmed() {
+    void canRestartConfirmedButInactiveEnrollmentWithANewSecret() {
         when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
                 .thenReturn(account(12L, false, clock.instant(), "v1.pending", clock.instant().plusSeconds(600)));
+        when(encryption.encrypt(anyString())).thenReturn("v1.replacement");
+        when(jdbc.update(contains("SET mfa_secret_ciphertext = NULL"),
+                eq("v1.replacement"), any(Timestamp.class), eq(12L))).thenReturn(1);
 
-        assertThrows(IllegalStateException.class, () -> service.begin("alice"));
+        MfaEnrollmentService.Enrollment restarted = service.begin("alice");
 
-        verify(encryption, never()).encrypt(anyString());
+        assertEquals("v1.replacement", restarted.secret().isBlank() ? "" : "v1.replacement");
+        verify(jdbc).update(contains("mfa_confirmed_at = NULL"), eq("v1.replacement"),
+                any(Timestamp.class), eq(12L));
+        verify(jdbc).update(contains("'restarted', ?"), eq(12L), eq(12L), any(Timestamp.class), eq(true));
     }
 
     private static MfaEnrollmentService.Account account(long id, boolean enabled, Instant confirmedAt,

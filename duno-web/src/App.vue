@@ -1326,7 +1326,8 @@ watch(securityTab, (tab) => {
                 </form>
               </template>
               <template v-else-if="mfaStatus.confirmed">
-                <p class="mfa-guidance">认证器已绑定并验证，但尚未启用。绑定确认时使用的验证码已被标记为已使用；请等待认证器刷新到下一组6位动态验证码，再启用 MFA。</p>
+                <p class="mfa-guidance">认证器已绑定并验证，但尚未启用。绑定确认时使用的验证码已被标记为已使用；请等待认证器刷新到下一组6位动态验证码，再启用 MFA。若已丢失当前认证器，可在 MFA 尚未启用时重新生成绑定密钥。</p>
+                <button class="secondary-button" type="button" :disabled="mfaBusy" @click="beginMfaEnrollment">重新生成绑定密钥</button>
                 <form class="mfa-inline-form" @submit.prevent="activateMfa">
                   <label>认证器动态验证码<input v-model="mfaActivateCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required></label>
                   <button class="primary-button" type="submit" :disabled="mfaBusy">{{ mfaBusy ? '正在启用…' : '启用多因素认证' }}</button>
