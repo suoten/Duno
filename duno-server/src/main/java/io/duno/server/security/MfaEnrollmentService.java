@@ -40,7 +40,8 @@ public class MfaEnrollmentService {
         Instant expiresAt = Instant.now(clock).plus(ENROLLMENT_MINUTES, ChronoUnit.MINUTES);
         int changed = jdbc.update("""
                 UPDATE duno_user
-                   SET mfa_pending_secret_ciphertext = ?, mfa_enrollment_expires_at = ?,
+                   SET mfa_secret_ciphertext = ?, mfa_confirmed_at = NULL,
+                       mfa_last_used_step = NULL, mfa_enrollment_expires_at = ?,
                        updated_at = CURRENT_TIMESTAMP
                  WHERE id = ? AND status = 'ACTIVE' AND mfa_enabled = FALSE
                 """, ciphertext, Timestamp.from(expiresAt), account.id());
@@ -57,28 +58,25 @@ public class MfaEnrollmentService {
         Account account = lockActiveAccount(username);
         Instant now = Instant.now(clock);
         if (account.mfaEnabled() || account.confirmedAt() != null
-                || account.pendingSecretCiphertext() == null || account.pendingSecretCiphertext().isBlank()
+                || account.secretCiphertext() == null || account.secretCiphertext().isBlank()
                 || account.enrollmentExpiresAt() == null || !account.enrollmentExpiresAt().isAfter(now)) {
             throw new IllegalStateException("No valid pending MFA enrollment is available; start again");
         }
 
-        String secret = encryption.decrypt(account.pendingSecretCiphertext());
+        String secret = encryption.decrypt(account.secretCiphertext());
         var matching = totp.matchingStep(secret, code, now);
         if (matching.isEmpty()) throw new IllegalArgumentException("Invalid MFA verification code");
 
         long acceptedStep = matching.getAsLong();
         int changed = jdbc.update("""
                 UPDATE duno_user
-                   SET mfa_secret_ciphertext = mfa_pending_secret_ciphertext,
-                       mfa_pending_secret_ciphertext = NULL,
-                       mfa_confirmed_at = CURRENT_TIMESTAMP,
+                   SET mfa_confirmed_at = CURRENT_TIMESTAMP,
                        mfa_last_used_step = ?, mfa_enrollment_expires_at = NULL,
                        updated_at = CURRENT_TIMESTAMP
                  WHERE id = ? AND status = 'ACTIVE' AND mfa_enabled = FALSE
-                   AND mfa_confirmed_at IS NULL
-                   AND mfa_pending_secret_ciphertext = ?
+                   AND mfa_confirmed_at IS NULL AND mfa_secret_ciphertext = ?
                    AND mfa_enrollment_expires_at > CURRENT_TIMESTAMP
-                """, acceptedStep, account.id(), account.pendingSecretCiphertext());
+                """, acceptedStep, account.id(), account.secretCiphertext());
         if (changed != 1) throw new IllegalArgumentException("MFA enrollment has changed or expired; start again");
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, subject_user_id, detail_json)
@@ -90,13 +88,13 @@ public class MfaEnrollmentService {
         if (username == null || username.isBlank()) throw new IllegalArgumentException("Authenticated account is required");
         try {
             Account account = jdbc.queryForObject("""
-                    SELECT id, status, mfa_enabled, mfa_confirmed_at,
-                           mfa_pending_secret_ciphertext, mfa_enrollment_expires_at
+                    SELECT id, status, mfa_enabled, mfa_confirmed_at, mfa_secret_ciphertext,
+                           mfa_enrollment_expires_at
                       FROM duno_user WHERE username = ? FOR UPDATE
                     """, (rs, rowNum) -> new Account(
                     rs.getLong("id"), rs.getString("status"), rs.getBoolean("mfa_enabled"),
                     rs.getTimestamp("mfa_confirmed_at") == null ? null : rs.getTimestamp("mfa_confirmed_at").toInstant(),
-                    rs.getString("mfa_pending_secret_ciphertext"),
+                    rs.getString("mfa_secret_ciphertext"),
                     rs.getTimestamp("mfa_enrollment_expires_at") == null ? null
                             : rs.getTimestamp("mfa_enrollment_expires_at").toInstant()), username);
             if (account == null || !"ACTIVE".equals(account.status())) {
@@ -110,5 +108,5 @@ public class MfaEnrollmentService {
 
     public record Enrollment(String secret, String provisioningUri, Instant expiresAt) { }
     record Account(long id, String status, boolean mfaEnabled, Instant confirmedAt,
-                   String pendingSecretCiphertext, Instant enrollmentExpiresAt) { }
+                   String secretCiphertext, Instant enrollmentExpiresAt) { }
 }
