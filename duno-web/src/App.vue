@@ -40,6 +40,100 @@ const detailError = ref('')
 const actionMessage = ref('')
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
+type Department = { id: number; parentId: number | null; parentName: string | null; departmentCode: string; departmentName: string; sortOrder: number; status: string; userCount: number }
+type Position = { id: number; departmentId: number; departmentName: string; positionCode: string; positionName: string; sortOrder: number; status: string; userCount: number }
+const identityTab = ref<'users' | 'departments' | 'positions'>('users')
+const departments = ref<Department[]>([])
+const positions = ref<Position[]>([])
+const organizationLoading = ref(false)
+const organizationError = ref('')
+const organizationMessage = ref('')
+const organizationLoaded = ref(false)
+
+async function csrfHeaders(): Promise<Record<string, string>> {
+  const response = await fetch('/api/v1/security/csrf', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+  if (!response.ok) throw new Error('无法取得安全校验令牌，请刷新页面后重试。')
+  const token = await response.json() as { headerName: string; token: string }
+  return { Accept: 'application/json', 'Content-Type': 'application/json', [token.headerName]: token.token }
+}
+async function loadOrganization() {
+  organizationLoading.value = true
+  organizationError.value = ''
+  try {
+    const [departmentResponse, positionResponse] = await Promise.all([
+      fetch('/api/v1/identity/departments', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
+      fetch('/api/v1/identity/positions', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
+    ])
+    const departmentBody = await departmentResponse.json() as ApiEnvelope<Department[]>
+    const positionBody = await positionResponse.json() as ApiEnvelope<Position[]>
+    if (!departmentResponse.ok || !departmentBody.success) throw new Error(departmentBody.message || '部门目录读取失败。')
+    if (!positionResponse.ok || !positionBody.success) throw new Error(positionBody.message || '岗位目录读取失败。')
+    departments.value = departmentBody.data
+    positions.value = positionBody.data
+    organizationLoaded.value = true
+  } catch (cause) {
+    organizationError.value = cause instanceof Error ? cause.message : '组织目录暂时不可用。'
+  } finally {
+    organizationLoading.value = false
+  }
+}
+async function saveOrganization(url: string, method: 'POST' | 'PUT' | 'DELETE', body?: object) {
+  organizationError.value = ''
+  organizationMessage.value = ''
+  try {
+    const headers = method === 'DELETE' ? await csrfHeaders() : await csrfHeaders()
+    const response = await fetch(url, { method, credentials: 'same-origin', headers, ...(body ? { body: JSON.stringify(body) } : {}) })
+    const result = await response.json() as ApiEnvelope<unknown>
+    if (!response.ok || !result.success) throw new Error(result.message || `操作失败（HTTP ${response.status}）`)
+    organizationMessage.value = '操作成功，变更已记录安全审计。'
+    await loadOrganization()
+    await loadUsers()
+  } catch (cause) {
+    organizationError.value = cause instanceof Error ? cause.message : '操作失败，请稍后重试。'
+  }
+}
+async function createDepartment() {
+  const departmentCode = window.prompt('请输入部门编码（建议使用英文和数字）')?.trim()
+  if (!departmentCode) return
+  const departmentName = window.prompt('请输入部门名称')?.trim()
+  if (!departmentName) return
+  const parentInput = window.prompt('父部门 ID（顶级部门留空）')?.trim() ?? ''
+  const parentId = parentInput ? Number(parentInput) : null
+  if (parentId !== null && (!Number.isSafeInteger(parentId) || parentId <= 0)) { organizationError.value = '父部门 ID 必须是正整数。'; return }
+  await saveOrganization('/api/v1/identity/departments', 'POST', { departmentCode, departmentName, parentId, sortOrder: 0 })
+}
+async function editDepartment(department: Department) {
+  const departmentName = window.prompt('修改部门名称', department.departmentName)?.trim()
+  if (!departmentName || departmentName === department.departmentName) return
+  await saveOrganization(`/api/v1/identity/departments/${department.id}`, 'PUT', { departmentName, parentId: department.parentId, sortOrder: department.sortOrder })
+}
+async function disableDepartment(department: Department) {
+  if (!window.confirm(`确定停用部门“${department.departmentName}”吗？有成员或启用子部门时，服务端会拒绝停用。`)) return
+  await saveOrganization(`/api/v1/identity/departments/${department.id}`, 'DELETE')
+}
+async function createPosition() {
+  const activeDepartments = departments.value.filter((item) => item.status === 'ACTIVE')
+  if (!activeDepartments.length) { organizationError.value = '请先创建或启用一个部门。'; return }
+  const departmentChoices = activeDepartments.map((item) => `${item.id}: ${item.departmentName}`).join('；')
+  const departmentId = Number(window.prompt(`请输入所属部门 ID：${departmentChoices}`, String(activeDepartments[0].id)))
+  if (!Number.isSafeInteger(departmentId) || !activeDepartments.some((item) => item.id === departmentId)) { organizationError.value = '请选择有效的启用部门 ID。'; return }
+  const positionCode = window.prompt('请输入岗位编码')?.trim()
+  if (!positionCode) return
+  const positionName = window.prompt('请输入岗位名称')?.trim()
+  if (!positionName) return
+  await saveOrganization('/api/v1/identity/positions', 'POST', { positionCode, positionName, departmentId, sortOrder: 0 })
+}
+async function editPosition(position: Position) {
+  const positionName = window.prompt('修改岗位名称', position.positionName)?.trim()
+  if (!positionName || positionName === position.positionName) return
+  await saveOrganization(`/api/v1/identity/positions/${position.id}`, 'PUT', { positionName, sortOrder: position.sortOrder })
+}
+async function disablePosition(position: Position) {
+  if (!window.confirm(`确定停用岗位“${position.positionName}”吗？仍有人员任职时，服务端会拒绝停用。`)) return
+  await saveOrganization(`/api/v1/identity/positions/${position.id}`, 'DELETE')
+}
+
+
 type Role = { roleCode: string; roleName: string; privileged: boolean; permissionCount: number }
 type Permission = { permissionCode: string; permissionName: string; resourceCode: string; actionCode: string; description: string }
 type RoleDetail = { role: Role; permissions: Permission[] }
@@ -244,7 +338,7 @@ function formatDate(value: string | null) {
   return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 watch(activeSection, (section) => {
-  if (section === 'identity' && !loaded.value) void loadUsers()
+  if (section === 'identity') { if (!loaded.value) void loadUsers(); if (!organizationLoaded.value) void loadOrganization() }
   if (section === 'security' && !roleCatalogLoaded.value) void loadRoles()
 })
 </script>
