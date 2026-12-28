@@ -15,6 +15,21 @@ class GlobalExceptionHandlerTest {
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
 
     @Test
+    void missingMfaChallengeReturnsUnauthorizedInsteadOfInternalError() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE, "trace-mfa-required");
+
+        var response = handler.handleMfaChallengeRequired(
+                new io.duno.server.security.MfaChallengeRequiredException(), request);
+
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("MFA_CHALLENGE_REQUIRED", response.getBody().code());
+        assertEquals("请先完成二次验证", response.getBody().message());
+        assertEquals("trace-mfa-required", response.getBody().traceId());
+    }
+
+    @Test
     void unexpectedFailureReturnsGenericMessageAndTraceId() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE, "trace-123");

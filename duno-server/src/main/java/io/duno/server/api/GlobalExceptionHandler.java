@@ -5,6 +5,7 @@ import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.UserNotFoundException;
 import io.duno.server.identity.UsernameAlreadyExistsException;
 import io.duno.server.security.MfaAuthenticationException;
+import io.duno.server.security.MfaChallengeRequiredException;
 import io.duno.server.security.MfaEnrollmentRateLimitException;
 import io.duno.server.security.MfaLoginRateLimitException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,6 +26,13 @@ public class GlobalExceptionHandler {
             MethodArgumentNotValidException exception, HttpServletRequest request) {
         return ResponseEntity.badRequest().body(ApiResponse.failure(
                 "VALIDATION_ERROR", "请求参数校验失败", traceId(request)));
+    }
+
+    @ExceptionHandler(MfaChallengeRequiredException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMfaChallengeRequired(
+            MfaChallengeRequiredException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.failure(
+                "MFA_CHALLENGE_REQUIRED", "请先完成二次验证", traceId(request)));
     }
 
     @ExceptionHandler(MfaAuthenticationException.class)
