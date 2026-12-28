@@ -42,6 +42,7 @@ const traceId = ref('')
 const selectedUser = ref<User | null>(null)
 const detailLoading = ref(false)
 const mutationLoading = ref(false)
+const setupTokenLoading = ref(false)
 const detailError = ref('')
 const actionMessage = ref('')
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
@@ -356,6 +357,28 @@ async function createUser() {
     createUserLoading.value = false
   }
 }
+async function reissueSetupLink() {
+  if (!selectedUser.value || selectedUser.value.status !== 'PENDING' || setupTokenLoading.value) return
+  setupTokenLoading.value = true
+  detailError.value = ''
+  setupLink.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch(`/api/v1/identity/users/${selectedUser.value.id}/setup-token`, {
+      method: 'POST', credentials: 'same-origin', headers, body: '{}',
+    })
+    const body = await response.json() as ApiEnvelope<{ userId: number; setupToken: string; expiresInHours: number }>
+    if (!response.ok || !body.success || !body.data) throw new Error(body.message || '重新签发初始化链接失败。')
+    setupLink.value = `${window.location.origin}/?setup=${encodeURIComponent(body.data.setupToken)}`
+    setupTokenCopied.value = false
+    actionMessage.value = '新的初始化链接已签发，旧链接立即失效。请通过受控渠道交付。'
+  } catch (cause) {
+    detailError.value = cause instanceof Error ? cause.message : '重新签发失败，请稍后重试。'
+  } finally {
+    setupTokenLoading.value = false
+  }
+}
+
 async function copySetupLink() {
   if (!setupLink.value) return
   try {
@@ -703,8 +726,9 @@ watch(activeSection, (section) => {
                   <div class="assignment-chips"><span v-for="code in (selectedUser?.positionCodes ?? [])" :key="code" class="assignment-chip">{{ code }} <button type="button" :disabled="assignmentLoading" :aria-label="`撤销岗位 ${code}`" @click="positionToAssign = code; changeUserAssignment('positions', false)">×</button></span><span v-if="!(selectedUser?.positionCodes?.length)" class="muted">尚未分配岗位</span></div>
                 </div>
 
+                <div v-if="setupLink" class="setup-link-panel"><strong>一次性初始化链接</strong><p>请通过受控渠道交付给用户。链接24小时有效，成功设置密码后立即失效。关闭此窗口后将不再显示。</p><input :value="setupLink" readonly aria-label="一次性初始化链接"><button class="primary-button" type="button" @click="copySetupLink">{{ setupTokenCopied ? '已复制' : '复制初始化链接' }}</button></div>
                 <div v-if="actionMessage" class="action-success" role="status">{{ actionMessage }}</div>
-                <div class="detail-footer"><span>状态变更将由服务端校验并记录审计</span><button v-if="selectedUser.status === 'ACTIVE' || selectedUser.status === 'DISABLED'" class="danger-button" :class="{ enable: selectedUser.status === 'DISABLED' }" type="button" :disabled="mutationLoading" @click="changeUserStatus">{{ mutationLoading ? '处理中…' : selectedUser.status === 'ACTIVE' ? '停用账号' : '启用账号' }}</button><span v-else class="muted">该状态暂不支持在此处直接切换</span></div>
+                <div class="detail-footer"><span>状态变更将由服务端校验并记录审计</span><button v-if="selectedUser.status === 'PENDING'" class="permission-action grant" type="button" :disabled="setupTokenLoading" @click="reissueSetupLink">{{ setupTokenLoading ? '签发中…' : '重新签发初始化链接' }}</button><button v-if="selectedUser.status === 'ACTIVE' || selectedUser.status === 'DISABLED'" class="danger-button" :class="{ enable: selectedUser.status === 'DISABLED' }" type="button" :disabled="mutationLoading" @click="changeUserStatus">{{ mutationLoading ? '处理中…' : selectedUser.status === 'ACTIVE' ? '停用账号' : '启用账号' }}</button><span v-else class="muted">该状态暂不支持在此处直接切换</span></div>
               </template>
             </section>
           </div>
