@@ -16,6 +16,15 @@ class MfaRecoveryCodeServiceTest {
     private final MfaRecoveryCodeService service = new MfaRecoveryCodeService(jdbc);
 
     @Test
+    void revokeAllOnlyRevokesUnusedActiveCodes() {
+        when(jdbc.update(contains("SET revoked_at = CURRENT_TIMESTAMP"), eq(73L))).thenReturn(3);
+
+        assertEquals(3, service.revokeAll(73L));
+
+        verify(jdbc).update(contains("used_at IS NULL"), eq(73L));
+    }
+
+    @Test
     void issuesTenUniqueHighEntropyCodesAndStoresOnlyTheirDigests() {
         when(jdbc.queryForObject(contains("mfa_confirmed_at IS NOT NULL"), eq(Long.class), eq(8L)))
                 .thenReturn(8L);

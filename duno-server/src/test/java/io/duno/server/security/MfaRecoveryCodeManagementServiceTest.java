@@ -12,8 +12,9 @@ class MfaRecoveryCodeManagementServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final MfaLoginChallengeService challenges = mock(MfaLoginChallengeService.class);
     private final MfaRecoveryCodeService recoveryCodes = mock(MfaRecoveryCodeService.class);
+    private final MfaEnrollmentService enrollment = mock(MfaEnrollmentService.class);
     private final MfaRecoveryCodeManagementService service =
-            new MfaRecoveryCodeManagementService(jdbc, challenges, recoveryCodes);
+            new MfaRecoveryCodeManagementService(jdbc, challenges, recoveryCodes, enrollment);
 
     @Test
     void rotationRequiresFreshFactorAndReplacesCodesForAuthenticatedAccount() {
@@ -51,6 +52,36 @@ class MfaRecoveryCodeManagementServiceTest {
         assertThrows(IllegalStateException.class, () -> service.rotate("alice", "123456"));
 
         verifyNoInteractions(challenges, recoveryCodes);
+    }
+
+    @Test
+    void lostAuthenticatorCanBeResetWithUnusedRecoveryProofAndFreshEnrollmentStarts() {
+        when(jdbc.queryForObject(contains("mfa_enabled = TRUE"), eq(Long.class), eq("alice")))
+                .thenReturn(73L);
+        when(challenges.verify(73L, "A".repeat(32))).thenReturn(true);
+        when(jdbc.update(contains("SET mfa_enabled = FALSE"), eq(73L))).thenReturn(1);
+        when(enrollment.begin("alice")).thenReturn(
+                new MfaEnrollmentService.Enrollment("NEWSECRET", "otpauth://new", java.time.Instant.now()));
+
+        var result = service.resetAuthenticator("alice", "A".repeat(32));
+
+        assertEquals("NEWSECRET", result.secret());
+        verify(recoveryCodes).revokeAll(73L);
+        verify(challenges).recordSuccessfulFactorUse(73L);
+        verify(enrollment).begin("alice");
+        verify(jdbc).update(contains("MFA_AUTHENTICATOR_RESET"), eq(73L), eq(73L));
+    }
+
+    @Test
+    void invalidFactorCannotResetAuthenticatorOrRevokeRecoveryCodes() {
+        when(jdbc.queryForObject(contains("mfa_enabled = TRUE"), eq(Long.class), eq("alice")))
+                .thenReturn(73L);
+        when(challenges.verify(73L, "bad")).thenReturn(false);
+
+        assertThrows(IllegalArgumentException.class, () -> service.resetAuthenticator("alice", "bad"));
+
+        verifyNoInteractions(recoveryCodes, enrollment);
+        verify(jdbc, never()).update(contains("SET mfa_enabled = FALSE"), anyLong());
     }
 
     @Test

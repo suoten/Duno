@@ -28,6 +28,18 @@ public class MfaRecoveryCodeService {
 
     /** Returns plaintext codes exactly once; callers must never persist or log this result. */
     @Transactional
+    public int revokeAll(long userId) {
+        if (userId < 1) throw new IllegalArgumentException("userId must be positive");
+        return jdbc.update("""
+                UPDATE duno_mfa_recovery_code
+                   SET revoked_at = CURRENT_TIMESTAMP
+                 WHERE user_id = ?
+                   AND used_at IS NULL
+                   AND revoked_at IS NULL
+                """, userId);
+    }
+
+    @Transactional
     public List<String> rotate(long userId) {
         requireUserId(userId);
         try {
