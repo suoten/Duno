@@ -32,6 +32,6 @@ class PermissionCodesTest {
             }
         }
 
-        assertEquals(12, codes.size(), "Permission constants must match the initial 12-code catalog");
+        assertEquals(13, codes.size(), "Permission constants must match the permission catalog");
     }
 }
