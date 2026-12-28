@@ -33,7 +33,7 @@ public class BackupArtifactVerificationService {
 
     public BackupArtifactVerificationService(JdbcTemplate jdbc,
             PermissionAuthorizationService authorization,
-            @Value("\${duno.backup.local-storage-root:}") String storageRoot) {
+            @Value("${duno.backup.local-storage-root:}") String storageRoot) {
         this.jdbc = jdbc;
         this.authorization = authorization;
         this.storageRoot = storageRoot;
