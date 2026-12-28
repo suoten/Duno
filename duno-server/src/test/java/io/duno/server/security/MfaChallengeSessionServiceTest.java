@@ -2,19 +2,30 @@ package io.duno.server.security;
 
 import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 class MfaChallengeSessionServiceTest {
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final MfaChallengeSessionService service =
-            new MfaChallengeSessionService(new HttpSessionSecurityContextRepository());
+            new MfaChallengeSessionService(jdbc, new HttpSessionSecurityContextRepository());
+
+    @BeforeEach
+    void stubChallengeInsert() {
+        when(jdbc.update(contains("INSERT INTO duno_mfa_login_challenge"),
+                any(java.util.UUID.class), eq(42L), any(java.sql.Timestamp.class))).thenReturn(1);
+    }
 
     @AfterEach
     void clearSecurityContext() {
@@ -34,6 +45,8 @@ class MfaChallengeSessionServiceTest {
         assertNotNull(session);
         assertEquals(300, session.getMaxInactiveInterval());
         assertEquals(42L, service.requireChallengeUserId(request));
+        verify(jdbc).update(contains("INSERT INTO duno_mfa_login_challenge"),
+                any(java.util.UUID.class), eq(42L), any(java.sql.Timestamp.class));
         assertEquals(1, SecurityContextHolder.getContext().getAuthentication().getAuthorities().size());
         assertTrue(SecurityContextHolder.getContext().getAuthentication().getAuthorities()
                 .stream().anyMatch(authority -> authority.getAuthority().equals("MFA_CHALLENGE")));
@@ -168,5 +181,6 @@ class MfaChallengeSessionServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> service.begin(request, new MockHttpServletResponse(), 0L, "alice"));
         assertNull(request.getSession(false));
+        verifyNoInteractions(jdbc);
     }
 }

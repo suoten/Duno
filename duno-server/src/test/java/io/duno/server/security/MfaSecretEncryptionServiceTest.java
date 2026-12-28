@@ -29,8 +29,11 @@ class MfaSecretEncryptionServiceTest {
     void detectsCiphertextTamperingAndWrongKeys() {
         MfaSecretEncryptionService service = new MfaSecretEncryptionService(KEY);
         String ciphertext = service.encrypt("seed");
-        String tampered = ciphertext.substring(0, ciphertext.length() - 1)
-                + (ciphertext.endsWith("A") ? "B" : "A");
+        int payloadStart = ciphertext.indexOf('.') + 1;
+        char original = ciphertext.charAt(payloadStart);
+        char replacement = original == 'A' ? 'B' : 'A';
+        String tampered = ciphertext.substring(0, payloadStart) + replacement
+                + ciphertext.substring(payloadStart + 1);
 
         assertThrows(IllegalArgumentException.class, () -> service.decrypt(tampered));
         MfaSecretEncryptionService otherKey = new MfaSecretEncryptionService(

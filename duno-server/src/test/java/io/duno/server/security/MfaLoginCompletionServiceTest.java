@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.UUID;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
@@ -17,6 +18,8 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class MfaLoginCompletionServiceTest {
+    private static final UUID CHALLENGE_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
+
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final MfaChallengeSessionService sessions = mock(MfaChallengeSessionService.class);
     private final MfaLoginChallengeService challenges = mock(MfaLoginChallengeService.class);
@@ -24,9 +27,24 @@ class MfaLoginCompletionServiceTest {
     private final MfaLoginCompletionService service =
             new MfaLoginCompletionService(jdbc, sessions, challenges, repository);
 
+    private MfaChallengeSessionService.ChallengePrincipal challengePrincipal() {
+        return new MfaChallengeSessionService.ChallengePrincipal(
+                73L, "alice", CHALLENGE_ID.toString(), Long.MAX_VALUE);
+    }
+
     @BeforeEach
     void stubEligibleAccountAndRoles() throws Exception {
-        when(jdbc.query(contains("FOR UPDATE"), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
+        when(jdbc.query(contains("FROM duno_mfa_login_challenge"),
+                any(org.springframework.jdbc.core.RowMapper.class), eq(CHALLENGE_ID), eq(73L)))
+                .thenAnswer(invocation -> {
+                    org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getInt(1)).thenReturn(1);
+                    return java.util.List.of(mapper.mapRow(rs, 0));
+                });
+        when(jdbc.update(contains("UPDATE duno_mfa_login_challenge"), eq(CHALLENGE_ID), eq(73L)))
+                .thenReturn(1);
+        when(jdbc.query(contains("FROM duno_user"), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
                 .thenAnswer(invocation -> {
                     org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
                     java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
@@ -93,7 +111,7 @@ class MfaLoginCompletionServiceTest {
                     MfaLoginCompletionService.class.getName() + ".COMPLETION_IN_PROGRESS"));
             assertFalse(service.complete(secondRequest, response, "654321"));
             verify(challenges, times(1)).verify(eq(73L), anyString());
-            verify(sessions, never()).requireChallengeUserId(secondRequest);
+            verify(sessions, never()).requireChallenge(secondRequest);
 
             TransactionSynchronizationManager.getSynchronizations().forEach(sync ->
                     sync.afterCompletion(org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED));
@@ -176,6 +194,7 @@ class MfaLoginCompletionServiceTest {
                 any(org.springframework.jdbc.core.RowMapper.class), eq(73L));
         verify(repository, never()).saveContext(any(), any(), any());
         verify(sessions, never()).clear(request);
+        verify(jdbc, never()).update(contains("UPDATE duno_mfa_login_challenge"), any(UUID.class), anyLong());
     }
 
 
@@ -211,6 +230,7 @@ class MfaLoginCompletionServiceTest {
         verify(jdbc).update(contains("last_login_at"), eq(73L));
         verify(jdbc).update(contains("MFA_LOGIN_SUCCEEDED"), eq(73L), eq(73L), eq("TOTP"));
         verify(challenges).recordSuccessfulLogin(73L);
+        verify(jdbc).update(contains("UPDATE duno_mfa_login_challenge"), eq(CHALLENGE_ID), eq(73L));
         org.mockito.InOrder order = inOrder(jdbc);
         order.verify(jdbc).update(contains("last_login_at"), eq(73L));
         order.verify(jdbc).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L));
@@ -264,7 +284,7 @@ class MfaLoginCompletionServiceTest {
         HttpSession session = mock(HttpSession.class);
         when(request.getSession(false)).thenReturn(session);
         when(sessions.requireChallengeUserId(request)).thenReturn(73L);
-        when(jdbc.query(contains("FOR UPDATE"), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
+        when(jdbc.query(contains("FROM duno_user"), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
                 .thenReturn(java.util.List.of());
 
         assertFalse(service.complete(request, response, "123456"));
@@ -281,8 +301,8 @@ class MfaLoginCompletionServiceTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
         HttpSession session = mock(HttpSession.class);
         when(request.getSession(false)).thenReturn(session);
-        when(sessions.requireChallengeUserId(request))
-                .thenReturn(73L)
+        when(sessions.requireChallenge(request))
+                .thenReturn(challengePrincipal())
                 .thenThrow(new MfaChallengeRequiredException());
 
         assertThrows(MfaChallengeRequiredException.class,
@@ -290,7 +310,7 @@ class MfaLoginCompletionServiceTest {
 
         verify(jdbc).query(contains("FOR UPDATE"),
                 any(org.springframework.jdbc.core.RowMapper.class), eq(73L));
-        verify(sessions, times(2)).requireChallengeUserId(request);
+        verify(sessions, times(2)).requireChallenge(request);
         verifyNoInteractions(challenges);
         verify(repository, never()).saveContext(any(), any(), any());
     }
@@ -299,7 +319,7 @@ class MfaLoginCompletionServiceTest {
     void requiresExistingRestrictedChallengeBeforeVerifyingFactor() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpServletResponse response = mock(HttpServletResponse.class);
-        when(sessions.requireChallengeUserId(request)).thenThrow(new MfaChallengeRequiredException());
+        when(sessions.requireChallenge(request)).thenThrow(new MfaChallengeRequiredException());
 
         assertThrows(MfaChallengeRequiredException.class,
                 () -> service.complete(request, response, "123456"));
