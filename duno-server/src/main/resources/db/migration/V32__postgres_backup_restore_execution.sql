@@ -14,6 +14,9 @@ CREATE UNIQUE INDEX uq_duno_backup_restore_single_running ON duno_backup_restore
 CREATE INDEX idx_duno_backup_restore_history ON duno_backup_restore_execution (id DESC);
 CREATE FUNCTION duno_guard_backup_restore_execution_mutation() RETURNS trigger AS $$
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'backup restore execution records cannot be deleted' USING ERRCODE='23514';
+    END IF;
     IF OLD.status <> 'RUNNING' OR NEW.id <> OLD.id OR NEW.backup_artifact_id <> OLD.backup_artifact_id
        OR NEW.started_by <> OLD.started_by OR NEW.started_at <> OLD.started_at OR NEW.target_database <> OLD.target_database THEN
         RAISE EXCEPTION 'backup restore execution identity is immutable' USING ERRCODE='23514';

@@ -123,7 +123,7 @@ public class PostgresRestoreExecutionService {
     }
 
     static void validateTargetDatabase(String name) {
-        if(name==null || !name.matches("duno_restore_[a-zA-Z0-9_]{1, forty}".replace("forty","40")))
+        if(name==null || !name.matches("duno_restore_[a-zA-Z0-9_]{1,40}"))
             throw new IllegalArgumentException("恢复目标数据库必须使用 duno_restore_ 前缀及安全字符");
     }
 
