@@ -533,7 +533,7 @@ watch(activeSection, (section) => {
                   <div class="assignment-controls">
                     <select v-model="roleToAssign" aria-label="选择要分配的角色">
                       <option value="">选择角色…</option>
-                      <option v-for="role in roles.filter(item => !item.privileged && !selectedUser.roleCodes.includes(item.roleCode))" :key="role.roleCode" :value="role.roleCode">{{ role.roleName }}（{{ role.roleCode }}）</option>
+                      <option v-for="role in roles.filter(item => !item.privileged && !selectedUser?.roleCodes.includes(item.roleCode))" :key="role.roleCode" :value="role.roleCode">{{ role.roleName }}（{{ role.roleCode }}）</option>
                     </select>
                     <button class="permission-action grant" type="button" :disabled="!roleToAssign || assignmentLoading" @click="changeUserAssignment('roles', true)">分配</button>
                   </div>
@@ -544,7 +544,7 @@ watch(activeSection, (section) => {
                   <div class="assignment-controls">
                     <select v-model="positionToAssign" aria-label="选择要分配的岗位">
                       <option value="">选择岗位…</option>
-                      <option v-for="position in positions.filter(item => item.status === 'ACTIVE' && item.departmentId === selectedUser.departmentId && !selectedUser.positionCodes.includes(item.positionCode))" :key="position.positionCode" :value="position.positionCode">{{ position.positionName }}（{{ position.positionCode }}）</option>
+                      <option v-for="position in positions.filter(item => item.status === 'ACTIVE' && item.departmentId === selectedUser?.departmentId && !selectedUser?.positionCodes.includes(item.positionCode))" :key="position.positionCode" :value="position.positionCode">{{ position.positionName }}（{{ position.positionCode }}）</option>
                     </select>
                     <button class="permission-action grant" type="button" :disabled="!positionToAssign || assignmentLoading" @click="changeUserAssignment('positions', true)">分配</button>
                   </div>
