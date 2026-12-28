@@ -209,6 +209,61 @@ public class DataModelDraftService {
     }
 
     @Transactional
+    public MigrationRecord recordMigrationPlan(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        ModelMigrationPlan plan = migrationPlan(modelId);
+        long actor = actorId();
+        try {
+            String snapshot = JSON.writeValueAsString(plan);
+            String digest = sha256(snapshot);
+            Long id = jdbc.query("""
+                    INSERT INTO duno_data_model_migration_record
+                        (model_id, from_release, target_draft_version, table_name,
+                         plan_sha256, plan_snapshot, recorded_by)
+                    VALUES (?, ?, ?, ?, ?, ?::jsonb, ?)
+                    ON CONFLICT (model_id, from_release, target_draft_version, plan_sha256)
+                    DO NOTHING
+                    RETURNING id
+                    """, rs -> rs.next() ? rs.getLong(1) : null,
+                    modelId, plan.fromRelease(), plan.draftVersion(), plan.tableName(),
+                    digest, snapshot, actor);
+            boolean created = id != null;
+            if (!created) {
+                id = jdbc.queryForObject("""
+                        SELECT id FROM duno_data_model_migration_record
+                         WHERE model_id = ? AND from_release = ?
+                           AND target_draft_version = ? AND plan_sha256 = ?
+                        """, Long.class, modelId, plan.fromRelease(), plan.draftVersion(), digest);
+            } else {
+                audit(actor, modelId, "DATA_MODEL_MIGRATION_PLAN_RECORDED");
+            }
+            return new MigrationRecord(id, modelId, plan.fromRelease(), plan.draftVersion(),
+                    plan.tableName(), digest, true, created, snapshot);
+        } catch (java.io.IOException serializationFailure) {
+            throw new IllegalStateException("迁移计划无法安全序列化，未创建记录", serializationFailure);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<MigrationRecord> listMigrationRecords(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        findSummary(modelId);
+        return jdbc.query("""
+                SELECT id, model_id, from_release, target_draft_version, table_name,
+                       plan_sha256, plan_snapshot::text AS plan_snapshot, recorded_at
+                  FROM duno_data_model_migration_record
+                 WHERE model_id = ? ORDER BY recorded_at DESC, id DESC
+                """, (rs, rowNum) -> {
+                    String snapshot = rs.getString("plan_snapshot");
+                    String digest = rs.getString("plan_sha256");
+                    return new MigrationRecord(rs.getLong("id"), rs.getLong("model_id"),
+                            rs.getInt("from_release"), rs.getInt("target_draft_version"),
+                            rs.getString("table_name"), digest, sha256(snapshot).equals(digest),
+                            false, snapshot);
+                }, modelId);
+    }
+
+    @Transactional
     public ModelRelease publish(long modelId, int expectedVersion) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (modelId < 1 || expectedVersion < 1) {
@@ -548,6 +603,8 @@ public class DataModelDraftService {
     public record ModelMigrationPlan(int fromRelease, int draftVersion, String tableName,
                                      List<FieldChange> changes, List<String> safeSqlSuggestions,
                                      boolean manualReviewRequired, List<String> notes) { }
+    public record MigrationRecord(long id, long modelId, int fromRelease, int targetDraftVersion,
+                                  String tableName, String planSha256, boolean integrityVerified, boolean created, String snapshot) { }
     public record FieldDefinition(String fieldCode, String fieldName, String fieldType,
                                   boolean required, boolean uniqueValue, Integer lengthLimit, int sortOrder) { }
 }

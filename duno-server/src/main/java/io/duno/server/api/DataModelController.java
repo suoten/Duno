@@ -57,6 +57,18 @@ public class DataModelController {
         return ApiResponse.ok(models.publish(modelId, body.expectedVersion()), traceId(request));
     }
 
+    @GetMapping("/{modelId}/migration-records")
+    public ApiResponse<List<DataModelDraftService.MigrationRecord>> migrationRecords(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.listMigrationRecords(modelId), traceId(request));
+    }
+
+    @PostMapping("/{modelId}/migration-records")
+    public ApiResponse<DataModelDraftService.MigrationRecord> recordMigrationPlan(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.recordMigrationPlan(modelId), traceId(request));
+    }
+
     @GetMapping("/{modelId}/migration-plan")
     public ApiResponse<DataModelDraftService.ModelMigrationPlan> migrationPlan(
             @PathVariable long modelId, HttpServletRequest request) {
