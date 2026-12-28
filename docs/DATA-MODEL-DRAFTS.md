@@ -94,3 +94,8 @@ A rehearsal can only reference an artifact whose manifest has an ATTESTED metada
 Configure `DUNO_BACKUP_LOCAL_STORAGE_ROOT` to an existing dedicated directory. Only `local://` references are accepted by this verifier. It resolves the target under the configured root, rejects traversal and symlinks resolving outside that root, opens the resolved file without following a final symlink, streams the bytes to SHA-256, and records MATCH, MISMATCH or UNAVAILABLE as an immutable verification event. This platform verification is separate from the earlier operator attestation and does not imply restoreability. Object-store adapters and automated restore execution remain future work.
 
 The same backup resource exposes `GET /api/v1/developer/backup-artifacts/{id}/verifications?limit={size}` (`developer.model.read`) to retrieve immutable platform verification history, newest first.
+
+
+## Local backup upload
+
+`POST /api/v1/developer/backup-artifacts/upload` accepts multipart form data with `file` and optional `backupKind` (default `FULL`). The server writes to a temporary file inside the configured `DUNO_BACKUP_LOCAL_STORAGE_ROOT`, enforces `DUNO_BACKUP_UPLOAD_MAX_BYTES` while streaming, computes SHA-256 during the write, fsyncs the file, atomically renames it to a generated filename, and registers the resulting `local://` manifest. If manifest registration fails, the newly stored file is removed. Configure the HTTP multipart cap with `DUNO_BACKUP_UPLOAD_MAX_FILE_SIZE` as well. This endpoint ingests an existing backup dump; it does not execute `pg_dump` itself.

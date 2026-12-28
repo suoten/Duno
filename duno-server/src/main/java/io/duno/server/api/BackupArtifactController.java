@@ -9,6 +9,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.http.MediaType;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -18,11 +20,14 @@ import java.util.List;
 @RequestMapping("/api/v1/developer/backup-artifacts")
 public class BackupArtifactController {
     private final BackupArtifactService backups;
+    private final BackupArtifactStorageService storage;
     private final BackupArtifactVerificationService verification;
 
-    public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification) {
+    public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
+                                    BackupArtifactStorageService storage) {
         this.backups = backups;
         this.verification = verification;
+        this.storage = storage;
     }
 
     @GetMapping
@@ -36,6 +41,13 @@ public class BackupArtifactController {
             @Valid @RequestBody RegisterRequest body, HttpServletRequest request) {
         return ApiResponse.ok(backups.register(body.storageReference(), body.sha256(),
                 body.sizeBytes(), body.backupKind()), traceId(request));
+    }
+
+    @PostMapping(path = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<BackupArtifactService.BackupArtifact> upload(
+            @RequestPart("file") MultipartFile file,
+            @RequestParam(defaultValue = "FULL") String backupKind, HttpServletRequest request) {
+        return ApiResponse.ok(storage.upload(file, backupKind), traceId(request));
     }
 
     @PostMapping("/{artifactId}/attest")
