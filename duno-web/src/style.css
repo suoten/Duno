@@ -161,3 +161,45 @@ tbody tr:hover { background: #fbfcfe; }
 .danger-button:disabled { opacity: .55; cursor: wait; }
 .action-success { margin-top: 18px; padding: 11px 13px; border: 1px solid #d7ebdf; border-radius: 7px; background: #f3faf6; color: #3c8062; font-size: 10px; line-height: 1.6; }
 @media (max-width: 480px) { .detail-panel { padding: 20px 16px; } .detail-grid { grid-template-columns: 1fr; } }
+
+
+/* Role and permission workspace */
+.role-workspace { display: grid; grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); gap: 15px; align-items: start; margin-top: 16px; }
+.role-list-panel, .permission-panel { min-width: 0; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.role-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 13px 14px; border: 0; border-top: 1px solid #eff2f6; background: #fff; text-align: left; cursor: pointer; }
+.role-item:hover { background: #f8fafc; }
+.role-item.selected { background: #eef4fb; box-shadow: inset 3px 0 #638ab8; }
+.role-symbol { width: 31px; height: 31px; display: grid; place-items: center; border-radius: 9px; background: #edf2f8; color: #45688f; font-size: 11px; font-weight: 700; }
+.role-copy { flex: 1; min-width: 0; }
+.role-copy strong, .role-copy small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.role-copy strong { color: #304158; font-size: 11px; }
+.role-copy small { margin-top: 4px; color: #94a0af; font-size: 9px; }
+.role-count { color: #8492a4; font-size: 9px; white-space: nowrap; }
+.role-empty { padding: 30px 15px; color: #8b98a8; text-align: center; font-size: 11px; }
+.permission-heading { padding: 20px 21px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
+.permission-heading > div { flex: 1; min-width: 0; }
+.permission-heading h2 { margin: 6px 0 4px; color: #24364d; font-size: 17px; }
+.permission-heading p { margin: 0; color: #8b98a8; font-size: 10px; }
+.protected-label, .editable-label { padding: 6px 8px; border-radius: 5px; font-size: 9px; white-space: nowrap; }
+.protected-label { background: #fff4e7; color: #a46e29; }
+.editable-label { background: #edf6f1; color: #438168; }
+.protected-note { margin: 14px 16px 0; padding: 11px 13px; border: 1px solid #f0e1c9; border-radius: 7px; background: #fffaf1; color: #94703d; font-size: 10px; line-height: 1.7; }
+.permission-group { padding: 0 17px; }
+.permission-group-title { display: flex; justify-content: space-between; align-items: center; padding: 15px 2px 8px; border-bottom: 1px solid #edf1f5; }
+.permission-group-title strong { color: #4c5e74; font-size: 10px; }
+.permission-group-title span { color: #99a4b2; font-size: 9px; }
+.permission-row { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid #f1f3f6; }
+.permission-description { flex: 1; min-width: 0; }
+.permission-description strong, .permission-description small, .permission-description span { display: block; }
+.permission-description strong { color: #3b4d63; font-size: 10px; }
+.permission-description small { margin-top: 4px; color: #8495a9; font-size: 9px; }
+.permission-description span { margin-top: 4px; color: #9aa5b2; font-size: 9px; line-height: 1.5; }
+.permission-action { min-width: 52px; padding: 7px 9px; border-radius: 5px; font-size: 9px; cursor: pointer; }
+.permission-action.grant { border: 1px solid #d7e6f4; background: #f3f8fd; color: #416b96; }
+.permission-action.revoke { border: 1px solid #f0deda; background: #fff8f6; color: #a65c53; }
+.permission-action:disabled { opacity: .5; cursor: wait; }
+.role-detail-empty { min-height: 300px; display: grid; align-content: center; justify-items: center; gap: 9px; color: #8795a7; text-align: center; }
+.role-detail-empty strong { color: #4d6077; font-size: 12px; }
+.role-detail-empty p { margin: 0; font-size: 10px; }
+@media (max-width: 850px) { .role-workspace { grid-template-columns: 1fr; } .role-list-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .role-list-panel .table-meta { grid-column: 1 / -1; } }
+@media (max-width: 520px) { .role-list-panel { grid-template-columns: 1fr; } .permission-heading { align-items: flex-start; flex-wrap: wrap; } }
