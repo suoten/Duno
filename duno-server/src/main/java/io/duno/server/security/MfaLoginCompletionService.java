@@ -101,6 +101,9 @@ public class MfaLoginCompletionService {
                 challengeSessions.clear(request);
                 return false;
             }
+            // Reset the MFA challenge throttle only after the account passes the
+            // final eligibility guard; REQUIRED propagation keeps it in this login transaction.
+            challenges.recordSuccessfulLogin(userId);
             // Read roles only after the guarded account update. Role assignment/revocation
             // locks the same user row, so this avoids promoting stale pre-revocation roles.
             List<GrantedAuthority> authorities = new ArrayList<>(jdbc.query("""

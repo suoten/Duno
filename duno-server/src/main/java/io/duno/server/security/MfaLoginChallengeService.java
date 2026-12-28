@@ -68,7 +68,6 @@ public class MfaLoginChallengeService {
             return false;
         }
 
-        attempts.recordSuccess(userId);
         // Factor verification is not yet a completed login: the completion service
         // must re-check account state and promote the restricted session first.
         jdbc.update("""
@@ -76,6 +75,11 @@ public class MfaLoginChallengeService {
                 VALUES ('MFA_FACTOR_VERIFIED', ?, ?, jsonb_build_object('method', ?))
                 """, userId, userId, code.matches("[0-9]{6}") ? "TOTP" : "RECOVERY_CODE");
         return true;
+    }
+
+    /** Clears the challenge throttle only after the full login transaction is eligible to commit. */
+    public void recordSuccessfulLogin(long userId) {
+        attempts.recordSuccess(userId);
     }
 
     private String loadConfirmedSecret(long userId) {

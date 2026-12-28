@@ -70,7 +70,7 @@ public class MfaLoginAttemptService {
                 """, userId, userId);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void recordSuccess(long userId) {
         if (userId < 1) throw new IllegalArgumentException("MFA user ID must be positive");
         jdbc.update("""

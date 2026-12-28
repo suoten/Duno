@@ -34,7 +34,7 @@ class MfaLoginChallengeServiceTest {
         verify(attempts).reserveAttempt(9L);
         verify(replay).consumeStep(9L, 123L);
         verify(recovery, never()).consume(anyLong(), anyString());
-        verify(attempts).recordSuccess(9L);
+        verify(attempts, never()).recordSuccess(anyLong());
         verify(attempts, never()).recordFailure(anyLong());
         verify(jdbc).update(contains("MFA_FACTOR_VERIFIED"), eq(9L), eq(9L), eq("TOTP"));
         verify(jdbc, never()).update(contains("last_login_at"), anyLong());
