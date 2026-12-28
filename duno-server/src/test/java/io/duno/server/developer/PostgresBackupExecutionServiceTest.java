@@ -54,6 +54,6 @@ class PostgresBackupExecutionServiceTest {
   assertThrows(IllegalStateException.class, service::executeFullBackup);
   verify(jdbc).update(contains("SET status = 'FAILED'"), anyString(), eq(12L));
   verifyNoInteractions(artifacts);
-  try (var files = Files.list(root)) { assertEquals(0, files.count()); }
+  try (var files = Files.list(root)) { assertEquals(1, files.count()); assertEquals(executable, files.findFirst().orElseThrow()); }
  }
 }
