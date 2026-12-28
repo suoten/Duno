@@ -1,6 +1,7 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 ALTER TABLE duno_security_event
+    ADD COLUMN chain_position BIGINT,
     ADD COLUMN previous_hash CHAR(64),
     ADD COLUMN event_hash CHAR(64);
 
@@ -43,15 +44,17 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
     last_hash CHAR(64);
+    last_position BIGINT;
 BEGIN
     -- Serialize chain appends so concurrent transactions cannot fork the chain.
     PERFORM pg_advisory_xact_lock(731942018);
-    SELECT event_hash INTO last_hash
+    SELECT chain_position, event_hash INTO last_position, last_hash
       FROM duno_security_event
      WHERE event_hash IS NOT NULL
-     ORDER BY id DESC
+     ORDER BY chain_position DESC
      LIMIT 1;
 
+    NEW.chain_position := COALESCE(last_position, 0) + 1;
     NEW.previous_hash := COALESCE(last_hash, repeat('0', 64)::CHAR(64));
     NEW.event_hash := duno_audit_event_digest(
         NEW.id, NEW.event_type, NEW.actor_user_id, NEW.subject_user_id,
@@ -66,13 +69,16 @@ DO $$
 DECLARE
     event_row RECORD;
     prior_hash CHAR(64) := repeat('0', 64)::CHAR(64);
+    position_value BIGINT := 0;
 BEGIN
     FOR event_row IN
         SELECT id, event_type, actor_user_id, subject_user_id, detail_json, occurred_at
           FROM duno_security_event ORDER BY id
     LOOP
+        position_value := position_value + 1;
         UPDATE duno_security_event
-           SET previous_hash = prior_hash,
+           SET chain_position = position_value,
+               previous_hash = prior_hash,
                event_hash = duno_audit_event_digest(
                    event_row.id, event_row.event_type, event_row.actor_user_id,
                    event_row.subject_user_id, event_row.detail_json,
@@ -85,6 +91,8 @@ END;
 $$;
 
 ALTER TABLE duno_security_event
+    ALTER COLUMN chain_position SET NOT NULL,
+    ADD CONSTRAINT uq_duno_security_event_chain_position UNIQUE (chain_position),
     ALTER COLUMN previous_hash SET NOT NULL,
     ALTER COLUMN event_hash SET NOT NULL;
 
