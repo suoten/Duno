@@ -34,20 +34,11 @@ public class UserController {
     }
 
     @PostMapping
-    public ApiResponse<Long> create(@Valid @RequestBody UserCreateRequest body, HttpServletRequest request) {
+    public ApiResponse<UserManagementService.CreatedUser> create(
+            @Valid @RequestBody UserCreateRequest body, HttpServletRequest request) {
         return ApiResponse.ok(management.create(body.username(), body.displayName(),
                 body.departmentId()), traceId(request));
     }
-
-    @PatchMapping("/{userId}/profile")
-    public ApiResponse<Boolean> updateProfile(@PathVariable long userId,
-            @Valid @RequestBody UserProfileRequest body, HttpServletRequest request) {
-        return ApiResponse.ok(management.updateProfile(userId, body.displayName()), traceId(request));
-    }
-
-    public record UserCreateRequest(@NotBlank @jakarta.validation.constraints.Size(max = 64) String username,
-            @NotBlank @jakarta.validation.constraints.Size(max = 128) String displayName,
-            @jakarta.validation.constraints.Positive Long departmentId) { }
 
     @PostMapping("/activate")
     public ApiResponse<Void> activate(@Valid @RequestBody ActivationRequest body, HttpServletRequest request) {
@@ -55,10 +46,12 @@ public class UserController {
         return ApiResponse.ok(null, traceId(request));
     }
 
+    public record UserCreateRequest(@NotBlank @jakarta.validation.constraints.Size(max = 64) String username,
+            @NotBlank @jakarta.validation.constraints.Size(max = 128) String displayName,
+            @jakarta.validation.constraints.Positive Long departmentId) { }
+
     public record ActivationRequest(@NotBlank String token,
             @NotBlank @jakarta.validation.constraints.Size(min = 12, max = 128) String newPassword) { }
-
-    public record UserProfileRequest(@NotBlank @jakarta.validation.constraints.Size(max = 128) String displayName) { }
 
     private static String traceId(HttpServletRequest request) {
         Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
