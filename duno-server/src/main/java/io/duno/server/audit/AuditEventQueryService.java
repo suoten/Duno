@@ -43,11 +43,15 @@ public class AuditEventQueryService {
                  WHERE (? IS NULL OR event_type = ?)
                 """, Long.class, normalizedType, normalizedType);
         List<AuditEvent> events = jdbc.query("""
-                SELECT id, event_type, actor_user_id, subject_user_id,
-                       detail_json::text AS detail_json, occurred_at
-                  FROM duno_security_event
-                 WHERE (? IS NULL OR event_type = ?)
-                 ORDER BY occurred_at DESC, id DESC
+                SELECT e.id, e.event_type, e.actor_user_id, e.subject_user_id,
+                       actor.username AS actor_username, actor.display_name AS actor_display_name,
+                       subject.username AS subject_username, subject.display_name AS subject_display_name,
+                       e.detail_json::text AS detail_json, e.occurred_at
+                  FROM duno_security_event e
+                  LEFT JOIN duno_user actor ON actor.id = e.actor_user_id
+                  LEFT JOIN duno_user subject ON subject.id = e.subject_user_id
+                 WHERE (? IS NULL OR e.event_type = ?)
+                 ORDER BY e.occurred_at DESC, e.id DESC
                  LIMIT ? OFFSET ?
                 """, (rs, rowNum) -> {
             Timestamp occurredAt = rs.getTimestamp("occurred_at");
@@ -56,14 +60,17 @@ public class AuditEventQueryService {
             long subjectId = rs.getLong("subject_user_id");
             Long subject = rs.wasNull() ? null : subjectId;
             return new AuditEvent(rs.getLong("id"), rs.getString("event_type"),
-                    actor, subject, rs.getString("detail_json"),
-                    occurredAt == null ? null : occurredAt.toInstant());
+                    actor, rs.getString("actor_username"), rs.getString("actor_display_name"),
+                    subject, rs.getString("subject_username"), rs.getString("subject_display_name"),
+                    rs.getString("detail_json"), occurredAt == null ? null : occurredAt.toInstant());
         }, normalizedType, normalizedType, size, Math.multiplyExact((long) page, size));
         return new AuditPage(events, total == null ? 0 : total, page, size);
     }
 
     public record AuditEvent(long id, String eventType, Long actorUserId,
-                             Long subjectUserId, String detailJson, Instant occurredAt) {
+                             String actorUsername, String actorDisplayName,
+                             Long subjectUserId, String subjectUsername, String subjectDisplayName,
+                             String detailJson, Instant occurredAt) {
     }
 
     public record AuditPage(List<AuditEvent> items, long total, int page, int size) {
