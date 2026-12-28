@@ -35,7 +35,7 @@ class PostgresBackupExecutionServiceTest {
   var result = service.executeFullBackup();
   assertEquals(11L, result.executionId());
   assertEquals("SUCCEEDED", result.status());
-  verify(artifacts).register(startsWith("local://"), eq("c8a2a3d6b2cfa2f1d6e56f2a6d7baf5a"), anyLong(), eq("FULL"));
+  verify(artifacts).register(startsWith("local://"), eq("7da5f6510209e68f452c3a50841c854fdc8e2c945287d03fa0fd1e602c35d7d5"), anyLong(), eq("FULL"));
   verify(jdbc).update(contains("SET status = 'SUCCEEDED'"), eq(3L), eq(11L));
   try (var files = Files.list(root)) { assertEquals(2, files.count()); }
  }
