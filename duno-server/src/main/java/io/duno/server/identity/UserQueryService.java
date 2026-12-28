@@ -8,10 +8,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 
-/**
- * Privacy-safe user directory. Authentication secrets and credential hashes are
- * deliberately excluded from this projection.
- */
+/** Privacy-safe, bounded user directory. Credential material is never selected. */
 @Service
 public class UserQueryService {
     private final JdbcTemplate jdbc;
@@ -23,9 +20,35 @@ public class UserQueryService {
     }
 
     @Transactional(readOnly = true)
-    public List<UserSummary> listUsers() {
+    public UserPage searchUsers(String keyword, String status, Long departmentId, int page, int size) {
         authorization.requireCurrentUserPermission(PermissionCodes.Identity.USER_READ);
-        return jdbc.query("""
+        if (page < 0) {
+            throw new IllegalArgumentException("页码不能小于0");
+        }
+        if (size < 1 || size > 100) {
+            throw new IllegalArgumentException("每页数量必须在1到100之间");
+        }
+        if (departmentId != null && departmentId < 1) {
+            throw new IllegalArgumentException("部门ID必须大于0");
+        }
+        String normalizedKeyword = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        String normalizedStatus = status == null || status.isBlank() ? null : status.trim();
+        if (normalizedKeyword != null && normalizedKeyword.length() > 100) {
+            throw new IllegalArgumentException("搜索关键词长度不能超过100");
+        }
+        if (normalizedStatus != null && normalizedStatus.length() > 20) {
+            throw new IllegalArgumentException("用户状态长度不能超过20");
+        }
+        String filter = """
+                WHERE (? IS NULL OR u.username ILIKE '%' || ? || '%'
+                       OR u.display_name ILIKE '%' || ? || '%')
+                  AND (? IS NULL OR u.status = ?)
+                  AND (? IS NULL OR u.department_id = ?)
+                """;
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM duno_user u " + filter,
+                Long.class, normalizedKeyword, normalizedKeyword, normalizedKeyword,
+                normalizedStatus, normalizedStatus, departmentId, departmentId);
+        List<UserSummary> users = jdbc.query("""
                 SELECT u.id, u.username, u.display_name, u.status, u.department_id,
                        d.department_name, u.last_login_at,
                        COALESCE((
@@ -42,8 +65,7 @@ public class UserQueryService {
                        ), '') AS position_codes
                   FROM duno_user u
                   LEFT JOIN duno_department d ON d.id = u.department_id
-                 ORDER BY u.id ASC
-                """, (rs, rowNum) -> {
+                """ + filter + " ORDER BY u.id ASC LIMIT ? OFFSET ?", (rs, rowNum) -> {
             Timestamp lastLogin = rs.getTimestamp("last_login_at");
             return new UserSummary(rs.getLong("id"), rs.getString("username"),
                     rs.getString("display_name"), rs.getString("status"),
@@ -52,7 +74,10 @@ public class UserQueryService {
                     lastLogin == null ? null : lastLogin.toInstant(),
                     splitCodes(rs.getString("role_codes")),
                     splitCodes(rs.getString("position_codes")));
-        });
+        }, normalizedKeyword, normalizedKeyword, normalizedKeyword,
+                normalizedStatus, normalizedStatus, departmentId, departmentId,
+                size, Math.multiplyExact((long) page, size));
+        return new UserPage(users, total == null ? 0 : total, page, size);
     }
 
     private static Long nullableLong(long value, boolean wasNull) {
@@ -69,5 +94,8 @@ public class UserQueryService {
     public record UserSummary(long id, String username, String displayName, String status,
                               Long departmentId, String departmentName, Instant lastLoginAt,
                               List<String> roleCodes, List<String> positionCodes) {
+    }
+
+    public record UserPage(List<UserSummary> items, long total, int page, int size) {
     }
 }
