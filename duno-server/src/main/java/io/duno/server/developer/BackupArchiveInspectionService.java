@@ -57,12 +57,14 @@ public class BackupArchiveInspectionService {
         String status = "UNAVAILABLE";
         String detail = "无法执行 PostgreSQL 归档检查";
         Long entries = null;
+        boolean timedOut = false;
+        boolean outputTooLarge = false;
         try {
             Path root = Path.of(storageRoot).toRealPath();
-            Path archive = BackupArtifactVerificationService.resolveTarget(root,
-                    artifact.reference().substring("local://".length()));
             if (!artifact.reference().startsWith("local://"))
                 throw new IllegalArgumentException("归档检查仅支持 local:// 存储引用");
+            Path archive = BackupArtifactVerificationService.resolveTarget(root,
+                    artifact.reference().substring("local://".length()));
             listing = Files.createTempFile("duno-pg-restore-list-", ".txt");
             errors = Files.createTempFile("duno-pg-restore-errors-", ".log");
             List<String> command = new ArrayList<>();
@@ -82,15 +84,17 @@ public class BackupArchiveInspectionService {
                 if (Files.size(listing) > maxOutputBytes) {
                     terminate(process);
                     detail = "归档目录清单超过允许大小";
+                    outputTooLarge = true;
                     break;
                 }
                 if (Instant.now().isAfter(deadline)) {
                     terminate(process);
                     detail = "PostgreSQL 归档检查超时";
+                    timedOut = true;
                     break;
                 }
             }
-            if (!process.isAlive()) {
+            if (!timedOut && !outputTooLarge && !process.isAlive()) {
                 if (process.exitValue() == 0) {
                     long outputSize = Files.size(listing);
                     if (outputSize < 1 || outputSize > maxOutputBytes) {
