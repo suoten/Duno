@@ -12,6 +12,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.OptionalLong;
 
 /** RFC 6238 TOTP primitives using HMAC-SHA1 and 30-second time steps. */
 @Service
@@ -36,19 +37,27 @@ public class TotpService {
     }
 
     public boolean verify(String secret, String code, Instant now) {
+        return matchingStep(secret, code, now).isPresent();
+    }
+
+    /**
+     * Returns the exact accepted time step so callers can persist it atomically
+     * and reject a code that has already been accepted, including concurrent requests.
+     */
+    public OptionalLong matchingStep(String secret, String code, Instant now) {
         if (code == null || !code.matches("[0-9]{6}") || now == null) {
-            return false;
+            return OptionalLong.empty();
         }
         byte[] key = decodeSecret(secret);
         long currentStep = now.getEpochSecond() / TIME_STEP_SECONDS;
         byte[] supplied = code.getBytes(StandardCharsets.US_ASCII);
-        for (long step = currentStep - 1; step <= currentStep + 1; step++) {
+        for (long step = Math.max(0, currentStep - 1); step <= currentStep + 1; step++) {
             byte[] expected = codeForStep(key, step, 6).getBytes(StandardCharsets.US_ASCII);
             if (MessageDigest.isEqual(expected, supplied)) {
-                return true;
+                return OptionalLong.of(step);
             }
         }
-        return false;
+        return OptionalLong.empty();
     }
 
     /** Exposed for deterministic RFC-vector tests and controlled diagnostics. */

@@ -3,6 +3,7 @@ package io.duno.server.security;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.OptionalLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -27,6 +28,15 @@ class TotpServiceTest {
         assertTrue(service.verify(RFC_SECRET, next, current));
         assertFalse(service.verify(RFC_SECRET, "not-a-code", current));
         assertFalse(service.verify(RFC_SECRET, "12345", current));
+    }
+
+    @Test
+    void returnsMatchedTimeStepForAtomicReplayProtection() {
+        Instant now = Instant.ofEpochSecond(59);
+        long expectedStep = 59 / 30;
+        String code = service.codeAt(RFC_SECRET, now, 6);
+        assertEquals(OptionalLong.of(expectedStep), service.matchingStep(RFC_SECRET, code, now));
+        assertTrue(service.matchingStep(RFC_SECRET, "000000", now).isEmpty());
     }
 
     @Test

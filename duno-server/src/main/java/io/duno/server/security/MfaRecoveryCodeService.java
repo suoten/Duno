@@ -1,0 +1,89 @@
+package io.duno.server.security;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+
+/** Issues high-entropy recovery codes and stores only one-way SHA-256 digests. */
+@Service
+public class MfaRecoveryCodeService {
+    private static final int CODE_COUNT = 10;
+    private static final int RANDOM_BYTES = 24;
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final JdbcTemplate jdbc;
+
+    public MfaRecoveryCodeService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** Returns plaintext codes exactly once; callers must never persist or log this result. */
+    @Transactional
+    public List<String> rotate(long userId) {
+        requireUserId(userId);
+        Integer eligible = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM duno_user
+                 WHERE id = ? AND status = 'ACTIVE'
+                   AND mfa_enabled = TRUE AND mfa_confirmed_at IS NOT NULL
+                """, Integer.class, userId);
+        if (eligible == null || eligible != 1) {
+            throw new IllegalStateException("MFA must be enabled and confirmed before recovery codes can be issued");
+        }
+
+        jdbc.update("""
+                UPDATE duno_mfa_recovery_code
+                   SET revoked_at = CURRENT_TIMESTAMP
+                 WHERE user_id = ? AND used_at IS NULL AND revoked_at IS NULL
+                """, userId);
+
+        List<String> codes = new ArrayList<>(CODE_COUNT);
+        for (int i = 0; i < CODE_COUNT; i++) {
+            byte[] random = new byte[RANDOM_BYTES];
+            RANDOM.nextBytes(random);
+            String code = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+            jdbc.update("""
+                    INSERT INTO duno_mfa_recovery_code (user_id, code_hash)
+                    VALUES (?, ?)
+                    """, userId, hash(code));
+            codes.add(code);
+        }
+        return List.copyOf(codes);
+    }
+
+    /** Atomic conditional UPDATE ensures concurrent attempts can consume a code only once. */
+    @Transactional
+    public boolean consume(long userId, String code) {
+        requireUserId(userId);
+        if (code == null || code.length() != 32 || !code.matches("[A-Za-z0-9_-]{32}")) {
+            return false;
+        }
+        return jdbc.update("""
+                UPDATE duno_mfa_recovery_code
+                   SET used_at = CURRENT_TIMESTAMP
+                 WHERE user_id = ? AND code_hash = ?
+                   AND used_at IS NULL AND revoked_at IS NULL
+                """, userId, hash(code)) == 1;
+    }
+
+    private static void requireUserId(long userId) {
+        if (userId < 1) throw new IllegalArgumentException("MFA user ID must be positive");
+    }
+
+    private static String hash(String code) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(code.getBytes(StandardCharsets.US_ASCII));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
+        }
+    }
+}
