@@ -49,7 +49,7 @@ class MfaEnrollmentServiceTest {
                 anyLong(), eq(12L), eq(ciphertext))).thenReturn(1);
 
         assertDoesNotThrow(() -> service.confirm("alice", code));
-        verify(attempts).assertAllowed(12L);
+        verify(attempts).reserveAttempt(12L);
         verify(attempts).recordSuccess(12L);
         verify(jdbc).update(contains("mfa_enabled = FALSE"), anyLong(), eq(12L), eq(ciphertext));
         verify(jdbc).update(contains("MFA_ENROLLMENT_CONFIRMED"), eq(12L), eq(12L));
@@ -73,7 +73,7 @@ class MfaEnrollmentServiceTest {
                 .thenReturn(account(12L, false, null, ciphertext, clock.instant().plusSeconds(600)));
         when(encryption.decrypt(ciphertext)).thenReturn(totp.generateSecret());
         assertThrows(IllegalArgumentException.class, () -> service.confirm("alice", "000000"));
-        verify(attempts).assertAllowed(12L);
+        verify(attempts).reserveAttempt(12L);
         verify(attempts).recordFailure(12L);
         verify(jdbc, never()).update(contains("SET mfa_secret_ciphertext = mfa_pending_secret_ciphertext"),
                 anyLong(), anyLong(), anyString());
