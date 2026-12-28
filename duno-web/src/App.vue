@@ -935,6 +935,7 @@ type DataModelField = {
   required: boolean; uniqueValue: boolean; lengthLimit: number | null; sortOrder: number
 }
 type DataModelDetail = { model: DataModelSummary; fields: DataModelField[] }
+type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
 const dataModels = ref<DataModelSummary[]>([])
 const dataModelLoading = ref(false)
 const dataModelLoaded = ref(false)
@@ -948,6 +949,8 @@ const modelDraftStatus = ref<'DRAFT' | 'ARCHIVED'>('DRAFT')
 const modelDraftVersion = ref(1)
 const modelDraftFields = ref<DataModelField[]>([])
 const modelSaving = ref(false)
+const modelPreview = ref<ModelSqlPreview | null>(null)
+const modelPreviewLoading = ref(false)
 const fieldTypeOptions = [
   { value: 'STRING', label: '短文本' }, { value: 'TEXT', label: '长文本' },
   { value: 'INTEGER', label: '整数' }, { value: 'DECIMAL', label: '小数' },
@@ -1049,6 +1052,23 @@ async function saveModelDraft() {
     dataModelError.value = cause instanceof Error ? cause.message : '数据模型草稿保存失败。'
   } finally {
     modelSaving.value = false
+  }
+}
+async function previewModelSql() {
+  if (modelDraftId.value === null || modelDraftStatus.value !== 'DRAFT' || modelPreviewLoading.value) return
+  modelPreviewLoading.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/preview', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelSqlPreview>
+    if (!response.ok || !body.success) throw new Error(body.message || 'SQL 预览生成失败。')
+    modelPreview.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : 'SQL 预览暂时不可用。'
+  } finally {
+    modelPreviewLoading.value = false
   }
 }
 async function archiveDataModel() {
@@ -1643,10 +1663,20 @@ watch(securityTab, (tab) => {
                 <div v-else class="role-detail-empty model-empty"><span class="placeholder-icon">▦</span><strong>尚未添加字段</strong><p>字段编码使用小写字母、数字和下划线，例如 customer_name。</p></div>
                 <div class="model-editor-footer">
                   <span>系统保留字段（id、created_at、updated_at 等）由平台统一管理。</span>
-                  <div><button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving" @click="archiveDataModel">归档草稿</button>
+                  <div><button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving || modelPreviewLoading" @click="previewModelSql">{{ modelPreviewLoading ? '生成中…' : 'SQL 预览' }}</button>
+                    <button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving" @click="archiveDataModel">归档草稿</button>
                     <button class="primary-button" type="button" :disabled="modelSaving || modelDraftStatus !== 'DRAFT'" @click="saveModelDraft">{{ modelSaving ? '正在保存…' : '保存模型草稿' }}</button></div>
                 </div>
               </template>
+            </section>
+          </div>
+          <div v-if="modelPreview" class="model-preview-backdrop" role="presentation" @click.self="modelPreview = null">
+            <section class="model-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="model-preview-title">
+              <div class="model-preview-heading"><div><span class="detail-kicker">DDL PREVIEW</span><h2 id="model-preview-title">建表 SQL 预览</h2><p>目标表：{{ modelPreview.tableName }}</p></div>
+                <button class="text-button" type="button" aria-label="关闭 SQL 预览" @click="modelPreview = null">关闭</button></div>
+              <pre class="model-preview-code"><code>{{ modelPreview.sql }}</code></pre>
+              <ul class="model-preview-notes"><li v-for="note in modelPreview.notes" :key="note">{{ note }}</li></ul>
+              <div class="model-preview-actions"><button class="secondary-button" type="button" @click="navigator.clipboard?.writeText(modelPreview.sql)">复制 SQL</button><button class="primary-button" type="button" @click="modelPreview = null">完成</button></div>
             </section>
           </div>
           <p class="security-note">模型编码和字段编码只允许安全标识符；系统字段不可覆盖；字段数量上限为100。模型编辑需要独立的 developer.model.manage 权限，读取使用 developer.model.read。</p>

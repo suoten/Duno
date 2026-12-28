@@ -92,6 +92,37 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void rendersDeterministicSafeCreateTablePreviewWithoutExecutingDdl() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 1, 2, java.time.Instant.EPOCH);
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("customer_name", "客户名称",
+                        "STRING", true, false, 120, 0),
+                new DataModelDraftService.FieldDefinition("external_ref", "外部编号",
+                        "STRING", false, true, 64, 1),
+                new DataModelDraftService.FieldDefinition("credit_limit", "信用额度",
+                        "DECIMAL", false, false, null, 2));
+
+        String tableName = DataModelDraftService.physicalTableName("customer_profile");
+        String sql = DataModelDraftService.renderCreateTableSql(model, fields);
+
+        assertEquals(tableName, DataModelDraftService.physicalTableName("customer_profile"));
+        assertTrue(tableName.length() <= 63);
+        assertTrue(sql.contains("CREATE TABLE \\"" + tableName + "\\""));
+        assertTrue(sql.contains("\\"customer_name\\" VARCHAR(120) NOT NULL"));
+        assertTrue(sql.contains("\\"external_ref\\" VARCHAR(64) UNIQUE"));
+        assertTrue(sql.contains("\\"credit_limit\\" NUMERIC(18, 4)"));
+        assertTrue(sql.contains("\\"created_at\\" TIMESTAMPTZ"));
+        assertFalse(sql.contains("DROP TABLE"));
+    }
+
+    @Test
+    void rejectsUnsafeModelCodeWhenGeneratingPhysicalTableName() {
+        assertThrows(IllegalArgumentException.class,
+                () -> DataModelDraftService.physicalTableName("customer;drop"));
+    }
+
+    @Test
     void rejectsNullFieldEntriesAndNegativeSortOrdersBeforeDatabaseAccess() {
         assertThrows(IllegalArgumentException.class,
                 () -> service.create("customer", "客户", "", java.util.Arrays.asList(

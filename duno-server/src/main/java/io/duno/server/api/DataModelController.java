@@ -44,6 +44,12 @@ public class DataModelController {
         return ApiResponse.ok(id, traceId(request));
     }
 
+    @GetMapping("/{modelId}/preview")
+    public ApiResponse<DataModelDraftService.ModelSqlPreview> preview(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.preview(modelId), traceId(request));
+    }
+
     @PutMapping("/{modelId}")
     public ApiResponse<Boolean> update(@PathVariable long modelId,
             @Valid @RequestBody ModelUpdateRequest body, HttpServletRequest request) {
