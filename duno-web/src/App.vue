@@ -571,6 +571,57 @@ async function changeUserStatus() {
   }
 }
 
+type AuditEvent = {
+  id: number
+  eventType: string
+  actorUserId: number | null
+  actorUsername: string | null
+  actorDisplayName: string | null
+  subjectUserId: number | null
+  subjectUsername: string | null
+  subjectDisplayName: string | null
+  detailJson: string | null
+  occurredAt: string | null
+}
+type AuditPage = { items: AuditEvent[]; total: number; page: number; size: number }
+const auditEvents = ref<AuditEvent[]>([])
+const auditTotal = ref(0)
+const auditPage = ref(0)
+const auditPageSize = 20
+const auditEventType = ref('')
+const auditLoading = ref(false)
+const auditLoaded = ref(false)
+const auditError = ref('')
+const auditPageCount = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditPageSize)))
+async function loadAuditEvents(resetPage = false) {
+  if (resetPage) auditPage.value = 0
+  auditLoading.value = true
+  auditError.value = ''
+  const params = new URLSearchParams({ page: String(auditPage.value), size: String(auditPageSize) })
+  if (auditEventType.value.trim()) params.set('eventType', auditEventType.value.trim())
+  try {
+    const response = await fetch(`/api/v1/audit/events?${params.toString()}`, {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<AuditPage>
+    if (!response.ok || !body.success) {
+      if (response.status === 401 || response.status === 403) throw new Error('当前账号没有审计事件查看权限，或登录会话已失效。')
+      throw new Error(body.message || `审计事件读取失败（HTTP ${response.status}）`)
+    }
+    auditEvents.value = body.data.items
+    auditTotal.value = body.data.total
+    auditLoaded.value = true
+  } catch (cause) {
+    auditError.value = cause instanceof Error ? cause.message : '审计事件暂时不可用。'
+  } finally {
+    auditLoading.value = false
+  }
+}
+function formatAuditDetail(value: string | null) {
+  if (!value) return '无附加详情'
+  try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value }
+}
+
 function statusLabel(value: string) {
   return ({ ACTIVE: '正常', DISABLED: '已停用', LOCKED: '已锁定', PENDING: '待启用' } as Record<string, string>)[value] ?? value
 }
@@ -581,6 +632,7 @@ function formatDate(value: string | null) {
 watch(activeSection, (section) => {
   if (section === 'identity') { if (!loaded.value) void loadUsers(); if (!organizationLoaded.value) void loadOrganization() }
   if (section === 'security' && !roleCatalogLoaded.value) void loadRoles()
+  if (section === 'audit' && !auditLoaded.value) void loadAuditEvents()
 })
 </script>
 
@@ -817,6 +869,36 @@ watch(activeSection, (section) => {
           </div>
         </template>
 
+        <template v-else-if="activeSection === 'audit'">
+          <div class="page-toolbar">
+            <div><h2>安全审计事件</h2><p>按事件类型检索安全操作记录。审计详情仅向具备审计读取权限的账号开放。</p></div>
+            <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents()">{{ auditLoading ? '正在加载…' : '刷新事件' }}</button>
+          </div>
+          <div class="filter-toolbar">
+            <label>事件类型<input v-model="auditEventType" maxlength="80" placeholder="例如 USER_CREATED、USER_LOGIN_LOCK_RELEASED" @keydown.enter="loadAuditEvents(true)"></label>
+            <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents(true)">筛选</button>
+            <button class="text-button" type="button" :disabled="auditLoading && !auditEventType" @click="auditEventType = ''; loadAuditEvents(true)">清除</button>
+          </div>
+          <div v-if="auditError" class="feedback error-feedback" role="alert"><strong>审计事件暂不可用</strong><p>{{ auditError }}</p><button class="text-button" type="button" @click="loadAuditEvents()">重试</button></div>
+          <div v-else class="table-panel">
+            <div class="table-meta"><span>事件记录</span><span>{{ auditLoading ? '正在加载…' : `共 ${auditTotal} 条记录` }}</span></div>
+            <div class="table-scroll"><table><thead><tr><th>发生时间</th><th>事件类型</th><th>操作者</th><th>关联用户</th><th>详情</th></tr></thead>
+              <tbody>
+                <tr v-for="event in auditEvents" :key="event.id">
+                  <td class="date-cell">{{ formatDate(event.occurredAt) }}</td>
+                  <td><strong>{{ event.eventType }}</strong><small class="muted">#{{ event.id }}</small></td>
+                  <td>{{ event.actorDisplayName || event.actorUsername || (event.actorUserId ? `用户 #${event.actorUserId}` : '系统 / 匿名操作') }}</td>
+                  <td>{{ event.subjectDisplayName || event.subjectUsername || (event.subjectUserId ? `用户 #${event.subjectUserId}` : '—') }}</td>
+                  <td><details class="audit-detail"><summary>查看详情</summary><pre>{{ formatAuditDetail(event.detailJson) }}</pre></details></td>
+                </tr>
+                <tr v-if="!auditLoading && auditEvents.length === 0"><td colspan="5" class="empty-state"><strong>暂无匹配的审计事件</strong><span>调整事件类型或稍后刷新。</span></td></tr>
+                <tr v-if="auditLoading && auditEvents.length === 0"><td colspan="5" class="empty-state">正在读取审计记录…</td></tr>
+              </tbody>
+            </table></div>
+            <div class="pagination"><span>第 {{ auditPage + 1 }} / {{ auditPageCount }} 页</span><div><button type="button" :disabled="auditPage === 0 || auditLoading" @click="auditPage--; loadAuditEvents()">上一页</button><button type="button" :disabled="auditPage + 1 >= auditPageCount || auditLoading" @click="auditPage++; loadAuditEvents()">下一页</button></div></div>
+          </div>
+          <p class="security-note">此处为只读检索界面，不提供审计记录修改或删除操作。防篡改哈希链与独立核验能力仍在建设中。</p>
+        </template>
         <div v-else class="placeholder-card">
           <span class="placeholder-icon">◇</span><h2>{{ title }}模块正在建设</h2>
           <p>该模块尚未接入完整业务流程，当前不会展示虚假的功能入口。</p>
