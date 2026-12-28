@@ -47,6 +47,12 @@ public class BackupArtifactController {
                 body.sizeBytes(), body.backupKind()), traceId(request));
     }
 
+    @GetMapping("/executions")
+    public ApiResponse<List<PostgresBackupExecutionService.ExecutionHistory>> executions(
+            @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(postgresBackup.listExecutions(limit), traceId(request));
+    }
+
     @PostMapping(path = "/database/full", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ApiResponse<PostgresBackupExecutionService.ExecutionResult> createFullDatabaseBackup(
             HttpServletRequest request) {

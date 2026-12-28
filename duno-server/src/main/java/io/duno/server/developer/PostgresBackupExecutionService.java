@@ -192,6 +192,29 @@ public class PostgresBackupExecutionService {
         return id;
     }
 
+
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public java.util.List<ExecutionHistory> listExecutions(int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        return jdbc.query("""
+                SELECT id, status, backup_artifact_id, started_by, started_at, completed_at, detail
+                  FROM duno_backup_execution
+                 ORDER BY id DESC
+                 LIMIT ?
+                """, (rs, rowNum) -> {
+                    long artifactId = rs.getLong("backup_artifact_id");
+                    Long artifact = rs.wasNull() ? null : artifactId;
+                    java.sql.Timestamp completed = rs.getTimestamp("completed_at");
+                    return new ExecutionHistory(rs.getLong("id"), rs.getString("status"), artifact,
+                            rs.getLong("started_by"), rs.getTimestamp("started_at").toInstant(),
+                            completed == null ? null : completed.toInstant(), rs.getString("detail"));
+                }, limit);
+    }
+
+    public record ExecutionHistory(long executionId, String status, Long backupArtifactId,
+                                   long startedBy, Instant startedAt, Instant completedAt, String detail) { }
+
     public record ExecutionResult(long executionId, String status,
                                   BackupArtifactService.BackupArtifact artifact, Instant completedAt) { }
 }
