@@ -394,6 +394,12 @@ watch(activeSection, (section) => {
             <div><h2>用户目录</h2><p>查询用户身份、组织归属与账号状态。敏感凭据不会通过此接口返回。</p></div>
             <button class="primary-button" type="button" :disabled="loading" @click="loadUsers">刷新列表</button>
           </div>
+          <div class="identity-tabs" role="tablist" aria-label="身份与组织管理">
+            <button type="button" role="tab" :aria-selected="identityTab === 'users'" :class="{ active: identityTab === 'users' }" @click="identityTab = 'users'">用户</button>
+            <button type="button" role="tab" :aria-selected="identityTab === 'departments'" :class="{ active: identityTab === 'departments' }" @click="identityTab = 'departments'; if (!organizationLoaded) loadOrganization()">部门</button>
+            <button type="button" role="tab" :aria-selected="identityTab === 'positions'" :class="{ active: identityTab === 'positions' }" @click="identityTab = 'positions'; if (!organizationLoaded) loadOrganization()">岗位</button>
+          </div>
+          <template v-if="identityTab === 'users'">
           <div class="filter-panel">
             <label class="search-field"><span>搜索用户</span><input v-model="keyword" maxlength="100" placeholder="输入用户名或姓名" @keyup.enter="searchUsers"></label>
             <label class="filter-field"><span>账号状态</span><select v-model="status"><option value="">全部状态</option><option value="ACTIVE">正常</option><option value="DISABLED">已停用</option><option value="LOCKED">已锁定</option><option value="PENDING">待启用</option></select></label>
@@ -440,6 +446,27 @@ watch(activeSection, (section) => {
               </template>
             </section>
           </div>
+          </template>
+          <template v-else-if="identityTab === 'departments'">
+            <div class="page-toolbar"><div><h2>部门目录</h2><p>维护组织层级。存在成员或启用子部门时，部门不能停用。</p></div><button class="primary-button" type="button" :disabled="organizationLoading" @click="createDepartment">新建部门</button></div>
+            <div v-if="organizationError" class="feedback error-feedback" role="alert"><strong>部门操作未完成</strong><p>{{ organizationError }}</p></div>
+            <div v-if="organizationMessage" class="action-success" role="status">{{ organizationMessage }}</div>
+            <div class="table-panel"><div class="table-meta"><span>部门列表</span><span>{{ organizationLoading ? '正在加载…' : `共 ${departments.length} 个部门` }}</span></div>
+              <div class="table-scroll"><table><thead><tr><th>部门</th><th>上级部门</th><th>成员数</th><th>状态</th><th>操作</th></tr></thead><tbody>
+                <tr v-for="department in departments" :key="department.id"><td><strong>{{ department.departmentName }}</strong><div class="muted">{{ department.departmentCode }} · #{{ department.id }}</div></td><td>{{ department.parentName || '顶级部门' }}</td><td>{{ department.userCount }}</td><td><span class="user-status" :class="department.status.toLowerCase()">{{ department.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td><td><button class="text-button" type="button" @click="editDepartment(department)">编辑</button><button class="text-button danger-text" type="button" :disabled="department.status !== 'ACTIVE'" @click="disableDepartment(department)">停用</button></td></tr>
+                <tr v-if="!departments.length"><td colspan="5" class="empty-state">暂无部门，请创建第一个部门。</td></tr>
+              </tbody></table></div></div>
+          </template>
+          <template v-else-if="identityTab === 'positions'">
+            <div class="page-toolbar"><div><h2>岗位目录</h2><p>岗位归属于部门。仍有人员任职的岗位不能停用。</p></div><button class="primary-button" type="button" :disabled="organizationLoading" @click="createPosition">新建岗位</button></div>
+            <div v-if="organizationError" class="feedback error-feedback" role="alert"><strong>岗位操作未完成</strong><p>{{ organizationError }}</p></div>
+            <div v-if="organizationMessage" class="action-success" role="status">{{ organizationMessage }}</div>
+            <div class="table-panel"><div class="table-meta"><span>岗位列表</span><span>{{ organizationLoading ? '正在加载…' : `共 ${positions.length} 个岗位` }}</span></div>
+              <div class="table-scroll"><table><thead><tr><th>岗位</th><th>所属部门</th><th>任职人数</th><th>状态</th><th>操作</th></tr></thead><tbody>
+                <tr v-for="position in positions" :key="position.id"><td><strong>{{ position.positionName }}</strong><div class="muted">{{ position.positionCode }} · #{{ position.id }}</div></td><td>{{ position.departmentName }}</td><td>{{ position.userCount }}</td><td><span class="user-status" :class="position.status.toLowerCase()">{{ position.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td><td><button class="text-button" type="button" @click="editPosition(position)">编辑</button><button class="text-button danger-text" type="button" :disabled="position.status !== 'ACTIVE'" @click="disablePosition(position)">停用</button></td></tr>
+                <tr v-if="!positions.length"><td colspan="5" class="empty-state">暂无岗位，请创建第一个岗位。</td></tr>
+              </tbody></table></div></div>
+          </template>
         </template>
 
         <template v-else-if="activeSection === 'security'">
