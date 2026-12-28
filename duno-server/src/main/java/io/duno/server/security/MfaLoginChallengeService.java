@@ -8,9 +8,9 @@ import java.time.Instant;
 import java.util.OptionalLong;
 
 /**
- * Verifies a second factor for an already-established, restricted login challenge.
- * This service deliberately does not create or upgrade an HTTP session; the
- * authentication entry point must enforce the MFA_CHALLENGE-only authority boundary.
+ * Verifies a second factor for a server-established MFA challenge or an authenticated
+ * step-up action. It never creates or upgrades an HTTP session; callers must supply a
+ * user ID derived from a trusted server-side principal.
  */
 @Service
 public class MfaLoginChallengeService {
