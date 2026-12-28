@@ -187,6 +187,14 @@ async function completeMfaLogin() {
       body: JSON.stringify({ code }),
     })
     const body = await response.json() as ApiEnvelope<null>
+    if (body.code === 'MFA_CHALLENGE_REQUIRED') {
+      loginStage.value = 'credentials'
+      loginCode.value = ''
+      loginPassword.value = ''
+      loginMessage.value = ''
+      loginError.value = '二次验证会话已过期，请重新输入密码。'
+      return
+    }
     if (!response.ok || !body.success) throw new Error(body.message || '验证码无效，请重试。')
     window.location.reload()
   } catch (cause) {
