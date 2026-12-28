@@ -14,6 +14,8 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -122,6 +124,21 @@ public class MfaLoginCompletionService {
                     """, account.id(), account.id(),
                     code != null && code.matches("[0-9]{6}") ? "TOTP" : "RECOVERY_CODE");
 
+            // The database transaction must commit before the restricted HTTP session
+            // is promoted. Otherwise a commit failure could leave a full-auth session
+            // backed by rolled-back MFA/login state.
+            promoteAfterCommit(request, response, session, principal, authorities);
+            return true;
+        }
+    }
+
+    private void promoteAfterCommit(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            HttpSession session,
+            UserDetails principal,
+            List<GrantedAuthority> authorities) {
+        Runnable promotion = () -> {
             request.changeSessionId();
             session.removeAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
             int applicationTimeout = request.getServletContext().getSessionTimeout() * 60;
@@ -132,7 +149,17 @@ public class MfaLoginCompletionService {
             context.setAuthentication(new UsernamePasswordAuthenticationToken(principal, null, authorities));
             SecurityContextHolder.setContext(context);
             contextRepository.saveContext(context, request, response);
-            return true;
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    promotion.run();
+                }
+            });
+        } else {
+            // Allows focused unit tests to invoke the service without a Spring proxy.
+            promotion.run();
         }
     }
 

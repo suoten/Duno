@@ -7,6 +7,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
 
@@ -21,6 +22,50 @@ class MfaLoginCompletionServiceTest {
     private final SecurityContextRepository repository = mock(SecurityContextRepository.class);
     private final MfaLoginCompletionService service =
             new MfaLoginCompletionService(jdbc, sessions, challenges, repository);
+
+    @Test
+    void sessionPromotionIsDeferredUntilTransactionCommit() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        HttpSession session = mock(HttpSession.class);
+        jakarta.servlet.ServletContext servletContext = mock(jakarta.servlet.ServletContext.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(request.getServletContext()).thenReturn(servletContext);
+        when(servletContext.getSessionTimeout()).thenReturn(30);
+        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
+        when(challenges.verify(73L, "123456")).thenReturn(true);
+        when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(1);
+        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
+                .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
+                    org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    if (sql.contains("SELECT id, username")) {
+                        when(rs.getLong("id")).thenReturn(73L);
+                        when(rs.getString("username")).thenReturn("alice");
+                    } else {
+                        when(rs.getString("role_code")).thenReturn("ADMIN");
+                    }
+                    return java.util.List.of(mapper.mapRow(rs, 0));
+                });
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertTrue(service.complete(request, response, "123456"));
+            verify(request, never()).changeSessionId();
+            verify(repository, never()).saveContext(any(), any(), any());
+
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+
+            verify(request).changeSessionId();
+            verify(repository).saveContext(any(), eq(request), eq(response));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            SecurityContextHolder.clearContext();
+        }
+    }
 
     @Test
     void completionRunsInTransactionToSerializeRoleSnapshotWithRoleChanges() throws Exception {
