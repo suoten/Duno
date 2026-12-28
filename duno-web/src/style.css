@@ -228,6 +228,9 @@ td strong { color: #3b4d63; font-size: 11px; font-weight: 650; }
 .assignment-chip button { border: 0; padding: 0 1px; background: transparent; color: #8a98a8; cursor: pointer; font-size: 13px; line-height: 1; }
 .assignment-chip button:hover { color: #ad6259; }
 .assignment-chip button:disabled { opacity: .45; cursor: wait; }
+.assignment-chip-disabled { border-color: #f0dfd9; background: #fff8f6; color: #9a6258; }
+.assignment-chip > span { display: inline-flex; align-items: center; gap: 5px; }
+.assignment-chip small { padding: 2px 4px; border-radius: 3px; background: #f7e8e4; color: #a45c51; font-size: 8px; }
 @media (max-width: 420px) { .assignment-title { align-items: flex-start; flex-direction: column; } .assignment-title span { text-align: left; } }
 
 
