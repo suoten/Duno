@@ -29,8 +29,12 @@ public class LoginAttemptListener {
         }
         jdbc.update("""
                 UPDATE duno_user
-                   SET failed_login_count = failed_login_count + 1,
+                   SET failed_login_count = CASE
+                           WHEN locked_until IS NOT NULL AND locked_until <= CURRENT_TIMESTAMP THEN 1
+                           ELSE failed_login_count + 1
+                       END,
                        locked_until = CASE
+                           WHEN locked_until IS NOT NULL AND locked_until <= CURRENT_TIMESTAMP THEN NULL
                            WHEN failed_login_count + 1 >= ? THEN CURRENT_TIMESTAMP + INTERVAL '15 minutes'
                            ELSE locked_until
                        END,

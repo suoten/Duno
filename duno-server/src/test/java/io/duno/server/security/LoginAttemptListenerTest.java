@@ -28,7 +28,18 @@ class LoginAttemptListenerTest {
         listener.onAuthenticationFailure(new AuthenticationFailureBadCredentialsEvent(
                 authentication, new BadCredentialsException("invalid credentials")));
 
-        verify(jdbc).update((String) contains("failed_login_count = failed_login_count + 1"),
+        verify(jdbc).update((String) contains("WHEN failed_login_count + 1 >= ?"),
+                (Object) org.mockito.ArgumentMatchers.eq(5), (Object) org.mockito.ArgumentMatchers.eq("alice"));
+    }
+
+    @Test
+    void expiredTemporaryLockStartsANewFailureWindow() {
+        var authentication = UsernamePasswordAuthenticationToken.unauthenticated("alice", "wrong");
+
+        listener.onAuthenticationFailure(new AuthenticationFailureBadCredentialsEvent(
+                authentication, new BadCredentialsException("invalid credentials")));
+
+        verify(jdbc).update((String) contains("WHEN locked_until IS NOT NULL AND locked_until <= CURRENT_TIMESTAMP THEN 1"),
                 (Object) org.mockito.ArgumentMatchers.eq(5), (Object) org.mockito.ArgumentMatchers.eq("alice"));
     }
 
