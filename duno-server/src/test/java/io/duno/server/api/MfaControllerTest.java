@@ -77,16 +77,18 @@ class MfaControllerTest {
 
     @Test
     void requestDtosRejectBlankAndOversizedCredentialsAndMalformedFactors() {
-        Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            Validator validator = factory.getValidator();
 
-        assertFalse(validator.validate(new MfaController.PasswordRequest("alice", "secret")).size() > 0);
-        assertFalse(validator.validate(new MfaController.ConfirmRequest("123456")).size() > 0);
-        assertFalse(validator.validate(new MfaController.ConfirmRequest("A".repeat(32))).size() > 0);
-        assertTrue(validator.validate(new MfaController.PasswordRequest(" ", "secret")).size() > 0);
-        assertTrue(validator.validate(new MfaController.PasswordRequest("alice", "")).size() > 0);
-        assertTrue(validator.validate(new MfaController.PasswordRequest("u".repeat(121), "secret")).size() > 0);
-        assertTrue(validator.validate(new MfaController.ConfirmRequest("12345")).size() > 0);
-        assertTrue(validator.validate(new MfaController.ConfirmRequest("A".repeat(31))).size() > 0);
+            assertTrue(validator.validate(new MfaController.PasswordRequest("alice", "secret")).isEmpty());
+            assertTrue(validator.validate(new MfaController.ConfirmRequest("123456")).isEmpty());
+            assertTrue(validator.validate(new MfaController.ConfirmRequest("A".repeat(32))).isEmpty());
+            assertFalse(validator.validate(new MfaController.PasswordRequest(" ", "secret")).isEmpty());
+            assertFalse(validator.validate(new MfaController.PasswordRequest("alice", "")).isEmpty());
+            assertFalse(validator.validate(new MfaController.PasswordRequest("u".repeat(121), "secret")).isEmpty());
+            assertFalse(validator.validate(new MfaController.ConfirmRequest("12345")).isEmpty());
+            assertFalse(validator.validate(new MfaController.ConfirmRequest("A".repeat(31))).isEmpty());
+        }
     }
 
     private MockHttpServletRequest requestWithTraceId() {
