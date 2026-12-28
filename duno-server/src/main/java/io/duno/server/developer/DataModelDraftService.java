@@ -496,6 +496,27 @@ public class DataModelDraftService {
     }
 
     @Transactional(readOnly = true)
+    public List<MigrationTaskEvent> listMigrationTaskEvents(long taskId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        Integer exists = jdbc.query("""
+                SELECT 1 FROM duno_data_model_migration_task WHERE id = ?
+                """, rs -> rs.next() ? rs.getInt(1) : null, taskId);
+        if (exists == null) throw new IllegalArgumentException("迁移任务不存在");
+        return jdbc.query("""
+                SELECT id, task_id, event_type, from_status, to_status,
+                       actor_user_id, detail, occurred_at
+                  FROM duno_data_model_migration_task_event
+                 WHERE task_id = ?
+                 ORDER BY occurred_at, id
+                """, (rs, rowNum) -> new MigrationTaskEvent(rs.getLong("id"),
+                rs.getLong("task_id"), rs.getString("event_type"),
+                rs.getString("from_status"), rs.getString("to_status"),
+                rs.getLong("actor_user_id"), rs.getString("detail"),
+                rs.getTimestamp("occurred_at").toInstant()), taskId);
+    }
+
+    @Transactional(readOnly = true)
     public MigrationPreflight migrationPreflight(long recordId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
@@ -919,6 +940,9 @@ public class DataModelDraftService {
                                     String decisionNote, boolean valid) { }
     private record MigrationTaskCandidate(long recordId, long modelId, String planSha256,
                                           int targetDraftVersion, int fromRelease) { }
+    public record MigrationTaskEvent(long id, long taskId, String eventType,
+                                     String fromStatus, String toStatus, long actorUserId,
+                                     String detail, Instant occurredAt) { }
     public record MigrationTask(long id, long migrationRecordId, long modelId, String planSha256,
                                 String status, boolean executionEnabled, boolean created) { }
     public record MigrationPreflight(long recordId, long modelId, String planSha256,

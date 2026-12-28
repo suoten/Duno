@@ -940,6 +940,7 @@ type ModelMigrationRecord = { id: number; modelId: number; fromRelease: number; 
 type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: number; planSha256: string; decision: 'APPROVED' | 'REJECTED'; decidedBy: number; decidedAt: string; expiresAt: string | null; decisionNote: string; valid: boolean }
 type ModelMigrationPreflight = { recordId: number; modelId: number; planSha256: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; reviewReady: boolean; executionEnabled: boolean; blockers: string[] }
 type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
+type ModelMigrationTaskEvent = { id: number; taskId: number; eventType: string; fromStatus: string | null; toStatus: string; actorUserId: number; detail: string; occurredAt: string }
 type ModelMigrationPlan = {
   fromRelease: number; draftVersion: number; tableName: string
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
@@ -971,6 +972,8 @@ const modelMigrationPreflights = ref<Record<number, ModelMigrationPreflight>>({}
 const modelMigrationTasks = ref<ModelMigrationTask[]>([])
 const modelMigrationTaskBusy = ref<number | null>(null)
 const modelMigrationTaskCancelling = ref<number | null>(null)
+const modelMigrationTaskEvents = ref<Record<number, ModelMigrationTaskEvent[]>>({})
+const modelMigrationTaskEventsBusy = ref<number | null>(null)
 const modelMigrationRecording = ref(false)
 const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
@@ -1191,6 +1194,23 @@ async function prepareModelMigrationTask(recordId: number) {
     dataModelError.value = cause instanceof Error ? cause.message : '迁移任务准备失败。'
   } finally {
     modelMigrationTaskBusy.value = null
+  }
+}
+async function loadModelMigrationTaskEvents(taskId: number) {
+  if (modelMigrationTaskEventsBusy.value !== null) return
+  modelMigrationTaskEventsBusy.value = taskId
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/migration-tasks/' + taskId + '/events', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelMigrationTaskEvent[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '任务事件读取失败。')
+    modelMigrationTaskEvents.value = { ...modelMigrationTaskEvents.value, [taskId]: body.data }
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '任务事件读取失败。'
+  } finally {
+    modelMigrationTaskEventsBusy.value = null
   }
 }
 async function cancelModelMigrationTask(taskId: number) {
@@ -1933,6 +1953,16 @@ watch(securityTab, (tab) => {
                       {{ modelMigrationTaskCancelling === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '取消中…' : '取消任务' }}
                     </button>
                   </div>
+                  <button v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)" class="text-button"
+                    type="button" :disabled="modelMigrationTaskEventsBusy !== null"
+                    @click="loadModelMigrationTaskEvents(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id)">
+                    {{ modelMigrationTaskEventsBusy === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '读取中…' : '查看任务事件' }}
+                  </button>
+                  <ul v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id) && modelMigrationTaskEvents[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id]" class="security-event-list">
+                    <li v-for="event in modelMigrationTaskEvents[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id]" :key="event.id">
+                      <strong>{{ event.eventType }}</strong> · {{ event.fromStatus || '—' }} → {{ event.toStatus }} · {{ event.detail }}
+                    </li>
+                  </ul>
                   <button v-else-if="modelMigrationPreflights[record.id]?.reviewReady" class="secondary-button" type="button"
                     :disabled="modelMigrationTaskBusy !== null"
                     @click="prepareModelMigrationTask(record.id)">
