@@ -12,6 +12,7 @@
   <modules>
     <module>duno-core</module>
     <module>duno-server</module>
+    <module>duno-verify-cli</module>
   </modules>
 
   <properties>
