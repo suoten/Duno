@@ -67,7 +67,7 @@ class MfaPasswordChallengeServiceTest {
         assertDoesNotThrow(() -> service.begin("alice", "correct", request, response));
 
         verify(sessions).begin(request, response, 91L, "alice");
-        verify(jdbc, never()).update(anyString(), any());
+        verify(jdbc, never()).update(anyString(), (Object[]) any());
     }
 
     private void stubAccount(long id, String username, String hash, String status,
