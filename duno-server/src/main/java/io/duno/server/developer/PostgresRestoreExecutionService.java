@@ -140,7 +140,8 @@ public class PostgresRestoreExecutionService {
             """, "SUCCEEDED".equals(status) ? "BACKUP_RESTORE_EXECUTION_SUCCEEDED" : "BACKUP_RESTORE_EXECUTION_FAILED",
                 actor, actor, artifactId, executionId, databaseName(targetUrl), status);
         if(!"SUCCEEDED".equals(status)) throw new IllegalStateException(detail+"（执行记录："+executionId+"）");
-        return new RestoreResult(executionId, artifactId, status, databaseName(targetUrl), Instant.now(), detail);
+        return new RestoreResult(executionId, artifactId, status, databaseName(targetUrl), Instant.now(), detail,
+                verification.status(), verification.verifiedTableCount(), verification.migrationVersion(), verification.detail());
     }
 
     @Transactional(readOnly=true)
@@ -229,7 +230,8 @@ public class PostgresRestoreExecutionService {
     private static void terminate(Process p) { p.descendants().forEach(ProcessHandle::destroyForcibly); p.destroyForcibly(); try{p.waitFor(5,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();} }
     private static void deleteQuietly(Path p) { if(p!=null) try{Files.deleteIfExists(p);}catch(IOException ignored){} }
     private record Artifact(String reference,String sha256,long sizeBytes) {}
-    public record RestoreResult(long executionId,long backupArtifactId,String status,String targetDatabase,Instant completedAt,String detail) {}
+    public record RestoreResult(long executionId,long backupArtifactId,String status,String targetDatabase,Instant completedAt,String detail,
+            String verificationStatus,int verifiedTableCount,String verifiedMigrationVersion,String verificationDetail) {}
     public record RestoreHistory(long executionId,long backupArtifactId,String status,long startedBy,Instant startedAt,Instant completedAt,
             String targetDatabase,String detail,String verificationStatus,Instant verificationCompletedAt,
             Integer verifiedTableCount,String verifiedMigrationVersion,String verificationDetail) {}
