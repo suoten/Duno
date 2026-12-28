@@ -77,10 +77,6 @@ public class MfaLoginCompletionService {
             }
 
             Account account = accounts.get(0);
-            UserDetails principal = User.withUsername(account.username())
-                    .password("")
-                    .authorities(authorities)
-                    .build();
 
             // Re-check every security-sensitive account condition atomically at the
             // final promotion boundary. A concurrent disable/lock/MFA change must
@@ -113,6 +109,10 @@ public class MfaLoginCompletionService {
                     """, (rs, rowNum) -> new SimpleGrantedAuthority(
                     "ROLE_" + rs.getString("role_code").toUpperCase()), account.id()));
             authorities.add(new SimpleGrantedAuthority(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY));
+            UserDetails principal = User.withUsername(account.username())
+                    .password("")
+                    .authorities(authorities)
+                    .build();
 
             jdbc.update("""
                     INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
