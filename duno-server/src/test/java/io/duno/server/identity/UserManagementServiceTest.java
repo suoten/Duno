@@ -32,32 +32,33 @@ class UserManagementServiceTest {
         doThrow(new IdentityAccessDeniedException("denied"))
                 .when(authorization).requireCurrentUserPermission(PermissionCodes.Identity.USER_MANAGE);
         assertThrows(IdentityAccessDeniedException.class,
-                () -> service.create("new.user", "New User", "Long-Initial-Password", null));
+                () -> service.create("new.user", "New User", null));
         verifyNoInteractions(jdbc, encoder);
     }
 
     @Test
     void validatesInputBeforeDatabaseAccess() {
-        assertThrows(IllegalArgumentException.class,
-                () -> service.create(" ", "New User", "Long-Initial-Password", null));
-        assertThrows(IllegalArgumentException.class,
-                () -> service.create("new.user", "New User", "short", null));
-        assertThrows(IllegalArgumentException.class,
-                () -> service.create("new.user", "New User", "Long-Initial-Password", 0L));
+        assertThrows(IllegalArgumentException.class, () -> service.create(" ", "New User", null));
+        assertThrows(IllegalArgumentException.class, () -> service.create("new.user", " ", null));
+        assertThrows(IllegalArgumentException.class, () -> service.create("new.user", "New User", 0L));
         verifyNoInteractions(jdbc, encoder);
     }
 
     @Test
-    void createsPendingUserWithEncodedPasswordAndAudit() {
+    void createsPendingUserAndAuditsWithoutExposingSetupToken() {
         authenticate();
-        when(encoder.encode("Long-Initial-Password")).thenReturn("bcrypt-hash");
+        when(encoder.encode(anyString())).thenReturn("bcrypt-hash");
         when(jdbc.queryForObject(contains("INSERT INTO duno_user"), eq(Long.class),
-                eq("new.user"), eq("bcrypt-hash"), eq("New User"), isNull())).thenReturn(22L);
+                eq("new.user"), eq("bcrypt-hash"), eq("New User"), isNull(), anyString())).thenReturn(22L);
         when(jdbc.update(contains("INSERT INTO duno_security_event"), eq(1L), eq(22L), eq("new.user")))
                 .thenReturn(1);
 
-        assertEquals(22L, service.create("new.user", "New User", "Long-Initial-Password", null));
-        verify(encoder).encode("Long-Initial-Password");
+        UserManagementService.CreatedUser created = service.create("new.user", "New User", null);
+        assertEquals(22L, created.userId());
+        assertEquals(24, created.expiresInHours());
+        assertNotNull(created.setupToken());
+        assertTrue(created.setupToken().length() >= 40);
+        verify(encoder).encode(anyString());
         verify(jdbc).update(contains("INSERT INTO duno_security_event"), eq(1L), eq(22L), eq("new.user"));
     }
 
@@ -70,5 +71,11 @@ class UserManagementServiceTest {
                 .thenReturn(0);
         assertFalse(service.updateProfile(22L, "New Name"));
         verify(jdbc, never()).update(contains("INSERT INTO duno_security_event"), any(Object[].class));
+    }
+
+    @Test
+    void rejectsWeakActivationPasswordBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.activate("a".repeat(43), "weak"));
+        verifyNoInteractions(jdbc, encoder);
     }
 }
