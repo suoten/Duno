@@ -108,11 +108,11 @@ class DataModelDraftServiceTest {
 
         assertEquals(tableName, DataModelDraftService.physicalTableName("customer_profile"));
         assertTrue(tableName.length() <= 63);
-        assertTrue(sql.contains("CREATE TABLE \\"" + tableName + "\\""));
-        assertTrue(sql.contains("\\"customer_name\\" VARCHAR(120) NOT NULL"));
-        assertTrue(sql.contains("\\"external_ref\\" VARCHAR(64) UNIQUE"));
-        assertTrue(sql.contains("\\"credit_limit\\" NUMERIC(18, 4)"));
-        assertTrue(sql.contains("\\"created_at\\" TIMESTAMPTZ"));
+        assertTrue(sql.contains("CREATE TABLE \"" + tableName + "\""));
+        assertTrue(sql.contains("\"customer_name\" VARCHAR(120) NOT NULL"));
+        assertTrue(sql.contains("\"external_ref\" VARCHAR(64) UNIQUE"));
+        assertTrue(sql.contains("\"credit_limit\" NUMERIC(18, 4)"));
+        assertTrue(sql.contains("\"created_at\" TIMESTAMPTZ"));
         assertFalse(sql.contains("DROP TABLE"));
     }
 

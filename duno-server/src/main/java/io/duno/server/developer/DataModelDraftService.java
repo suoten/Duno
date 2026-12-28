@@ -165,16 +165,16 @@ public class DataModelDraftService {
                 case DATE -> "DATE";
                 case DATETIME -> "TIMESTAMPTZ";
             };
-            StringBuilder column = new StringBuilder("    \\"")
-                    .append(field.fieldCode()).append("\\" ").append(sqlType);
+            StringBuilder column = new StringBuilder("    \"")
+                    .append(field.fieldCode()).append("\" ").append(sqlType);
             if (field.required()) column.append(" NOT NULL");
             if (field.uniqueValue()) column.append(" UNIQUE");
             columns.add(column.toString());
         }
         columns.add("    \"created_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP");
         columns.add("    \"updated_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP");
-        return "CREATE TABLE \\"" + table + "\\" (\\n"
-                + String.join(",\\n", columns) + "\\n);";
+        return "CREATE TABLE \"" + table + "\" (\n"
+                + String.join(",\n", columns) + "\n);";
     }
 
     @Transactional

@@ -958,6 +958,16 @@ const fieldTypeOptions = [
   { value: 'DATETIME', label: '日期时间' },
 ] as const
 
+async function copyModelPreview() {
+  if (!modelPreview.value) return
+  try {
+    await navigator.clipboard.writeText(modelPreview.value.sql)
+    dataModelMessage.value = "SQL 已复制到剪贴板。"
+  } catch {
+    dataModelError.value = "复制失败，请手动选择 SQL 内容复制。"
+  }
+}
+
 function resetModelDraft() {
   modelDraftId.value = null
   modelDraftCode.value = ''
@@ -1676,7 +1686,7 @@ watch(securityTab, (tab) => {
                 <button class="text-button" type="button" aria-label="关闭 SQL 预览" @click="modelPreview = null">关闭</button></div>
               <pre class="model-preview-code"><code>{{ modelPreview.sql }}</code></pre>
               <ul class="model-preview-notes"><li v-for="note in modelPreview.notes" :key="note">{{ note }}</li></ul>
-              <div class="model-preview-actions"><button class="secondary-button" type="button" @click="navigator.clipboard?.writeText(modelPreview.sql)">复制 SQL</button><button class="primary-button" type="button" @click="modelPreview = null">完成</button></div>
+              <div class="model-preview-actions"><button class="secondary-button" type="button" @click="copyModelPreview">复制 SQL</button><button class="primary-button" type="button" @click="modelPreview = null">完成</button></div>
             </section>
           </div>
           <p class="security-note">模型编码和字段编码只允许安全标识符；系统字段不可覆盖；字段数量上限为100。模型编辑需要独立的 developer.model.manage 权限，读取使用 developer.model.read。</p>
