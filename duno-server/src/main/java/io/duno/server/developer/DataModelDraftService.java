@@ -93,16 +93,27 @@ public class DataModelDraftService {
                 """, (rs, rowNum) -> new ModelRelease(
                 rs.getInt("release_number"), rs.getInt("source_model_version"),
                 rs.getString("table_name"), rs.getString("sql_sha256"),
-                rs.getString("snapshot"), rs.getTimestamp("released_at").toInstant()), modelId);
+                rs.getString("snapshot"), rs.getTimestamp("released_at").toInstant(),
+                verifyReleaseSnapshot(rs.getString("table_name"), rs.getString("sql_sha256"),
+                        rs.getString("snapshot"))), modelId);
     }
 
     @Transactional(readOnly = true)
     public ModelMigrationPlan migrationPlan(long modelId) {
         ModelDetail current = get(modelId);
         String snapshot = jdbc.query("""
-                SELECT snapshot::text FROM duno_data_model_release
+                SELECT table_name, sql_sha256, snapshot::text AS snapshot
+                  FROM duno_data_model_release
                  WHERE model_id = ? ORDER BY release_number DESC LIMIT 1
-                """, rs -> rs.next() ? rs.getString(1) : null, modelId);
+                """, rs -> {
+                    if (!rs.next()) return null;
+                    String value = rs.getString("snapshot");
+                    if (!verifyReleaseSnapshot(rs.getString("table_name"),
+                            rs.getString("sql_sha256"), value)) {
+                        throw new IllegalStateException("已发布模型快照完整性校验失败，已阻止迁移分析");
+                    }
+                    return value;
+                }, modelId);
         if (snapshot == null) {
             return buildMigrationPlan(current.model(), 0, List.of(), current.fields());
         }
@@ -254,6 +265,19 @@ public class DataModelDraftService {
         if (changed != 1) throw new DataModelVersionConflictException();
         audit(actor, modelId, "DATA_MODEL_RELEASE_PUBLISHED");
         return release;
+    }
+
+    static boolean verifyReleaseSnapshot(String tableName, String expectedDigest, String snapshot) {
+        if (tableName == null || expectedDigest == null || snapshot == null) return false;
+        try {
+            var node = JSON.readTree(snapshot);
+            String snapshotTable = node.path("tableName").asText(null);
+            String sql = node.path("sql").asText(null);
+            return tableName.equals(snapshotTable) && sql != null
+                    && expectedDigest.equals(sha256(sql));
+        } catch (java.io.IOException invalidSnapshot) {
+            return false;
+        }
     }
 
     private static String sha256(String value) {
@@ -515,7 +539,8 @@ public class DataModelDraftService {
     public record ModelDetail(ModelSummary model, List<FieldDefinition> fields) { }
     public record ModelSqlPreview(String tableName, String sql, List<String> notes) { }
     public record ModelRelease(int releaseNumber, int sourceModelVersion, String tableName,
-                               String sqlSha256, String snapshot, java.time.Instant releasedAt) { }
+                               String sqlSha256, String snapshot, java.time.Instant releasedAt,
+                               boolean integrityVerified) { }
     public record FieldChange(String operation, String fieldCode, String previousType,
                               String nextType, String risk, String explanation) { }
     public record ModelMigrationPlan(int fromRelease, int draftVersion, String tableName,

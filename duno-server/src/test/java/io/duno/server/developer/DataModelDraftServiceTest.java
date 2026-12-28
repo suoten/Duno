@@ -158,6 +158,25 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void releaseSnapshotIntegrityRequiresMatchingTableAndSqlDigest() {
+        String snapshot = """
+                {"tableName":"duno_biz_customer_profile_12345678","sql":"CREATE TABLE test (id BIGINT);"}
+                """;
+        String digest = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256")
+                        .digest("CREATE TABLE test (id BIGINT);".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        assertTrue(DataModelDraftService.verifyReleaseSnapshot(
+                "duno_biz_customer_profile_12345678", digest, snapshot));
+        assertFalse(DataModelDraftService.verifyReleaseSnapshot(
+                "duno_biz_other_12345678", digest, snapshot));
+        assertFalse(DataModelDraftService.verifyReleaseSnapshot(
+                "duno_biz_customer_profile_12345678", "0".repeat(64), snapshot));
+        assertFalse(DataModelDraftService.verifyReleaseSnapshot(
+                "duno_biz_customer_profile_12345678", digest, "{invalid"));
+    }
+
+    @Test
     void migrationPlanOnlySuggestsNullableAdditionsAndFlagsDestructiveChanges() {
         var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
                 "客户档案", "", "DRAFT", 4, 3, java.time.Instant.EPOCH);
