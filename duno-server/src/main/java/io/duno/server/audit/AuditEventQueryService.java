@@ -23,7 +23,8 @@ public class AuditEventQueryService {
     }
 
     @Transactional(readOnly = true)
-    public AuditPage search(String eventType, String actorUsername, String subjectUsername, int page, int size) {
+    public AuditPage search(String eventType, String actorUsername, String subjectUsername,
+                            Instant from, Instant to, int page, int size) {
         authorization.requireCurrentUserPermission(PermissionCodes.Audit.EVENT_READ);
         if (page < 0) throw new IllegalArgumentException("页码不能小于0");
         if (size < 1 || size > MAX_PAGE_SIZE) throw new IllegalArgumentException("每页数量必须在1到100之间");
@@ -33,6 +34,11 @@ public class AuditEventQueryService {
         if (normalizedType != null && normalizedType.length() > 80) throw new IllegalArgumentException("事件类型长度不能超过80");
         if (normalizedActor != null && normalizedActor.length() > 64) throw new IllegalArgumentException("操作者用户名长度不能超过64");
         if (normalizedSubject != null && normalizedSubject.length() > 64) throw new IllegalArgumentException("关联用户用户名长度不能超过64");
+        if (from != null && to != null && to.isBefore(from)) {
+            throw new IllegalArgumentException("结束时间不能早于开始时间");
+        }
+        Timestamp fromTimestamp = from == null ? null : Timestamp.from(from);
+        Timestamp toTimestamp = to == null ? null : Timestamp.from(to);
 
         Long total = jdbc.queryForObject("""
                 SELECT COUNT(*)
@@ -42,8 +48,10 @@ public class AuditEventQueryService {
                  WHERE (? IS NULL OR e.event_type = ?)
                    AND (? IS NULL OR LOWER(actor.username) = LOWER(?))
                    AND (? IS NULL OR LOWER(subject.username) = LOWER(?))
+                   AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at >= CAST(? AS timestamptz))
+                   AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at <= CAST(? AS timestamptz))
                 """, Long.class, normalizedType, normalizedType, normalizedActor, normalizedActor,
-                normalizedSubject, normalizedSubject);
+                normalizedSubject, normalizedSubject, fromTimestamp, fromTimestamp, toTimestamp, toTimestamp);
         List<AuditEvent> events = jdbc.query("""
                 SELECT e.id, e.event_type, e.actor_user_id, e.subject_user_id,
                        actor.username AS actor_username, actor.display_name AS actor_display_name,
@@ -55,6 +63,8 @@ public class AuditEventQueryService {
                  WHERE (? IS NULL OR e.event_type = ?)
                    AND (? IS NULL OR LOWER(actor.username) = LOWER(?))
                    AND (? IS NULL OR LOWER(subject.username) = LOWER(?))
+                   AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at >= CAST(? AS timestamptz))
+                   AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at <= CAST(? AS timestamptz))
                  ORDER BY e.occurred_at DESC, e.id DESC
                  LIMIT ? OFFSET ?
                 """, (rs, rowNum) -> {
@@ -68,7 +78,8 @@ public class AuditEventQueryService {
                     subject, rs.getString("subject_username"), rs.getString("subject_display_name"),
                     rs.getString("detail_json"), occurredAt == null ? null : occurredAt.toInstant());
         }, normalizedType, normalizedType, normalizedActor, normalizedActor,
-                normalizedSubject, normalizedSubject, size, Math.multiplyExact((long) page, size));
+                normalizedSubject, normalizedSubject, fromTimestamp, fromTimestamp, toTimestamp, toTimestamp,
+                size, Math.multiplyExact((long) page, size));
         return new AuditPage(events, total == null ? 0 : total, page, size);
     }
 

@@ -626,6 +626,8 @@ const auditPageSize = 20
 const auditEventType = ref('')
 const auditActorUsername = ref('')
 const auditSubjectUsername = ref('')
+const auditFrom = ref('')
+const auditTo = ref('')
 const auditLoading = ref(false)
 const auditLoaded = ref(false)
 const auditError = ref('')
@@ -658,6 +660,8 @@ async function loadAuditEvents(resetPage = false) {
   if (auditEventType.value.trim()) params.set('eventType', auditEventType.value.trim())
   if (auditActorUsername.value.trim()) params.set('actorUsername', auditActorUsername.value.trim())
   if (auditSubjectUsername.value.trim()) params.set('subjectUsername', auditSubjectUsername.value.trim())
+  if (auditFrom.value) params.set('from', new Date(auditFrom.value).toISOString())
+  if (auditTo.value) params.set('to', new Date(auditTo.value).toISOString())
   try {
     const response = await fetch(`/api/v1/audit/events?${params.toString()}`, {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
@@ -931,7 +935,7 @@ watch(activeSection, (section) => {
 
         <template v-else-if="activeSection === 'audit'">
           <div class="page-toolbar">
-            <div><h2>安全审计事件</h2><p>按事件类型、操作者和关联用户精确检索安全操作记录。审计详情仅向具备审计读取权限的账号开放。</p></div>
+            <div><h2>安全审计事件</h2><p>按事件类型、操作者、关联用户和发生时间检索安全操作记录。审计详情仅向具备审计读取权限的账号开放。</p></div>
             <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents()">{{ auditLoading ? '正在加载…' : '刷新事件' }}</button><button class="back-button" type="button" :disabled="chainVerifyLoading" @click="verifyAuditChain">{{ chainVerifyLoading ? '正在核验…' : '核验审计链' }}</button>
           </div>
           <div v-if="chainVerification || chainVerifyError" class="chain-verification" :class="{ 'chain-valid': chainVerification?.valid, 'chain-invalid': chainVerification && !chainVerification.valid }" role="status">
@@ -942,8 +946,10 @@ watch(activeSection, (section) => {
             <label>事件类型<input v-model="auditEventType" maxlength="80" placeholder="例如 USER_CREATED" @keydown.enter="loadAuditEvents(true)"></label>
             <label>操作者用户名<input v-model="auditActorUsername" maxlength="64" placeholder="精确匹配用户名" @keydown.enter="loadAuditEvents(true)"></label>
             <label>关联用户用户名<input v-model="auditSubjectUsername" maxlength="64" placeholder="精确匹配用户名" @keydown.enter="loadAuditEvents(true)"></label>
+            <label>开始时间<input v-model="auditFrom" type="datetime-local" aria-label="审计开始时间"></label>
+            <label>结束时间<input v-model="auditTo" type="datetime-local" aria-label="审计结束时间"></label>
             <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents(true)">筛选</button>
-            <button class="text-button" type="button" :disabled="auditLoading" @click="auditEventType = ''; auditActorUsername = ''; auditSubjectUsername = ''; loadAuditEvents(true)">清除</button>
+            <button class="text-button" type="button" :disabled="auditLoading" @click="auditEventType = ''; auditActorUsername = ''; auditSubjectUsername = ''; auditFrom = ''; auditTo = ''; loadAuditEvents(true)">清除</button>
           </div>
           <div v-if="auditError" class="feedback error-feedback" role="alert"><strong>审计事件暂不可用</strong><p>{{ auditError }}</p><button class="text-button" type="button" @click="loadAuditEvents()">重试</button></div>
           <div v-else class="table-panel">
@@ -957,7 +963,7 @@ watch(activeSection, (section) => {
                   <td>{{ event.subjectDisplayName || event.subjectUsername || (event.subjectUserId ? `用户 #${event.subjectUserId}` : '—') }}</td>
                   <td><details class="audit-detail"><summary>查看详情</summary><pre>{{ formatAuditDetail(event.detailJson) }}</pre></details></td>
                 </tr>
-                <tr v-if="!auditLoading && auditEvents.length === 0"><td colspan="5" class="empty-state"><strong>暂无匹配的审计事件</strong><span>调整事件类型或稍后刷新。</span></td></tr>
+                <tr v-if="!auditLoading && auditEvents.length === 0"><td colspan="5" class="empty-state"><strong>暂无匹配的审计事件</strong><span>调整筛选条件或稍后刷新。</span></td></tr>
                 <tr v-if="auditLoading && auditEvents.length === 0"><td colspan="5" class="empty-state">正在读取审计记录…</td></tr>
               </tbody>
             </table></div>
