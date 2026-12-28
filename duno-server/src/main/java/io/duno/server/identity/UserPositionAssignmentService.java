@@ -127,9 +127,9 @@ public class UserPositionAssignmentService {
                 """, eventType, actorId, subjectId, positionCode);
     }
 
-    private record UserTarget(long id, long departmentId, String status) {
+    record UserTarget(long id, long departmentId, String status) {
     }
 
-    private record PositionTarget(long id, long departmentId, String status) {
+    record PositionTarget(long id, long departmentId, String status) {
     }
 }
