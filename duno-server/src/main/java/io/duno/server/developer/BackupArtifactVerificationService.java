@@ -127,7 +127,7 @@ public class BackupArtifactVerificationService {
         return realTarget;
     }
 
-    private static FileDigest digest(Path path) throws IOException, NoSuchAlgorithmException {
+    static FileDigest digest(Path path) throws IOException, NoSuchAlgorithmException {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             long initialSize = channel.size();
@@ -136,9 +136,8 @@ public class BackupArtifactVerificationService {
             while (channel.read(buffer) != -1) {
                 buffer.flip();
                 int count = buffer.remaining();
-                byte[] chunk = new byte[count];
-                buffer.get(chunk);
-                digest.update(chunk);
+                buffer.limit(count);
+                digest.update(buffer);
                 total += count;
                 buffer.clear();
             }
@@ -187,7 +186,7 @@ public class BackupArtifactVerificationService {
     }
 
     private record Artifact(String reference, String sha256, long sizeBytes) { }
-    private record FileDigest(String sha256, long sizeBytes) { }
+    record FileDigest(String sha256, long sizeBytes) { }
     public record Verification(long id, long backupArtifactId, String status, String observedSha256,
                                Long observedSizeBytes, String detail, long verifiedBy, Instant verifiedAt) { }
 }
