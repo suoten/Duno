@@ -1,11 +1,15 @@
 package io.duno.verify;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.HexFormat;
 
 /**
@@ -27,9 +31,11 @@ public final class AuditVerifyCli {
             usage();
             return 0;
         }
-        String url = option(args, "--url");
-        if (url == null || !url.startsWith("jdbc:postgresql:") || hasUnknownOrDuplicateOptions(args)) {
-            usage("必须提供 PostgreSQL JDBC URL：--url jdbc:postgresql://host:5432/database");
+        Options options;
+        try {
+            options = parseOptions(args);
+        } catch (IllegalArgumentException invalid) {
+            usage(invalid.getMessage());
             return 2;
         }
         String user = env("DUNO_DB_USER");
@@ -42,7 +48,8 @@ public final class AuditVerifyCli {
         long checked = 0;
         long expectedPosition = 1;
         String previousHash = GENESIS;
-        try (Connection connection = DriverManager.getConnection(url, user, password)) {
+        String checkpointHash = null;
+        try (Connection connection = DriverManager.getConnection(options.url(), user, password)) {
             connection.setReadOnly(true);
             connection.setAutoCommit(false);
             try (Statement statement = connection.createStatement();
@@ -66,29 +73,101 @@ public final class AuditVerifyCli {
                     long position = rows.getLong("chain_position");
                     String storedPrevious = trim(rows.getString("previous_hash"));
                     String storedHash = trim(rows.getString("event_hash"));
-                    if (position != expectedPosition) {
-                        return fail(checked, position, "CHAIN_POSITION_GAP");
-                    }
-                    if (!previousHash.equals(storedPrevious)) {
-                        return fail(checked, position, "PREVIOUS_HASH_MISMATCH");
-                    }
+                    if (position != expectedPosition) return fail(checked, position, "CHAIN_POSITION_GAP");
+                    if (!previousHash.equals(storedPrevious)) return fail(checked, position, "PREVIOUS_HASH_MISMATCH");
                     String calculated = sha256(rows.getString("canonical_payload"));
-                    if (!calculated.equals(storedHash)) {
-                        return fail(checked, position, "EVENT_HASH_MISMATCH");
-                    }
+                    if (!calculated.equals(storedHash)) return fail(checked, position, "EVENT_HASH_MISMATCH");
                     previousHash = storedHash;
                     expectedPosition++;
+                    if (options.checkpoint() != null && position == options.checkpoint().chainPosition()) {
+                        checkpointHash = storedHash;
+                    }
                 }
             }
             connection.rollback();
             System.out.println("AUDIT_CHAIN_VALID");
             System.out.println("checked_events=" + checked);
             System.out.println("last_hash=" + previousHash);
+
+            if (options.checkpoint() != null) {
+                AuditCheckpoint checkpoint = options.checkpoint();
+                if (checkpoint.chainPosition() > checked) {
+                    return checkpointFail("CHECKPOINT_CHAIN_SHORTER_THAN_ANCHOR",
+                            checkpoint.chainPosition(), checked);
+                }
+                String actual = checkpoint.chainPosition() == 0 ? GENESIS : checkpointHash;
+                if (actual == null || !actual.equals(checkpoint.headHash())) {
+                    return checkpointFail("CHECKPOINT_HASH_MISMATCH",
+                            checkpoint.chainPosition(), checked);
+                }
+                System.out.println("CHECKPOINT_MATCH");
+                System.out.println("checkpoint_position=" + checkpoint.chainPosition());
+            } else if (options.checkpointOut() != null) {
+                AuditCheckpoint checkpoint = new AuditCheckpoint(checked, previousHash, Instant.now());
+                Files.writeString(Path.of(options.checkpointOut()), checkpoint.serialize(),
+                        StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                System.out.println("CHECKPOINT_EXPORTED");
+                System.out.println("checkpoint_position=" + checked);
+            }
             return 0;
+        } catch (java.nio.file.FileAlreadyExistsException exists) {
+            System.err.println("CHECKPOINT_OUTPUT_EXISTS");
+            return 3;
         } catch (Exception failure) {
             System.err.println("AUDIT_CHAIN_ERROR: " + safeMessage(failure));
             return 3;
         }
+    }
+
+    static Options parseOptions(String[] args) {
+        String url = null;
+        String checkpointPath = null;
+        String checkpointOut = null;
+        for (int i = 0; i < args.length; i += 2) {
+            if (i + 1 >= args.length || args[i + 1].isBlank() || args[i + 1].startsWith("--")) {
+                throw new IllegalArgumentException("参数缺失或为空：" + args[i]);
+            }
+            switch (args[i]) {
+                case "--url" -> {
+                    if (url != null) throw new IllegalArgumentException("重复参数：--url");
+                    url = args[i + 1];
+                }
+                case "--checkpoint" -> {
+                    if (checkpointPath != null) throw new IllegalArgumentException("重复参数：--checkpoint");
+                    checkpointPath = args[i + 1];
+                }
+                case "--checkpoint-out" -> {
+                    if (checkpointOut != null) throw new IllegalArgumentException("重复参数：--checkpoint-out");
+                    checkpointOut = args[i + 1];
+                }
+                default -> throw new IllegalArgumentException("未知参数：" + args[i]);
+            }
+        }
+        if (url == null || !url.startsWith("jdbc:postgresql:")) {
+            throw new IllegalArgumentException("必须提供 PostgreSQL JDBC URL：--url jdbc:postgresql://host:5432/database");
+        }
+        if (checkpointPath != null && checkpointOut != null) {
+            throw new IllegalArgumentException("--checkpoint 与 --checkpoint-out 不能同时使用");
+        }
+        AuditCheckpoint checkpoint = null;
+        if (checkpointPath != null) {
+            try {
+                checkpoint = AuditCheckpoint.parse(Files.readString(Path.of(checkpointPath), StandardCharsets.UTF_8));
+            } catch (java.io.IOException failure) {
+                throw new IllegalArgumentException("无法读取检查点文件：" + failure.getMessage(), failure);
+            }
+        }
+        return new Options(url, checkpoint, checkpointOut);
+    }
+
+    record Options(String url, AuditCheckpoint checkpoint, String checkpointOut) { }
+
+    private static int checkpointFail(String code, long anchor, long current) {
+        System.err.println("CHECKPOINT_MISMATCH");
+        System.err.println("failure_code=" + code);
+        System.err.println("checkpoint_position=" + anchor);
+        System.err.println("current_position=" + current);
+        return 1;
     }
 
     private static int fail(long checked, long position, String code) {
@@ -100,30 +179,8 @@ public final class AuditVerifyCli {
     }
 
     static String sha256(String payload) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256")
-                .digest(payload.getBytes(StandardCharsets.UTF_8));
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(payload.getBytes(StandardCharsets.UTF_8));
         return HexFormat.of().formatHex(digest);
-    }
-
-    static String option(String[] args, String name) {
-        String value = null;
-        for (int i = 0; i < args.length; i++) {
-            if (name.equals(args[i])) {
-                if (value != null || i + 1 >= args.length || args[i + 1].startsWith("--")
-                        || args[i + 1].isBlank()) {
-                    return null;
-                }
-                value = args[++i];
-            }
-        }
-        return value;
-    }
-
-    static boolean hasUnknownOrDuplicateOptions(String[] args) {
-        if (args.length != 2 || !"--url".equals(args[0]) || args[1].startsWith("--")) {
-            return true;
-        }
-        return false;
     }
 
     private static String env(String name) {
@@ -148,7 +205,7 @@ public final class AuditVerifyCli {
 
     private static void usage() {
         System.out.println("Duno 独立审计链核验工具");
-        System.out.println("用法：java -jar duno-verify-cli.jar --url jdbc:postgresql://HOST:5432/DB");
+        System.out.println("用法：java -jar duno-verify-cli.jar --url jdbc:postgresql://HOST:5432/DB [--checkpoint FILE | --checkpoint-out FILE]");
         System.out.println("凭据通过 DUNO_DB_USER 与 DUNO_DB_PASSWORD 环境变量提供。");
     }
 }
