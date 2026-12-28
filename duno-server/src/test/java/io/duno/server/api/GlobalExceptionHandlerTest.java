@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import io.duno.server.security.MfaEnrollmentRateLimitException;
+import io.duno.server.security.MfaLoginRateLimitException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 
@@ -53,6 +54,20 @@ class GlobalExceptionHandlerTest {
         assertNotNull(response.getBody());
         assertEquals("MFA_ENROLLMENT_RATE_LIMITED", response.getBody().code());
         assertEquals("trace-mfa", response.getBody().traceId());
+    }
+
+    @Test
+    void mfaLoginLockoutReturnsTooManyRequestsWithoutLeakingDetails() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE, "trace-mfa-login");
+
+        var response = handler.handleMfaLoginRateLimit(new MfaLoginRateLimitException(), request);
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("MFA_LOGIN_RATE_LIMITED", response.getBody().code());
+        assertEquals("二次验证尝试次数过多，请稍后再试", response.getBody().message());
+        assertEquals("trace-mfa-login", response.getBody().traceId());
     }
 
     @Test

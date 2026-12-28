@@ -5,6 +5,7 @@ import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.UserNotFoundException;
 import io.duno.server.identity.UsernameAlreadyExistsException;
 import io.duno.server.security.MfaEnrollmentRateLimitException;
+import io.duno.server.security.MfaLoginRateLimitException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,6 +60,13 @@ public class GlobalExceptionHandler {
             MfaEnrollmentRateLimitException exception, HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(ApiResponse.failure(
                 "MFA_ENROLLMENT_RATE_LIMITED", "验证码尝试次数过多，请稍后再试", traceId(request)));
+    }
+
+    @ExceptionHandler(MfaLoginRateLimitException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMfaLoginRateLimit(
+            MfaLoginRateLimitException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(ApiResponse.failure(
+                "MFA_LOGIN_RATE_LIMITED", "二次验证尝试次数过多，请稍后再试", traceId(request)));
     }
 
     @ExceptionHandler(Exception.class)
