@@ -64,6 +64,15 @@ jobs:
             echo "Applying $migration"
             psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --file "$migration"
           done < <(find duno-server/src/main/resources/db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
+      - name: Verify PostgreSQL restore verification report schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          verification_columns=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='duno_backup_restore_execution' AND column_name IN ('verification_status', 'verification_completed_at', 'verified_table_count', 'verified_migration_version', 'verification_detail')")
+          verification_constraints=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_constraint WHERE conrelid='duno_backup_restore_execution'::regclass AND conname IN ('ck_duno_backup_restore_verification_status', 'ck_duno_backup_restore_verification_result', 'ck_duno_backup_restore_verified_table_count')")
+          test "$verification_columns" -eq 5
+          test "$verification_constraints" -eq 3
       - name: Verify append-only audit chain protections
         env:
           PGPASSWORD: duno_ci_only
