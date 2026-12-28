@@ -833,15 +833,15 @@ watch(activeSection, (section) => {
                   </div>
                 </div>
                 <div class="assignment-section">
-                  <div class="assignment-title"><strong>角色分配</strong><span>普通角色可多选，三员角色由服务端禁止分配</span></div>
+                  <div class="assignment-title"><strong>角色分配</strong><span>仅可新增启用的普通角色；已停用角色仍可撤销，三员角色受保护</span></div>
                   <div class="assignment-controls">
                     <select v-model="roleToAssign" aria-label="选择要分配的角色">
                       <option value="">选择角色…</option>
-                      <option v-for="role in roles.filter(item => !item.privileged && !selectedUser?.roleCodes.includes(item.roleCode))" :key="role.roleCode" :value="role.roleCode">{{ role.roleName }}（{{ role.roleCode }}）</option>
+                      <option v-for="role in roles.filter(item => !item.privileged && item.status === 'ACTIVE' && !selectedUser?.roleCodes.includes(item.roleCode))" :key="role.roleCode" :value="role.roleCode">{{ role.roleName }}（{{ role.roleCode }}）</option>
                     </select>
                     <button class="permission-action grant" type="button" :disabled="!roleToAssign || assignmentLoading" @click="changeUserAssignment('roles', true)">分配</button>
                   </div>
-                  <div class="assignment-chips"><span v-for="code in (selectedUser?.roleCodes ?? [])" :key="code" class="assignment-chip">{{ code }} <button type="button" :disabled="assignmentLoading" :aria-label="`撤销角色 ${code}`" @click="roleToAssign = code; changeUserAssignment('roles', false)">×</button></span><span v-if="!(selectedUser?.roleCodes?.length)" class="muted">尚未分配普通角色</span></div>
+                  <div class="assignment-chips"><span v-for="code in (selectedUser?.roleCodes ?? [])" :key="code" class="assignment-chip" :class="{ 'assignment-chip-disabled': roles.find(item => item.roleCode === code)?.status === 'DISABLED' }"><span>{{ roles.find(item => item.roleCode === code)?.roleName || code }}<small v-if="roles.find(item => item.roleCode === code)?.status === 'DISABLED'">已停用</small></span><button type="button" :disabled="assignmentLoading" :aria-label="`撤销角色 ${code}`" @click="roleToAssign = code; changeUserAssignment('roles', false)">×</button></span><span v-if="!(selectedUser?.roleCodes?.length)" class="muted">尚未分配普通角色</span></div>
                 </div>
                 <div class="assignment-section">
                   <div class="assignment-title"><strong>岗位分配</strong><span>岗位必须属于用户当前部门</span></div>
