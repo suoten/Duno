@@ -12,4 +12,23 @@ class PostgresRestoreExecutionServiceTest {
         for (String name : new String[] {"duno", "production", "duno_restore_", "duno_restore_prod-main", "duno_restore_x;drop"})
             assertThrows(IllegalArgumentException.class, () -> PostgresRestoreExecutionService.validateTargetDatabase(name));
     }
+
+    @Test void requiresRestoreCredentialsToDifferFromApplicationCredentials() {
+        assertDoesNotThrow(() -> PostgresRestoreExecutionService.validateCredentialSeparation(
+                "duno_restore", "restore-secret", "duno_app", "application-secret"));
+    }
+
+    @Test void rejectsReusingApplicationUsernameOrPassword() {
+        assertThrows(IllegalStateException.class, () -> PostgresRestoreExecutionService.validateCredentialSeparation(
+                "duno_app", "restore-secret", "duno_app", "application-secret"));
+        assertThrows(IllegalStateException.class, () -> PostgresRestoreExecutionService.validateCredentialSeparation(
+                "duno_restore", "application-secret", "duno_app", "application-secret"));
+    }
+
+    @Test void rejectsMissingRestoreOrApplicationCredentials() {
+        assertThrows(IllegalStateException.class, () -> PostgresRestoreExecutionService.validateCredentialSeparation(
+                "", "restore-secret", "duno_app", "application-secret"));
+        assertThrows(IllegalStateException.class, () -> PostgresRestoreExecutionService.validateCredentialSeparation(
+                "duno_restore", "restore-secret", "duno_app", ""));
+    }
 }
