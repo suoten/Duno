@@ -12,6 +12,9 @@ record AuditCheckpoint(long chainPosition, String headHash, Instant createdAt) {
 
     AuditCheckpoint {
         if (chainPosition < 0) throw new IllegalArgumentException("CHECKPOINT_INVALID_POSITION");
+        if (chainPosition == 0 && !"0".repeat(64).equals(headHash)) {
+            throw new IllegalArgumentException("CHECKPOINT_INVALID_GENESIS_HASH");
+        }
         if (headHash == null || !HASH.matcher(headHash).matches()) {
             throw new IllegalArgumentException("CHECKPOINT_INVALID_HASH");
         }
@@ -22,7 +25,7 @@ record AuditCheckpoint(long chainPosition, String headHash, Instant createdAt) {
         if (text == null || text.isBlank()) throw new IllegalArgumentException("CHECKPOINT_EMPTY");
         Map<String, String> fields = new LinkedHashMap<>();
         for (String line : text.split("\\R")) {
-            if (line.isBlank()) continue;
+            if (line.isBlank()) throw new IllegalArgumentException("CHECKPOINT_BLANK_LINE");
             int separator = line.indexOf('=');
             if (separator <= 0 || separator == line.length() - 1) {
                 throw new IllegalArgumentException("CHECKPOINT_MALFORMED_FIELD");
