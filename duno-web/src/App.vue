@@ -39,6 +39,16 @@ const mutationLoading = ref(false)
 const detailError = ref('')
 const actionMessage = ref('')
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+const createUserOpen = ref(false)
+const createUserLoading = ref(false)
+const createUserError = ref('')
+const newUsername = ref('')
+const newDisplayName = ref('')
+const newInitialPassword = ref('')
+const newDepartmentId = ref('')
+const profileName = ref('')
+const profileSaving = ref(false)
+
 
 type Department = { id: number; parentId: number | null; parentName: string | null; departmentCode: string; departmentName: string; sortOrder: number; status: string; userCount: number }
 type Position = { id: number; departmentId: number; departmentName: string; positionCode: string; positionName: string; sortOrder: number; status: string; userCount: number }
@@ -270,6 +280,66 @@ function changePage(next: number) {
   page.value = next
   void loadUsers()
 }
+
+function showCreateUser() {
+  createUserError.value = ''
+  newUsername.value = ''
+  newDisplayName.value = ''
+  newInitialPassword.value = ''
+  newDepartmentId.value = ''
+  if (!organizationLoaded.value) void loadOrganization()
+  createUserOpen.value = true
+}
+async function createUser() {
+  if (createUserLoading.value) return
+  createUserError.value = ''
+  if (!newUsername.value.trim() || !newDisplayName.value.trim() || newInitialPassword.value.length < 12) {
+    createUserError.value = '请填写用户名、姓名，并设置至少12位的初始密码。'
+    return
+  }
+  createUserLoading.value = true
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/identity/users', {
+      method: 'POST', credentials: 'same-origin', headers,
+      body: JSON.stringify({ username: newUsername.value, displayName: newDisplayName.value,
+        initialPassword: newInitialPassword.value, departmentId: newDepartmentId.value ? Number(newDepartmentId.value) : null }),
+    })
+    const body = await response.json() as ApiEnvelope<number>
+    if (!response.ok || !body.success) throw new Error(body.message || `创建用户失败（HTTP ${response.status}）`)
+    createUserOpen.value = false
+    actionMessage.value = `用户已创建（编号 #${body.data}），初始状态为待启用。`
+    page.value = 0
+    await loadUsers()
+  } catch (cause) {
+    createUserError.value = cause instanceof Error ? cause.message : '创建用户失败，请稍后重试。'
+  } finally {
+    createUserLoading.value = false
+  }
+}
+async function saveUserProfile() {
+  const user = selectedUser.value
+  if (!user || profileSaving.value || !profileName.value.trim()) return
+  profileSaving.value = true
+  detailError.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch(`/api/v1/identity/users/${user.id}/profile`, {
+      method: 'PATCH', credentials: 'same-origin', headers,
+      body: JSON.stringify({ displayName: profileName.value }),
+    })
+    const body = await response.json() as ApiEnvelope<boolean>
+    if (!response.ok || !body.success) throw new Error(body.message || '保存用户资料失败。')
+    actionMessage.value = body.data ? '用户资料已保存并记录审计。' : '资料没有变化。'
+    await refreshSelectedUser()
+    await loadUsers()
+  } catch (cause) {
+    detailError.value = cause instanceof Error ? cause.message : '保存用户资料失败。'
+  } finally {
+    profileSaving.value = false
+  }
+}
+
 async function openUser(user: User) {
   selectedUser.value = null
   detailError.value = ''
@@ -288,6 +358,7 @@ async function openUser(user: User) {
     const body = await response.json() as ApiEnvelope<User>
     if (!response.ok || !body.success) throw new Error(body.message || (response.status === 403 ? '没有查看该用户详情的权限。' : '用户详情读取失败。'))
     selectedUser.value = body.data
+    profileName.value = body.data.displayName
   } catch (cause) {
     detailError.value = cause instanceof Error ? cause.message : '暂时无法读取用户详情。'
   } finally {
@@ -468,7 +539,7 @@ watch(activeSection, (section) => {
         <template v-else-if="activeSection === 'identity'">
           <div class="page-toolbar">
             <div><h2>用户目录</h2><p>查询用户身份、组织归属与账号状态。敏感凭据不会通过此接口返回。</p></div>
-            <button class="primary-button" type="button" :disabled="loading" @click="loadUsers">刷新列表</button>
+            <div class="toolbar-actions"><button class="primary-button" type="button" :disabled="loading" @click="loadUsers">刷新列表</button><button class="primary-button" type="button" @click="showCreateUser">新建用户</button></div>
           </div>
           <div class="identity-tabs" role="tablist" aria-label="身份与组织管理">
             <button type="button" role="tab" :aria-selected="identityTab === 'users'" :class="{ active: identityTab === 'users' }" @click="identityTab = 'users'">用户</button>
@@ -481,6 +552,22 @@ watch(activeSection, (section) => {
             <label class="filter-field"><span>账号状态</span><select v-model="status"><option value="">全部状态</option><option value="ACTIVE">正常</option><option value="DISABLED">已停用</option><option value="LOCKED">已锁定</option><option value="PENDING">待启用</option></select></label>
             <button class="primary-button" type="button" :disabled="loading" @click="searchUsers">查询</button>
             <button class="text-button" type="button" @click="keyword = ''; status = ''; searchUsers()">重置</button>
+          </div>
+
+
+          <div v-if="createUserOpen" class="detail-backdrop" @click.self="createUserOpen = false">
+            <section class="detail-panel create-user-panel" role="dialog" aria-modal="true" aria-labelledby="create-user-title">
+              <div class="detail-header"><div><span class="detail-kicker">NEW ACCOUNT</span><h2 id="create-user-title">创建用户</h2></div><button class="close-button" type="button" aria-label="关闭" @click="createUserOpen = false">×</button></div>
+              <form class="user-create-form" @submit.prevent="createUser">
+                <label>登录用户名<input v-model="newUsername" maxlength="64" autocomplete="off" required placeholder="例如：zhangsan"></label>
+                <label>显示姓名<input v-model="newDisplayName" maxlength="128" required placeholder="请输入真实姓名或员工姓名"></label>
+                <label>初始密码<input v-model="newInitialPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" required placeholder="至少12位，创建后请安全交付"></label>
+                <label>所属部门<select v-model="newDepartmentId"><option value="">暂不分配部门</option><option v-for="department in departments.filter(item => item.status === 'ACTIVE')" :key="department.id" :value="String(department.id)">{{ department.departmentName }}</option></select></label>
+                <p class="form-hint">新账号将以“待启用”状态创建，不会自动获得任何角色或权限。</p>
+                <div v-if="createUserError" class="detail-error" role="alert">{{ createUserError }}</div>
+                <div class="form-actions"><button type="button" class="text-button" @click="createUserOpen = false">取消</button><button class="primary-button" type="submit" :disabled="createUserLoading">{{ createUserLoading ? '正在创建…' : '创建用户' }}</button></div>
+              </form>
+            </section>
           </div>
 
           <div v-if="error" class="feedback error-feedback" role="alert">
@@ -516,6 +603,7 @@ watch(activeSection, (section) => {
               <div v-else-if="detailError" class="detail-error" role="alert">{{ detailError }}</div>
               <template v-else-if="selectedUser">
                 <div class="detail-identity"><span class="detail-avatar">{{ (selectedUser.displayName || selectedUser.username).slice(0, 1).toUpperCase() }}</span><div><strong>{{ selectedUser.displayName || '未设置姓名' }}</strong><small>{{ selectedUser.username }} · #{{ selectedUser.id }}</small></div><span class="user-status" :class="selectedUser.status.toLowerCase()">{{ statusLabel(selectedUser.status) }}</span></div>
+                <div class="profile-edit-row"><label>显示姓名<input v-model="profileName" maxlength="128" aria-label="编辑显示姓名"></label><button class="permission-action grant" type="button" :disabled="profileSaving || !profileName.trim()" @click="saveUserProfile">{{ profileSaving ? '保存中…' : '保存资料' }}</button></div>
                 <div class="detail-grid"><div><span>所属部门</span><strong>{{ selectedUser.departmentName || '未分配部门' }}</strong></div><div><span>最近登录</span><strong>{{ formatDate(selectedUser.lastLoginAt) }}</strong></div><div><span>角色</span><strong>{{ selectedUser.roleCodes.join('、') || '未分配' }}</strong></div><div><span>岗位</span><strong>{{ selectedUser.positionCodes.join('、') || '未分配' }}</strong></div></div>
 
                 <div class="assignment-section">
