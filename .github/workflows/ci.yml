@@ -161,6 +161,8 @@ jobs:
           SQL
       - name: Verify
         run: mvn --batch-mode --no-transfer-progress clean verify
+      - name: Smoke test standalone audit verifier
+        run: java -jar duno-verify-cli/target/duno-verify-cli-0.1.0.jar --help
 
   frontend:
     name: Frontend typecheck and build
