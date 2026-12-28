@@ -36,7 +36,7 @@ public class UserController {
     @PostMapping
     public ApiResponse<Long> create(@Valid @RequestBody UserCreateRequest body, HttpServletRequest request) {
         return ApiResponse.ok(management.create(body.username(), body.displayName(),
-                body.initialPassword(), body.departmentId()), traceId(request));
+                body.departmentId()), traceId(request));
     }
 
     @PatchMapping("/{userId}/profile")
@@ -47,8 +47,16 @@ public class UserController {
 
     public record UserCreateRequest(@NotBlank @jakarta.validation.constraints.Size(max = 64) String username,
             @NotBlank @jakarta.validation.constraints.Size(max = 128) String displayName,
-            @NotBlank @jakarta.validation.constraints.Size(min = 12, max = 128) String initialPassword,
             @jakarta.validation.constraints.Positive Long departmentId) { }
+
+    @PostMapping("/activate")
+    public ApiResponse<Void> activate(@Valid @RequestBody ActivationRequest body, HttpServletRequest request) {
+        management.activate(body.token(), body.newPassword());
+        return ApiResponse.ok(null, traceId(request));
+    }
+
+    public record ActivationRequest(@NotBlank String token,
+            @NotBlank @jakarta.validation.constraints.Size(min = 12, max = 128) String newPassword) { }
 
     public record UserProfileRequest(@NotBlank @jakarta.validation.constraints.Size(max = 128) String displayName) { }
 
