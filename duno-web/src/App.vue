@@ -44,7 +44,8 @@ const createUserLoading = ref(false)
 const createUserError = ref('')
 const newUsername = ref('')
 const newDisplayName = ref('')
-const newInitialPassword = ref('')
+const setupLink = ref('')
+const setupTokenCopied = ref(false)
 const newDepartmentId = ref('')
 const profileName = ref('')
 const profileSaving = ref(false)
@@ -285,7 +286,8 @@ function showCreateUser() {
   createUserError.value = ''
   newUsername.value = ''
   newDisplayName.value = ''
-  newInitialPassword.value = ''
+  setupLink.value = ''
+  setupTokenCopied.value = false
   newDepartmentId.value = ''
   if (!organizationLoaded.value) void loadOrganization()
   createUserOpen.value = true
@@ -293,8 +295,8 @@ function showCreateUser() {
 async function createUser() {
   if (createUserLoading.value) return
   createUserError.value = ''
-  if (!newUsername.value.trim() || !newDisplayName.value.trim() || newInitialPassword.value.length < 12) {
-    createUserError.value = '请填写用户名、姓名，并设置至少12位的初始密码。'
+  if (!newUsername.value.trim() || !newDisplayName.value.trim()) {
+    createUserError.value = '请填写用户名和姓名。'
     return
   }
   createUserLoading.value = true
@@ -303,12 +305,13 @@ async function createUser() {
     const response = await fetch('/api/v1/identity/users', {
       method: 'POST', credentials: 'same-origin', headers,
       body: JSON.stringify({ username: newUsername.value, displayName: newDisplayName.value,
-        initialPassword: newInitialPassword.value, departmentId: newDepartmentId.value ? Number(newDepartmentId.value) : null }),
+        departmentId: newDepartmentId.value ? Number(newDepartmentId.value) : null }),
     })
-    const body = await response.json() as ApiEnvelope<number>
-    if (!response.ok || !body.success) throw new Error(body.message || `创建用户失败（HTTP ${response.status}）`)
-    createUserOpen.value = false
-    actionMessage.value = `用户已创建（编号 #${body.data}），初始状态为待启用。`
+    const body = await response.json() as ApiEnvelope<{ userId: number; setupToken: string; expiresInHours: number }>
+    if (!response.ok || !body.success || !body.data) throw new Error(body.message || `创建用户失败（HTTP ${response.status}）`)
+    setupLink.value = `${window.location.origin}/?setup=${encodeURIComponent(body.data.setupToken)}`
+    setupTokenCopied.value = false
+    actionMessage.value = `用户已创建（编号 #${body.data.userId}），初始化链接24小时内有效，仅本次展示。`
     page.value = 0
     await loadUsers()
   } catch (cause) {
@@ -317,6 +320,16 @@ async function createUser() {
     createUserLoading.value = false
   }
 }
+async function copySetupLink() {
+  if (!setupLink.value) return
+  try {
+    await navigator.clipboard.writeText(setupLink.value)
+    setupTokenCopied.value = true
+  } catch {
+    createUserError.value = '复制失败，请检查浏览器剪贴板权限。'
+  }
+}
+
 async function saveUserProfile() {
   const user = selectedUser.value
   if (!user || profileSaving.value || !profileName.value.trim()) return
@@ -561,11 +574,11 @@ watch(activeSection, (section) => {
               <form class="user-create-form" @submit.prevent="createUser">
                 <label>登录用户名<input v-model="newUsername" maxlength="64" autocomplete="off" required placeholder="例如：zhangsan"></label>
                 <label>显示姓名<input v-model="newDisplayName" maxlength="128" required placeholder="请输入真实姓名或员工姓名"></label>
-                <label>初始密码<input v-model="newInitialPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" required placeholder="至少12位，创建后请安全交付"></label>
+                <div v-if="setupLink" class="setup-link-panel"><strong>一次性初始化链接</strong><p>请通过受控渠道交付给用户。链接24小时有效，成功设置密码后立即失效。关闭此窗口后将不再显示。</p><input :value="setupLink" readonly aria-label="一次性初始化链接"><button class="primary-button" type="button" @click="copySetupLink">{{ setupTokenCopied ? '已复制' : '复制初始化链接' }}</button></div>
                 <label>所属部门<select v-model="newDepartmentId"><option value="">暂不分配部门</option><option v-for="department in departments.filter(item => item.status === 'ACTIVE')" :key="department.id" :value="String(department.id)">{{ department.departmentName }}</option></select></label>
-                <p class="form-hint">新账号将以“待启用”状态创建，不会自动获得任何角色或权限。</p>
+                <p class="form-hint">新账号将以“待启用”状态创建，不会自动获得任何角色或权限。用户通过一次性链接自行设置密码。</p>
                 <div v-if="createUserError" class="detail-error" role="alert">{{ createUserError }}</div>
-                <div class="form-actions"><button type="button" class="text-button" @click="createUserOpen = false">取消</button><button class="primary-button" type="submit" :disabled="createUserLoading">{{ createUserLoading ? '正在创建…' : '创建用户' }}</button></div>
+                <div class="form-actions"><button type="button" class="text-button" @click="createUserOpen = false; setupLink = ''">{{ setupLink ? '关闭' : '取消' }}</button><button v-if="!setupLink" class="primary-button" type="submit" :disabled="createUserLoading">{{ createUserLoading ? '正在创建…' : '创建用户' }}</button></div>
               </form>
             </section>
           </div>
