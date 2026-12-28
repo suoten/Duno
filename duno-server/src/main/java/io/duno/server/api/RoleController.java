@@ -30,6 +30,13 @@ public class RoleController {
         return ApiResponse.ok(queries.listRoles(), traceId(request));
     }
 
+    @GetMapping("/{roleCode}")
+    public ApiResponse<RoleQueryService.RoleDetail> detail(
+            @PathVariable @NotBlank @Size(max = 64) String roleCode,
+            HttpServletRequest request) {
+        return ApiResponse.ok(queries.getRole(roleCode), traceId(request));
+    }
+
     @PutMapping("/{roleCode}/permissions/{permissionCode}")
     public ResponseEntity<ApiResponse<Map<String, Boolean>>> grant(
             @PathVariable @NotBlank @Size(max = 64) String roleCode,
