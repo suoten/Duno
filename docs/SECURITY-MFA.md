@@ -47,7 +47,7 @@ Set `DUNO_MFA_ENCRYPTION_KEY` to Base64 encoding of exactly 32 cryptographically
 
 ## Outstanding work
 
-- Recovery-code rotation and lost-authenticator recovery UI/API.
+- Administrator-assisted recovery and support procedures for users with no remaining factor.
 - QR-code rendering and a polished first-time enrollment experience.
 - Browser end-to-end tests for normal login, MFA login, enrollment, activation, lockout, recovery, and session expiry.
 - Production key management, operational monitoring, backup/restore validation, and a full authorization/security review.
