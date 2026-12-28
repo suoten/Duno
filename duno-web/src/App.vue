@@ -1844,7 +1844,8 @@ watch(securityTab, (tab) => {
                   <span>发布版本 {{ record.fromRelease }} · {{ record.integrityVerified ? '摘要校验通过' : '完整性异常' }}</span>
                   <small>SHA-256：{{ record.planSha256.slice(0, 20) }}…</small>
                   <template v-if="modelMigrationApprovals.find(item => item.migrationRecordId === record.id)">
-                    <span>{{ modelMigrationApprovals.find(item => item.migrationRecordId === record.id)?.decision === 'APPROVED' ? '已批准' : '已拒绝' }} · {{ modelMigrationApprovals.find(item => item.migrationRecordId === record.id)?.valid ? '校验有效' : '已过期或完整性异常' }}</span>
+                    <span v-if="modelMigrationApprovals.find(item => item.migrationRecordId === record.id)?.decision === 'REJECTED'">已拒绝</span>
+                    <span v-else>{{ modelMigrationApprovals.find(item => item.migrationRecordId === record.id)?.valid ? '批准有效' : '批准已失效（版本变化、过期或完整性异常）' }}</span>
                   </template>
                   <div v-else class="model-preview-actions">
                     <button class="secondary-button" type="button" :disabled="modelMigrationDecisionBusy !== null || !record.integrityVerified" @click="decideModelMigration(record.id, 'approve')">{{ modelMigrationDecisionBusy === record.id ? '提交中…' : '批准（24小时）' }}</button>

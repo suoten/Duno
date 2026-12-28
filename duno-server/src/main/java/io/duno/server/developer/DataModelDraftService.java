@@ -321,7 +321,7 @@ public class DataModelDraftService {
         audit(actor, candidate.modelId(), approved
                 ? "DATA_MODEL_MIGRATION_PLAN_APPROVED" : "DATA_MODEL_MIGRATION_PLAN_REJECTED");
         return new MigrationApproval(id, recordId, candidate.modelId(), candidate.planSha256(),
-                candidate.decision(), actor, Instant.now(), expiry, normalizedNote, true);
+                candidate.decision(), actor, Instant.now(), expiry, normalizedNote, approved);
     }
 
     @Transactional(readOnly = true)
@@ -331,16 +331,24 @@ public class DataModelDraftService {
         return jdbc.query("""
                 SELECT a.id, a.migration_record_id, r.model_id, a.plan_sha256,
                        a.decision, a.decided_by, a.decided_at, a.expires_at,
-                       a.decision_note, r.plan_snapshot::text AS plan_snapshot
+                       a.decision_note, r.plan_snapshot::text AS plan_snapshot,
+                       r.target_draft_version, r.from_release,
+                       m.status AS model_status, m.version AS model_version,
+                       m.published_version
                   FROM duno_data_model_migration_approval a
                   JOIN duno_data_model_migration_record r ON r.id = a.migration_record_id
+                  JOIN duno_data_model m ON m.id = r.model_id
                  WHERE r.model_id = ? ORDER BY a.decided_at DESC, a.id DESC
                 """, (rs, rowNum) -> {
                     String digest = rs.getString("plan_sha256");
                     String snapshot = rs.getString("plan_snapshot");
                     java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
-                    boolean valid = verifyMigrationPlanSnapshot(snapshot, digest)
-                            && (expiry == null || expiry.toInstant().isAfter(Instant.now()));
+                    boolean valid = isMigrationApprovalUsable(
+                            rs.getString("decision"), snapshot, digest,
+                            expiry == null ? null : expiry.toInstant(),
+                            rs.getString("model_status"), rs.getInt("model_version"),
+                            rs.getInt("target_draft_version"), rs.getInt("published_version"),
+                            rs.getInt("from_release"), Instant.now());
                     return new MigrationApproval(rs.getLong("id"), rs.getLong("migration_record_id"),
                             rs.getLong("model_id"), digest, rs.getString("decision"),
                             rs.getLong("decided_by"), rs.getTimestamp("decided_at").toInstant(),
@@ -680,6 +688,18 @@ public class DataModelDraftService {
     }
 
     public enum FieldType { STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, DATETIME }
+
+    static boolean isMigrationApprovalUsable(String decision, String snapshot, String digest,
+                                              Instant expiry, String modelStatus, int modelVersion,
+                                              int targetDraftVersion, int publishedVersion,
+                                              int fromRelease, Instant now) {
+        return "APPROVED".equals(decision)
+                && verifyMigrationPlanSnapshot(snapshot, digest)
+                && "DRAFT".equals(modelStatus)
+                && modelVersion == targetDraftVersion
+                && publishedVersion == fromRelease
+                && expiry != null && expiry.isAfter(now);
+    }
 
     public record ModelSummary(long id, String modelCode, String modelName, String description,
                                String status, int version, int fieldCount, java.time.Instant updatedAt) { }

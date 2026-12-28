@@ -199,6 +199,31 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationApprovalIsUsableOnlyWhileApprovedSnapshotAndDraftRemainCurrent() throws Exception {
+        String snapshot = "{\"tableName\":\"duno_biz_customer_profile_12345678\",\"fromRelease\":2}";
+        String digest = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(snapshot.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var now = java.time.Instant.parse("2026-12-28T08:00:00Z");
+        var expiry = now.plusSeconds(60);
+
+        assertTrue(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot, digest, expiry, "DRAFT", 4, 4, 2, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "REJECTED", snapshot, digest, null, "DRAFT", 4, 4, 2, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot, digest, now, "DRAFT", 4, 4, 2, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot, digest, expiry, "ARCHIVED", 4, 4, 2, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot, digest, expiry, "DRAFT", 5, 4, 2, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot, digest, expiry, "DRAFT", 4, 4, 3, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot + " ", digest, expiry, "DRAFT", 4, 4, 2, 2, now));
+    }
+
+    @Test
     void migrationRecordDigestDetectsSnapshotTampering() throws Exception {
         String snapshot = "{\"tableName\":\"duno_biz_customer_profile_12345678\",\"fromRelease\":2}";
         String digest = java.util.HexFormat.of().formatHex(
