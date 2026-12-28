@@ -43,6 +43,68 @@ class MfaLoginCompletionServiceTest {
         verify(sessions, never()).clear(request);
     }
 
+
+    @Test
+    void validFactorReloadsRolesAndPromotesToFullAuthentication() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        HttpSession session = mock(HttpSession.class);
+        jakarta.servlet.ServletContext servletContext = mock(jakarta.servlet.ServletContext.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(request.getServletContext()).thenReturn(servletContext);
+        when(servletContext.getSessionTimeout()).thenReturn(30);
+        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
+        when(challenges.verify(73L, "123456")).thenReturn(true);
+        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
+                .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
+                    org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    if (sql.contains("SELECT id, username")) {
+                        when(rs.getLong("id")).thenReturn(73L);
+                        when(rs.getString("username")).thenReturn("alice");
+                    } else {
+                        when(rs.getString("role_code")).thenReturn("ADMIN");
+                    }
+                    return java.util.List.of(mapper.mapRow(rs, 0));
+                });
+
+        assertTrue(service.complete(request, response, "123456"));
+
+        org.springframework.security.core.Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+        assertNotNull(authentication);
+        assertTrue(authentication.isAuthenticated());
+        assertTrue(authentication.getAuthorities().stream()
+                .anyMatch(authority -> authority.getAuthority().equals(
+                        DunoUserDetailsService.MFA_COMPLETE_AUTHORITY)));
+        assertTrue(authentication.getAuthorities().stream()
+                .anyMatch(authority -> authority.getAuthority().equals("ROLE_ADMIN")));
+        verify(request).changeSessionId();
+        verify(session).removeAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
+        verify(session).setMaxInactiveInterval(1800);
+        verify(repository).saveContext(any(), eq(request), eq(response));
+        verify(jdbc).update(contains("last_login_at"), eq(73L));
+    }
+
+    @Test
+    void accountThatBecomesIneligibleClearsChallengeWithoutVerifyingFactor() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(0);
+
+        assertFalse(service.complete(request, response, "123456"));
+
+        verify(sessions).clear(request);
+        verifyNoInteractions(challenges);
+        verify(repository, never()).saveContext(any(), any(), any());
+        verify(request, never()).changeSessionId();
+    }
+
     @Test
     void requiresExistingRestrictedChallengeBeforeVerifyingFactor() {
         HttpServletRequest request = mock(HttpServletRequest.class);
