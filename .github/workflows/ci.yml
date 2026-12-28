@@ -98,6 +98,18 @@ jobs:
           test "$permission_count" -eq 13
           test "$grant_count" -eq 13
           test "$position_table" = "t"
+      - name: Verify single-use MFA login challenge schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          challenge_table=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT to_regclass('public.duno_mfa_login_challenge') IS NOT NULL")
+          completed_column=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'duno_mfa_login_challenge' AND column_name = 'completed_at')")
+          expiry_index=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'duno_mfa_login_challenge' AND indexname = 'idx_duno_mfa_login_challenge_expiry')")
+          test "$challenge_table" = "t"
+          test "$completed_column" = "t"
+          test "$expiry_index" = "t"
+
       - name: Verify security-admin permission guard
         env:
           PGPASSWORD: duno_ci_only

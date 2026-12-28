@@ -45,8 +45,18 @@ class MfaChallengeSessionServiceTest {
         assertNotNull(session);
         assertEquals(300, session.getMaxInactiveInterval());
         assertEquals(42L, service.requireChallengeUserId(request));
+        org.mockito.ArgumentCaptor<java.util.UUID> challengeId =
+                org.mockito.ArgumentCaptor.forClass(java.util.UUID.class);
+        org.mockito.ArgumentCaptor<java.sql.Timestamp> expiresAt =
+                org.mockito.ArgumentCaptor.forClass(java.sql.Timestamp.class);
+        verify(jdbc).update(contains("DELETE FROM duno_mfa_login_challenge"));
         verify(jdbc).update(contains("INSERT INTO duno_mfa_login_challenge"),
-                any(java.util.UUID.class), eq(42L), any(java.sql.Timestamp.class));
+                challengeId.capture(), eq(42L), expiresAt.capture());
+        var principal = (MfaChallengeSessionService.ChallengePrincipal)
+                session.getAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
+        assertEquals(challengeId.getValue().toString(), principal.challengeId());
+        assertEquals(expiresAt.getValue().getTime(), principal.expiresAtEpochMillis());
+        assertTrue(expiresAt.getValue().toInstant().isAfter(java.time.Instant.now()));
         assertEquals(1, SecurityContextHolder.getContext().getAuthentication().getAuthorities().size());
         assertTrue(SecurityContextHolder.getContext().getAuthentication().getAuthorities()
                 .stream().anyMatch(authority -> authority.getAuthority().equals("MFA_CHALLENGE")));
@@ -54,6 +64,22 @@ class MfaChallengeSessionServiceTest {
         assertInstanceOf(SecurityContext.class, persisted);
         assertEquals("MFA_CHALLENGE", ((SecurityContext) persisted).getAuthentication()
                 .getAuthorities().iterator().next().getAuthority());
+    }
+
+    @Test
+    void failedChallengePersistenceDoesNotDestroyExistingSession() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpSession previous = (MockHttpSession) request.getSession(true);
+        when(jdbc.update(contains("INSERT INTO duno_mfa_login_challenge"),
+                any(java.util.UUID.class), eq(42L), any(java.sql.Timestamp.class))).thenReturn(0);
+
+        assertThrows(IllegalStateException.class,
+                () -> service.begin(request, new MockHttpServletResponse(), 42L, "alice"));
+
+        assertFalse(previous.isInvalid());
+        assertSame(previous, request.getSession(false));
+        verify(jdbc).update(contains("INSERT INTO duno_mfa_login_challenge"),
+                any(java.util.UUID.class), eq(42L), any(java.sql.Timestamp.class));
     }
 
     @Test
