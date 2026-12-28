@@ -17,6 +17,15 @@ public class UserController {
         this.queries = queries;
     }
 
+    @GetMapping("/{userId}")
+    public ApiResponse<UserQueryService.UserSummary> get(
+            @org.springframework.web.bind.annotation.PathVariable long userId,
+            HttpServletRequest request) {
+        Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
+        String traceId = value instanceof String id ? id : "unknown";
+        return ApiResponse.ok(queries.getUser(userId), traceId);
+    }
+
     @GetMapping
     public ApiResponse<UserQueryService.UserPage> search(
             @RequestParam(required = false) String keyword,
