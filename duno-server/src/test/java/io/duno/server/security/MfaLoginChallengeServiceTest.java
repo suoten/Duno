@@ -63,7 +63,7 @@ class MfaLoginChallengeServiceTest {
 
         verify(recovery).consume(9L, "A".repeat(32));
         verify(replay, never()).consumeStep(anyLong(), anyLong());
-        verify(attempts).recordSuccess(9L);
+        verify(attempts, never()).recordSuccess(anyLong());
         verify(jdbc).update(contains("MFA_FACTOR_VERIFIED"), eq(9L), eq(9L), eq("RECOVERY_CODE"));
         verify(jdbc, never()).update(contains("last_login_at"), anyLong());
     }
