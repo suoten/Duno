@@ -2,6 +2,8 @@ package io.duno.server.security;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.sql.Timestamp;
 import org.springframework.jdbc.core.RowMapper;
 
 import java.time.Clock;
