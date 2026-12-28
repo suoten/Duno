@@ -7,8 +7,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Map;
-
 /**
  * Manages grants on ordinary roles only. The actor is always resolved from the
  * authenticated server-side principal; callers cannot supply an actor identifier.
