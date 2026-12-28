@@ -186,6 +186,43 @@ jobs:
           END $model_constraints$;
           SQL
 
+      - name: Verify immutable developer model release schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $model_release$
+          DECLARE
+            model_id BIGINT;
+            release_id BIGINT;
+          BEGIN
+            INSERT INTO duno_data_model (model_code, model_name, published_version)
+            VALUES ('ci_release', 'CI release', 1)
+            RETURNING id INTO model_id;
+            INSERT INTO duno_data_model_release
+                (model_id, release_number, source_model_version, table_name,
+                 sql_sha256, snapshot, released_by)
+            SELECT model_id, 1, 1, 'duno_biz_ci_release_12345678',
+                   repeat('a', 64), '{"sql":"CREATE TABLE"}'::jsonb, u.id
+              FROM duno_user u ORDER BY u.id LIMIT 1
+            RETURNING id INTO release_id;
+            IF release_id IS NULL THEN
+              RAISE EXCEPTION 'Expected model release row';
+            END IF;
+            BEGIN
+              UPDATE duno_data_model_release SET snapshot = '{}'::jsonb WHERE id = release_id;
+              RAISE EXCEPTION 'Expected release UPDATE to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+            BEGIN
+              DELETE FROM duno_data_model_release WHERE id = release_id;
+              RAISE EXCEPTION 'Expected release DELETE to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+          END $model_release$;
+          SQL
+
       - name: Verify single-use MFA login challenge schema
         env:
           PGPASSWORD: duno_ci_only

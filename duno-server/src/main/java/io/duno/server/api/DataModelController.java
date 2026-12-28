@@ -44,6 +44,19 @@ public class DataModelController {
         return ApiResponse.ok(id, traceId(request));
     }
 
+    @GetMapping("/{modelId}/releases")
+    public ApiResponse<List<DataModelDraftService.ModelRelease>> releases(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.listReleases(modelId), traceId(request));
+    }
+
+    @PostMapping("/{modelId}/releases")
+    public ApiResponse<DataModelDraftService.ModelRelease> publish(
+            @PathVariable long modelId, @Valid @RequestBody PublishRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.publish(modelId, body.expectedVersion()), traceId(request));
+    }
+
     @GetMapping("/{modelId}/preview")
     public ApiResponse<DataModelDraftService.ModelSqlPreview> preview(
             @PathVariable long modelId, HttpServletRequest request) {
@@ -67,6 +80,8 @@ public class DataModelController {
         Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
         return value instanceof String id ? id : "unknown";
     }
+
+    public record PublishRequest(@Min(1) int expectedVersion) { }
 
     public record ModelDraftRequest(
             @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{1,62}") String modelCode,

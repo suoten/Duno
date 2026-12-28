@@ -2,7 +2,7 @@
 
 ## Scope in this release
 
-The developer workspace stores data-model metadata only. It supports model draft creation, listing, detail retrieval, draft updates, and archival. It does not create physical business tables, execute user-authored SQL, generate CRUD endpoints, or generate application source code. A read-only SQL preview is available for saved drafts; it never executes the generated statement.
+The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Publishing records the exact model definition, generated SQL and SHA-256 digest; it does not create physical business tables, execute user-authored SQL, generate CRUD endpoints, or generate application source code.
 
 ## API
 
@@ -13,6 +13,8 @@ All endpoints require an authenticated session and check a database-backed permi
 | GET | /api/v1/developer/models | developer.model.read | List model drafts |
 | GET | /api/v1/developer/models/{id} | developer.model.read | Read model and fields |
 | GET | /api/v1/developer/models/{id}/preview | developer.model.read | Generate a read-only PostgreSQL CREATE TABLE preview |
+| GET | /api/v1/developer/models/{id}/releases | developer.model.read | List immutable published schema snapshots |
+| POST | /api/v1/developer/models/{id}/releases | developer.model.manage | Publish a versioned schema snapshot (expectedVersion required) |
 | POST | /api/v1/developer/models | developer.model.manage | Create a draft |
 | PUT | /api/v1/developer/models/{id} | developer.model.manage | Replace draft metadata and fields |
 | DELETE | /api/v1/developer/models/{id} | developer.model.manage | Archive a draft (not physical deletion) |
@@ -33,6 +35,10 @@ The initial sys_admin role receives read and manage permissions through Flyway m
 ## SQL preview
 
 The preview maps the supported metadata types to PostgreSQL types and generates a deterministic physical table name with a short SHA-256 suffix to stay within PostgreSQL's 63-character identifier limit. Only validated model and field identifiers are interpolated into the preview. The preview is informational and is never sent to a database execution API.
+
+## Versioned releases
+
+Publishing locks the draft row, verifies the editor's expected version, and stores an immutable JSONB snapshot containing the field contract and generated DDL. Each release records the source draft version, deterministic physical table name, SHA-256 digest and actor. Release rows reject UPDATE and DELETE at the database layer. Publishing increments the model version and published release number atomically. This is a metadata release only: it does not execute DDL or provision a physical table.
 
 ## Safety boundary
 

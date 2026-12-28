@@ -59,6 +59,10 @@ public class DataModelDraftService {
     @Transactional(readOnly = true)
     public ModelDetail get(long modelId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        return findDetail(modelId);
+    }
+
+    private ModelDetail findDetail(long modelId) {
         if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
         ModelSummary model = findSummary(modelId);
         List<FieldDefinition> fields = jdbc.query("""
@@ -71,6 +75,91 @@ public class DataModelDraftService {
                 rs.getBoolean("required"), rs.getBoolean("unique_value"),
                 (Integer) rs.getObject("length_limit"), rs.getInt("sort_order")), modelId);
         return new ModelDetail(model, fields);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ModelRelease> listReleases(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        findSummary(modelId);
+        return jdbc.query("""
+                SELECT release_number, source_model_version, table_name, sql_sha256,
+                       snapshot::text AS snapshot, released_at
+                  FROM duno_data_model_release
+                 WHERE model_id = ?
+                 ORDER BY release_number DESC
+                """, (rs, rowNum) -> new ModelRelease(
+                rs.getInt("release_number"), rs.getInt("source_model_version"),
+                rs.getString("table_name"), rs.getString("sql_sha256"),
+                rs.getString("snapshot"), rs.getTimestamp("released_at").toInstant()), modelId);
+    }
+
+    @Transactional
+    public ModelRelease publish(long modelId, int expectedVersion) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (modelId < 1 || expectedVersion < 1) {
+            throw new IllegalArgumentException("模型ID和版本必须大于0");
+        }
+        long actor = actorId();
+        String status = lockStatus(modelId);
+        if (!"DRAFT".equals(status)) {
+            throw new IdentityAccessDeniedException("只有草稿状态的数据模型可以发布");
+        }
+        Integer currentVersion = jdbc.queryForObject(
+                "SELECT version FROM duno_data_model WHERE id = ?", Integer.class, modelId);
+        if (currentVersion == null || currentVersion != expectedVersion) {
+            throw new DataModelVersionConflictException();
+        }
+        ModelDetail detail = findDetail(modelId);
+        String sql = renderCreateTableSql(detail.model(), detail.fields());
+        String tableName = physicalTableName(detail.model().modelCode());
+        String digest = sha256(sql);
+        Integer previousRelease = jdbc.queryForObject(
+                "SELECT published_version FROM duno_data_model WHERE id = ?", Integer.class, modelId);
+        int releaseNumber = (previousRelease == null ? 0 : previousRelease) + 1;
+        ModelRelease release = jdbc.queryForObject("""
+                INSERT INTO duno_data_model_release
+                    (model_id, release_number, source_model_version, table_name,
+                     sql_sha256, snapshot, released_by)
+                VALUES (?, ?, ?, ?, ?, jsonb_build_object(
+                    'modelCode', ?, 'modelName', ?, 'description', ?, 'tableName', ?, 'sql', ?,
+                    'fields', COALESCE((
+                        SELECT jsonb_agg(jsonb_build_object(
+                            'fieldCode', field_code, 'fieldName', field_name,
+                            'fieldType', field_type, 'required', required,
+                            'uniqueValue', unique_value, 'lengthLimit', length_limit,
+                            'sortOrder', sort_order
+                        ) ORDER BY sort_order, id)
+                        FROM duno_data_model_field WHERE model_id = ?
+                    ), '[]'::jsonb)
+                ), ?)
+                RETURNING release_number, source_model_version, table_name, sql_sha256,
+                          snapshot::text AS snapshot, released_at
+                """, (rs, rowNum) -> new ModelRelease(
+                rs.getInt("release_number"), rs.getInt("source_model_version"),
+                rs.getString("table_name"), rs.getString("sql_sha256"),
+                rs.getString("snapshot"), rs.getTimestamp("released_at").toInstant()),
+                modelId, releaseNumber, currentVersion, tableName, digest,
+                detail.model().modelCode(), detail.model().modelName(), detail.model().description(),
+                tableName, sql, modelId, actor);
+        int changed = jdbc.update("""
+                UPDATE duno_data_model
+                   SET published_version = ?, version = version + 1,
+                       updated_by = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND status = 'DRAFT' AND version = ?
+                """, releaseNumber, actor, modelId, expectedVersion);
+        if (changed != 1) throw new DataModelVersionConflictException();
+        audit(actor, modelId, "DATA_MODEL_RELEASE_PUBLISHED");
+        return release;
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 不可用", impossible);
+        }
     }
 
     @Transactional
@@ -321,6 +410,8 @@ public class DataModelDraftService {
                                String status, int version, int fieldCount, java.time.Instant updatedAt) { }
     public record ModelDetail(ModelSummary model, List<FieldDefinition> fields) { }
     public record ModelSqlPreview(String tableName, String sql, List<String> notes) { }
+    public record ModelRelease(int releaseNumber, int sourceModelVersion, String tableName,
+                               String sqlSha256, String snapshot, java.time.Instant releasedAt) { }
     public record FieldDefinition(String fieldCode, String fieldName, String fieldType,
                                   boolean required, boolean uniqueValue, Integer lengthLimit, int sortOrder) { }
 }

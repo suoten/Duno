@@ -92,6 +92,36 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void publishingRejectsStaleDraftVersionBeforeWritingARelease() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("model_admin", "n/a",
+                        List.of(new SimpleGrantedAuthority("MFA_COMPLETE"))));
+        when(jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                Long.class, "model_admin")).thenReturn(9L);
+        when(jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                String.class, 4L)).thenReturn("DRAFT");
+        when(jdbc.queryForObject("SELECT version FROM duno_data_model WHERE id = ?",
+                Integer.class, 4L)).thenReturn(5);
+
+        assertThrows(DataModelVersionConflictException.class, () -> service.publish(4L, 4));
+        verify(jdbc, never()).update(contains("UPDATE duno_data_model"), any(Object[].class));
+    }
+
+    @Test
+    void publishingArchivedDraftIsRejectedBeforeReleaseCreation() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("model_admin", "n/a",
+                        List.of(new SimpleGrantedAuthority("MFA_COMPLETE"))));
+        when(jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                Long.class, "model_admin")).thenReturn(9L);
+        when(jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                String.class, 4L)).thenReturn("ARCHIVED");
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.publish(4L, 4));
+        verify(jdbc, never()).update(contains("UPDATE duno_data_model"), any(Object[].class));
+    }
+
+    @Test
     void rendersDeterministicSafeCreateTablePreviewWithoutExecutingDdl() {
         var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
                 "客户档案", "", "DRAFT", 1, 2, java.time.Instant.EPOCH);
