@@ -1,18 +1,19 @@
 package io.duno.server.security;
 
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
 
 class MfaChallengeSessionServiceTest {
-    private final MfaChallengeSessionService service = new MfaChallengeSessionService();
+    private final MfaChallengeSessionService service =
+            new MfaChallengeSessionService(new HttpSessionSecurityContextRepository());
 
     @AfterEach
     void clearSecurityContext() {
@@ -20,11 +21,12 @@ class MfaChallengeSessionServiceTest {
     }
 
     @Test
-    void beginInvalidatesPreviousSessionAndCreatesChallengeOnlyAuthentication() {
+    void beginInvalidatesPreviousSessionAndPersistsChallengeOnlyAuthentication() {
         MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse response = new MockHttpServletResponse();
         HttpSession previous = request.getSession(true);
 
-        service.begin(request, 42L, "alice");
+        service.begin(request, response, 42L, "alice");
 
         assertThrows(IllegalStateException.class, previous::getId);
         HttpSession session = request.getSession(false);
@@ -34,6 +36,10 @@ class MfaChallengeSessionServiceTest {
         assertEquals(1, SecurityContextHolder.getContext().getAuthentication().getAuthorities().size());
         assertTrue(SecurityContextHolder.getContext().getAuthentication().getAuthorities()
                 .stream().anyMatch(authority -> authority.getAuthority().equals("MFA_CHALLENGE")));
+        Object persisted = session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        assertInstanceOf(SecurityContext.class, persisted);
+        assertEquals("MFA_CHALLENGE", ((SecurityContext) persisted).getAuthentication()
+                .getAuthorities().iterator().next().getAuthority());
     }
 
     @Test
@@ -45,7 +51,7 @@ class MfaChallengeSessionServiceTest {
     @Test
     void rejectsSessionWithoutMatchingChallengePrincipal() {
         MockHttpServletRequest request = new MockHttpServletRequest();
-        service.begin(request, 42L, "alice");
+        service.begin(request, new MockHttpServletResponse(), 42L, "alice");
         request.getSession(false).removeAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
 
         assertThrows(MfaChallengeRequiredException.class, () -> service.requireChallengeUserId(request));
@@ -56,7 +62,7 @@ class MfaChallengeSessionServiceTest {
     @Test
     void rejectsExpiredChallengeAndInvalidatesSession() {
         MockHttpServletRequest request = new MockHttpServletRequest();
-        service.begin(request, 42L, "alice");
+        service.begin(request, new MockHttpServletResponse(), 42L, "alice");
         var principal = (MfaChallengeSessionService.ChallengePrincipal)
                 request.getSession(false).getAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
         var expired = new MfaChallengeSessionService.ChallengePrincipal(
@@ -70,7 +76,7 @@ class MfaChallengeSessionServiceTest {
     @Test
     void clearInvalidatesSessionAndSecurityContext() {
         MockHttpServletRequest request = new MockHttpServletRequest();
-        service.begin(request, 42L, "alice");
+        service.begin(request, new MockHttpServletResponse(), 42L, "alice");
         HttpSession session = request.getSession(false);
 
         service.clear(request);
@@ -82,7 +88,8 @@ class MfaChallengeSessionServiceTest {
     @Test
     void rejectsInvalidAccountBeforeCreatingSession() {
         MockHttpServletRequest request = new MockHttpServletRequest();
-        assertThrows(IllegalArgumentException.class, () -> service.begin(request, 0L, "alice"));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.begin(request, new MockHttpServletResponse(), 0L, "alice"));
         assertNull(request.getSession(false));
     }
 }

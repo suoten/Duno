@@ -1,12 +1,14 @@
 package io.duno.server.security;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.stereotype.Service;
 
 import java.io.Serializable;
@@ -16,7 +18,7 @@ import java.util.UUID;
 
 /**
  * Establishes a short-lived, server-side MFA-only authentication state.
- * It never accepts a user ID from request parameters and never grants business roles.
+ * The context is explicitly saved so the challenge survives the next HTTP request.
  */
 @Service
 public class MfaChallengeSessionService {
@@ -24,7 +26,13 @@ public class MfaChallengeSessionService {
     public static final String AUTHORITY = "MFA_CHALLENGE";
     private static final int CHALLENGE_TTL_SECONDS = 5 * 60;
 
-    public void begin(HttpServletRequest request, long userId, String username) {
+    private final SecurityContextRepository contextRepository;
+
+    public MfaChallengeSessionService(SecurityContextRepository contextRepository) {
+        this.contextRepository = contextRepository;
+    }
+
+    public void begin(HttpServletRequest request, HttpServletResponse response, long userId, String username) {
         if (userId < 1 || username == null || username.isBlank()) {
             throw new IllegalArgumentException("A valid MFA account is required");
         }
@@ -46,6 +54,8 @@ public class MfaChallengeSessionService {
         context.setAuthentication(new UsernamePasswordAuthenticationToken(
                 principal, null, List.of(new SimpleGrantedAuthority(AUTHORITY))));
         SecurityContextHolder.setContext(context);
+        // Persist using the same repository configured on the Spring Security filter chain.
+        contextRepository.saveContext(context, request, response);
     }
 
     /**
