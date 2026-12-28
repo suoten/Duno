@@ -1,5 +1,6 @@
 package io.duno.server.security;
 
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,12 +30,15 @@ public class MfaRecoveryCodeService {
     @Transactional
     public List<String> rotate(long userId) {
         requireUserId(userId);
-        Integer eligible = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM duno_user
-                 WHERE id = ? AND status = 'ACTIVE'
-                   AND mfa_enabled = TRUE AND mfa_confirmed_at IS NOT NULL
-                """, Integer.class, userId);
-        if (eligible == null || eligible != 1) {
+        try {
+            // Serialize rotations per account, otherwise concurrent rotations could leave two live sets.
+            jdbc.queryForObject("""
+                    SELECT id FROM duno_user
+                     WHERE id = ? AND status = 'ACTIVE'
+                       AND mfa_enabled = TRUE AND mfa_confirmed_at IS NOT NULL
+                     FOR UPDATE
+                    """, Long.class, userId);
+        } catch (EmptyResultDataAccessException unavailable) {
             throw new IllegalStateException("MFA must be enabled and confirmed before recovery codes can be issued");
         }
 
@@ -55,6 +59,10 @@ public class MfaRecoveryCodeService {
                     """, userId, hash(code));
             codes.add(code);
         }
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, subject_user_id, detail_json)
+                VALUES ('MFA_RECOVERY_CODES_ROTATED', ?, jsonb_build_object('codeCount', ?))
+                """, userId, CODE_COUNT);
         return List.copyOf(codes);
     }
 
@@ -65,12 +73,20 @@ public class MfaRecoveryCodeService {
         if (code == null || code.length() != 32 || !code.matches("[A-Za-z0-9_-]{32}")) {
             return false;
         }
-        return jdbc.update("""
+        int changed = jdbc.update("""
                 UPDATE duno_mfa_recovery_code
                    SET used_at = CURRENT_TIMESTAMP
                  WHERE user_id = ? AND code_hash = ?
                    AND used_at IS NULL AND revoked_at IS NULL
-                """, userId, hash(code)) == 1;
+                """, userId, hash(code));
+        if (changed == 1) {
+            jdbc.update("""
+                    INSERT INTO duno_security_event (event_type, subject_user_id, detail_json)
+                    VALUES ('MFA_RECOVERY_CODE_USED', ?, '{}'::jsonb)
+                    """, userId);
+            return true;
+        }
+        return false;
     }
 
     private static void requireUserId(long userId) {
