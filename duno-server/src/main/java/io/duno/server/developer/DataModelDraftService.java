@@ -381,9 +381,6 @@ public class DataModelDraftService {
                     String approvalHash = rs.getString("approval_hash");
                     java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
                     Instant expiresAt = expiry == null ? null : expiry.toInstant();
-                    boolean approvalValid = "APPROVED".equals(decision)
-                            && digest.equals(approvalHash)
-                            && integrity && expiresAt != null && expiresAt.isAfter(now);
                     String status = rs.getString("model_status");
                     int version = rs.getInt("model_version");
                     int targetVersion = rs.getInt("target_draft_version");
@@ -391,6 +388,11 @@ public class DataModelDraftService {
                     int fromRelease = rs.getInt("from_release");
                     boolean draftCurrent = "DRAFT".equals(status)
                             && version == targetVersion && publishedVersion == fromRelease;
+                    boolean approvalValid = isMigrationApprovalUsable(
+                            decision, rs.getString("plan_snapshot),
+                            digest, expiresAt, status, version, targetVersion,
+                            publishedVersion, fromRelease, now)
+                            && digest.equals(approvalHash);
                     List<String> blockers = new ArrayList<>();
                     if (!integrity) blockers.add("迁移计划快照摘要校验失败");
                     if (!"APPROVED".equals(decision)) {
