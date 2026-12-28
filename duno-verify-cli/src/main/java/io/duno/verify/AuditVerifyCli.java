@@ -23,6 +23,10 @@ public final class AuditVerifyCli {
     }
 
     static int run(String[] args) {
+        if (args.length == 1 && "--help".equals(args[0])) {
+            usage();
+            return 0;
+        }
         String url = option(args, "--url");
         if (url == null || !url.startsWith("jdbc:postgresql:")) {
             usage("必须提供 PostgreSQL JDBC URL：--url jdbc:postgresql://host:5432/database");
@@ -125,6 +129,12 @@ public final class AuditVerifyCli {
 
     private static void usage(String error) {
         System.err.println(error);
-        System.err.println("用法：java -jar duno-verify-cli.jar --url jdbc:postgresql://HOST:5432/DB");
+        usage();
+    }
+
+    private static void usage() {
+        System.out.println("Duno 独立审计链核验工具");
+        System.out.println("用法：java -jar duno-verify-cli.jar --url jdbc:postgresql://HOST:5432/DB");
+        System.out.println("凭据通过 DUNO_DB_USER 与 DUNO_DB_PASSWORD 环境变量提供。");
     }
 }
