@@ -383,8 +383,9 @@ public class DataModelDraftService {
         if (existing != null) return existing;
         MigrationTaskCandidate candidate = jdbc.query("""
                 SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
-                       r.target_draft_version, r.from_release,
+                       r.target_draft_version, r.from_release, r.recorded_by,
                        a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       a.decided_by AS approval_decided_by,
                        m.status AS model_status, m.version AS model_version,
                        m.published_version
                   FROM duno_data_model_migration_record r
@@ -529,8 +530,12 @@ public class DataModelDraftService {
                     int targetVersion = rs.getInt("target_draft_version");
                     int publishedVersion = rs.getInt("published_version");
                     int fromRelease = rs.getInt("from_release");
+                    long approvalDecider = rs.getLong("approval_decided_by");
+                    boolean approvalIndependent = !rs.wasNull()
+                            && approvalDecider != rs.getLong("recorded_by");
                     boolean approvalValid = recordDigest != null
                             && recordDigest.equals(rs.getString("approval_hash"))
+                            && approvalIndependent
                             && isMigrationApprovalUsable(rs.getString("decision"), snapshot,
                                     recordDigest, expiresAt, rs.getString("model_status"),
                                     modelVersion, targetVersion, publishedVersion,
@@ -540,11 +545,11 @@ public class DataModelDraftService {
                     String status = rs.getString("task_status");
                     boolean executionEnabled = rs.getBoolean("execution_enabled");
                     List<String> blockers = migrationTaskInspectionBlockers(
-                            integrity, approvalValid, draftCurrent, status, executionEnabled);
+                            integrity, approvalValid, approvalIndependent, draftCurrent, status, executionEnabled);
                     return new MigrationTaskInspection(rs.getLong("id"),
                             rs.getLong("migration_record_id"), rs.getLong("model_id"),
-                            taskDigest, status, integrity, approvalValid, draftCurrent,
-                            executionEnabled, false, blockers);
+                            taskDigest, status, integrity, approvalValid, approvalIndependent, draftCurrent,
+                            executionEnabled, false, expiresAt, blockers);
                 }, taskId);
     }
 
@@ -959,12 +964,14 @@ public class DataModelDraftService {
 
     static List<String> migrationTaskInspectionBlockers(boolean integrityVerified,
                                                            boolean approvalValid,
+                                                           boolean approvalIndependent,
                                                            boolean draftCurrent,
                                                            String status,
                                                            boolean executionEnabled) {
         List<String> blockers = new ArrayList<>();
         if (!integrityVerified) blockers.add("迁移任务与原始计划快照摘要不一致");
         if (!approvalValid) blockers.add("迁移审批不存在、已失效或已过期");
+        if (!approvalIndependent) blockers.add("审批人与迁移计划创建者必须是不同用户");
         if (!draftCurrent) blockers.add("模型草稿或已发布版本已变化");
         if (!"PREPARED".equals(status)) blockers.add("任务当前状态不是 PREPARED");
         if (executionEnabled) blockers.add("检测到执行开关异常开启");
@@ -1018,9 +1025,10 @@ public class DataModelDraftService {
                                           int targetDraftVersion, int fromRelease) { }
     public record MigrationTaskInspection(long taskId, long migrationRecordId, long modelId,
                                            String planSha256, String status,
-                                           boolean integrityVerified, boolean approvalValid,
+                                           boolean integrityVerified, boolean approvalValid, boolean approvalIndependent,
                                            boolean draftCurrent, boolean executionEnabled,
-                                           boolean executionAvailable, List<String> blockers) { }
+                                           boolean executionAvailable, Instant approvalExpiresAt,
+                                           List<String> blockers) { }
     public record MigrationTaskEvent(long id, long taskId, String eventType,
                                      String fromStatus, String toStatus, long actorUserId,
                                      String detail, Instant occurredAt) { }

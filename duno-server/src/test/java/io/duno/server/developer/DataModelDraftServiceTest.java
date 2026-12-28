@@ -224,22 +224,35 @@ class DataModelDraftServiceTest {
     @Test
     void migrationTaskInspectionAlwaysFailsClosedUntilDdlExecutionIsImplemented() {
         var validPrepared = DataModelDraftService.migrationTaskInspectionBlockers(
-                true, true, true, "PREPARED", false);
+                true, true, true, true, "PREPARED", false);
         assertEquals(1, validPrepared.size());
         assertEquals("平台尚未开放真实 DDL 执行", validPrepared.get(0));
 
         var invalid = DataModelDraftService.migrationTaskInspectionBlockers(
-                false, false, false, "CANCELLED", false);
+                false, false, false, false, "CANCELLED", false);
         assertTrue(invalid.contains("迁移任务与原始计划快照摘要不一致"));
         assertTrue(invalid.contains("迁移审批不存在、已失效或已过期"));
+        assertTrue(invalid.contains("审批人与迁移计划创建者必须是不同用户"));
         assertTrue(invalid.contains("模型草稿或已发布版本已变化"));
         assertTrue(invalid.contains("任务当前状态不是 PREPARED"));
         assertTrue(invalid.contains("平台尚未开放真实 DDL 执行"));
 
         var unsafeSwitch = DataModelDraftService.migrationTaskInspectionBlockers(
-                true, true, true, "PREPARED", true);
+                true, true, true, true, "PREPARED", true);
         assertTrue(unsafeSwitch.contains("检测到执行开关异常开启"));
         assertTrue(unsafeSwitch.contains("平台尚未开放真实 DDL 执行"));
+    }
+
+    @Test
+    void migrationTaskInspectionRequiresIndependentApprovalActor() {
+        var blockers = DataModelDraftService.migrationTaskInspectionBlockers(
+                true, false, false, true, "PREPARED", false);
+        assertTrue(blockers.contains("审批人与迁移计划创建者必须是不同用户"));
+        assertTrue(blockers.contains("迁移审批不存在、已失效或已过期"));
+
+        var independentApproval = DataModelDraftService.migrationTaskInspectionBlockers(
+                true, true, true, true, "PREPARED", false);
+        assertFalse(independentApproval.contains("审批人与迁移计划创建者必须是不同用户"));
     }
 
     @Test

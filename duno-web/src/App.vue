@@ -941,7 +941,7 @@ type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: 
 type ModelMigrationPreflight = { recordId: number; modelId: number; planSha256: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; reviewReady: boolean; executionEnabled: boolean; blockers: string[] }
 type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
 type ModelMigrationTaskEvent = { id: number; taskId: number; eventType: string; fromStatus: string | null; toStatus: string; actorUserId: number; detail: string; occurredAt: string }
-type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; blockers: string[] }
+type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; approvalExpiresAt: string | null; blockers: string[] }
 type ModelMigrationPlan = {
   fromRelease: number; draftVersion: number; tableName: string
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
@@ -1991,6 +1991,12 @@ watch(securityTab, (tab) => {
                     @click="inspectModelMigrationTask(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id)">
                     {{ modelMigrationTaskInspecting === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '检查中…' : '检查任务安全状态' }}
                   </button>
+                  <div v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)
+                    && modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id]" class="security-event-list">
+                    <p>审批独立性：{{ modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].approvalIndependent ? '通过' : '未通过' }}</p>
+                    <p>审批有效期：{{ modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].approvalExpiresAt
+                      ? new Date(modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].approvalExpiresAt!).toLocaleString() : '无有效期限' }}</p>
+                  </div>
                   <ul v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)
                     && modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id]" class="security-event-list">
                     <li v-for="(blocker, index) in modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].blockers" :key="index">
