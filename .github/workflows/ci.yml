@@ -95,9 +95,23 @@ jobs:
           permission_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_permission")
           grant_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_role_permission")
           position_table=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT to_regclass('public.duno_position') IS NOT NULL AND to_regclass('public.duno_user_position') IS NOT NULL")
-          test "$permission_count" -eq 13
-          test "$grant_count" -eq 13
+          test "$permission_count" -eq 15
+          test "$grant_count" -eq 15
           test "$position_table" = "t"
+      - name: Verify developer model draft schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          model_table=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT to_regclass('public.duno_data_model') IS NOT NULL")
+          field_table=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT to_regclass('public.duno_data_model_field') IS NOT NULL")
+          model_read=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_permission WHERE permission_code = 'developer.model.read'")
+          model_manage=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_permission WHERE permission_code = 'developer.model.manage'")
+          test "$model_table" = "t"
+          test "$field_table" = "t"
+          test "$model_read" -eq 1
+          test "$model_manage" -eq 1
+
       - name: Verify single-use MFA login challenge schema
         env:
           PGPASSWORD: duno_ci_only
