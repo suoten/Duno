@@ -57,6 +57,12 @@ public class DataModelController {
         return ApiResponse.ok(models.publish(modelId, body.expectedVersion()), traceId(request));
     }
 
+    @GetMapping("/{modelId}/migration-plan")
+    public ApiResponse<DataModelDraftService.ModelMigrationPlan> migrationPlan(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.migrationPlan(modelId), traceId(request));
+    }
+
     @GetMapping("/{modelId}/preview")
     public ApiResponse<DataModelDraftService.ModelSqlPreview> preview(
             @PathVariable long modelId, HttpServletRequest request) {

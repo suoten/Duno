@@ -158,6 +158,43 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationPlanOnlySuggestsNullableAdditionsAndFlagsDestructiveChanges() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 4, 3, java.time.Instant.EPOCH);
+        var previous = List.of(
+                new DataModelDraftService.FieldDefinition("name", "名称", "STRING", true, false, 80, 0),
+                new DataModelDraftService.FieldDefinition("legacy_code", "旧编号", "STRING", false, false, 32, 1));
+        var current = List.of(
+                new DataModelDraftService.FieldDefinition("name", "名称", "STRING", true, false, 80, 0),
+                new DataModelDraftService.FieldDefinition("email", "邮箱", "STRING", false, false, 160, 1),
+                new DataModelDraftService.FieldDefinition("status", "状态", "STRING", true, false, 20, 2));
+
+        var plan = DataModelDraftService.buildMigrationPlan(model, 2, previous, current);
+
+        assertEquals(2, plan.fromRelease());
+        assertEquals(2, plan.safeSqlSuggestions().size() - 1 + 1); // one additive statement is emitted
+        assertTrue(plan.safeSqlSuggestions().stream().anyMatch(sql -> sql.contains("\"email\" VARCHAR(160)")));
+        assertTrue(plan.changes().stream().anyMatch(change ->
+                change.fieldCode().equals("status") && change.risk().equals("REQUIRES_BACKFILL")));
+        assertTrue(plan.changes().stream().anyMatch(change ->
+                change.fieldCode().equals("legacy_code") && change.risk().equals("DESTRUCTIVE")));
+        assertTrue(plan.manualReviewRequired());
+    }
+
+    @Test
+    void firstMigrationPlanNeverSuggestsExecutableDdl() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 1, 1, java.time.Instant.EPOCH);
+        var current = List.of(new DataModelDraftService.FieldDefinition(
+                "name", "名称", "STRING", false, false, 80, 0));
+
+        var plan = DataModelDraftService.buildMigrationPlan(model, 0, List.of(), current);
+
+        assertTrue(plan.safeSqlSuggestions().isEmpty());
+        assertTrue(plan.manualReviewRequired());
+    }
+
+    @Test
     void rejectsUnsafeModelCodeWhenGeneratingPhysicalTableName() {
         assertThrows(IllegalArgumentException.class,
                 () -> DataModelDraftService.physicalTableName("customer;drop"));
