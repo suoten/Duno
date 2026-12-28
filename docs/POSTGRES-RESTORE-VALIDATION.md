@@ -23,3 +23,11 @@ The restore API result and restore-history API expose the verification status an
 ## Configuration
 
 The verification uses the existing `DUNO_BACKUP_RESTORE_TARGET_URL`, `DUNO_BACKUP_RESTORE_TARGET_USERNAME`, and `DUNO_BACKUP_RESTORE_TARGET_PASSWORD` settings. The target account needs read access to the listed tables, Flyway history, and PostgreSQL constraint catalog.
+
+## Abandoned execution recovery
+
+Each `pg_restore` process and its post-restore verification connection use a stable PostgreSQL `application_name` of `duno-restore-{executionId}`. Before reserving a new restore slot, Duno checks RUNNING records older than the configured restore timeout plus a five-minute grace period.
+
+Duno checks `pg_stat_activity` on the isolated target database using the dedicated restore account. If the matching restore session is still active, the record remains RUNNING and the unique single-execution guard continues to block another restore. If no matching session exists, Duno closes the abandoned record as FAILED with a recovery explanation. If the target database cannot be queried, Duno fails closed and does not release the slot.
+
+This reconciliation runs when a new restore is requested; it does not run a background scheduler. It avoids treating a long-running but connected restore as abandoned and makes an interrupted execution recoverable without deleting its immutable history.
