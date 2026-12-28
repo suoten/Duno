@@ -92,7 +92,7 @@ class MfaEnrollmentServiceTest {
     @Test
     void statusDistinguishesPendingConfirmedAndEnabledStates() {
         when(jdbc.queryForObject(contains("WHERE username = ?"), any(RowMapper.class), eq("alice")))
-                .thenReturn(account(12L, false, clock.instant(), "v1.pending", clock.instant().plusSeconds(600)));
+                .thenReturn(account(12L, false, clock.instant(), null, null));
 
         MfaEnrollmentService.MfaStatus status = service.status("alice");
 

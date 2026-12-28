@@ -76,6 +76,41 @@ class MfaControllerTest {
     }
 
     @Test
+    void mfaStatusReturnsTheAuthenticatedAccountState() {
+        MockHttpServletRequest request = requestWithTraceId();
+        Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
+                "alice", null, java.util.List.of());
+        var status = new MfaEnrollmentService.MfaStatus(false, true, false, null);
+        when(enrollment.status("alice")).thenReturn(status);
+
+        var response = controller.status(authentication, request);
+
+        assertSame(status, response.data());
+        assertEquals("trace-123", response.traceId());
+    }
+
+    @Test
+    void activationReturnsRecoveryCodesAndInvalidatesCurrentSession() {
+        MockHttpServletRequest request = requestWithTraceId();
+        org.springframework.mock.web.MockHttpSession session =
+                (org.springframework.mock.web.MockHttpSession) request.getSession(true);
+        Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
+                "alice", null, java.util.List.of());
+        java.util.List<String> codes = java.util.List.of("A".repeat(32), "B".repeat(32));
+        when(enrollment.activate("alice", "123456")).thenReturn(codes);
+        org.springframework.security.core.context.SecurityContextHolder.getContext()
+                .setAuthentication(authentication);
+
+        var response = controller.activate(
+                new MfaController.ConfirmRequest("123456"), authentication, request);
+
+        assertEquals(codes, response.data().recoveryCodes());
+        assertTrue(session.isInvalid());
+        assertNull(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication());
+        verify(enrollment).activate("alice", "123456");
+    }
+
+    @Test
     void requestDtosRejectBlankAndOversizedCredentialsAndMalformedFactors() {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             Validator validator = factory.getValidator();
