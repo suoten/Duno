@@ -24,6 +24,15 @@ class AuditEventQueryServiceTest {
     }
 
     @Test
+    void requiresAuditReadPermissionBeforeReturningIdentityEnrichedEvents() {
+        doThrow(new IdentityAccessDeniedException("denied"))
+                .when(authorization).requireCurrentUserPermission(PermissionCodes.Audit.EVENT_READ);
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.search("LOGIN", 0, 20));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void rejectsNegativePageAndDoesNotQueryDatabase() {
         assertThrows(IllegalArgumentException.class, () -> service.search(null, -1, 20));
         verify(authorization).requireCurrentUserPermission(PermissionCodes.Audit.EVENT_READ);
