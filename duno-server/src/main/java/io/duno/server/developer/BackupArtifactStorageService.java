@@ -1,5 +1,7 @@
 package io.duno.server.developer;
 
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -21,23 +23,28 @@ import java.util.UUID;
 @Service
 public class BackupArtifactStorageService {
     private final BackupArtifactService artifacts;
+    private final PermissionAuthorizationService authorization;
     private final String storageRoot;
     private final long maxBytes;
 
     public BackupArtifactStorageService(BackupArtifactService artifacts,
+            PermissionAuthorizationService authorization,
             @Value("${duno.backup.local-storage-root:}") String storageRoot,
             @Value("${duno.backup.upload-max-bytes:10737418240}") long maxBytes) {
         this.artifacts = artifacts;
+        this.authorization = authorization;
         this.storageRoot = storageRoot;
         this.maxBytes = maxBytes;
     }
 
     public BackupArtifactService.BackupArtifact upload(MultipartFile upload, String backupKind) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (upload == null || upload.isEmpty()) throw new IllegalArgumentException("备份文件不能为空");
         if (storageRoot == null || storageRoot.isBlank()) {
             throw new IllegalStateException("尚未配置 DUNO_BACKUP_LOCAL_STORAGE_ROOT");
         }
         if (maxBytes < 1) throw new IllegalStateException("备份上传大小限制配置无效");
+        if (upload.getSize() > maxBytes) throw new IllegalArgumentException("备份文件超过允许的上传大小");
 
         Path temporary = null;
         Path stored = null;
