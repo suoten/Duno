@@ -29,12 +29,14 @@ import java.util.concurrent.TimeUnit;
 public class PostgresRestoreExecutionService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final PostgresRestoreValidationService restoreValidation;
     private final String storageRoot, pgRestorePath, targetUrl, targetUsername, targetPassword;
     private final String applicationUsername, applicationPassword;
     private final Duration timeout;
     private final long maxLogBytes;
 
     public PostgresRestoreExecutionService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+            PostgresRestoreValidationService restoreValidation,
             @Value("${duno.backup.local-storage-root:}") String storageRoot,
             @Value("${duno.backup.pg-restore-path:pg_restore}") String pgRestorePath,
             @Value("${duno.backup.restore-target-url:}") String targetUrl,
@@ -44,7 +46,7 @@ public class PostgresRestoreExecutionService {
             @Value("${spring.datasource.password:}") String applicationPassword,
             @Value("${duno.backup.restore-timeout:PT2H}") Duration timeout,
             @Value("${duno.backup.restore-max-log-bytes:10485760}") long maxLogBytes) {
-        this.jdbc=jdbc; this.authorization=authorization; this.storageRoot=storageRoot;
+        this.jdbc=jdbc; this.authorization=authorization; this.restoreValidation=restoreValidation; this.storageRoot=storageRoot;
         this.pgRestorePath=pgRestorePath; this.targetUrl=targetUrl; this.targetUsername=targetUsername;
         this.targetPassword=targetPassword; this.applicationUsername=applicationUsername;
         this.applicationPassword=applicationPassword; this.timeout=timeout; this.maxLogBytes=maxLogBytes;
@@ -70,6 +72,7 @@ public class PostgresRestoreExecutionService {
         Process process=null;
         String status="FAILED";
         String detail="恢复执行失败";
+        PostgresRestoreValidationService.VerificationResult verification = null;
         try {
             Path root=Path.of(storageRoot).toRealPath();
             if (!artifact.reference.startsWith("local://")) throw new IllegalArgumentException("恢复仅支持 local:// 备份对象");
@@ -103,7 +106,12 @@ public class PostgresRestoreExecutionService {
                 if(Instant.now().isAfter(deadline)) { terminate(process); detail="数据库恢复执行超时，事务已终止"; break; }
             }
             if(!process.isAlive() && process.exitValue()==0 && Files.size(errorLog)<=maxLogBytes) {
-                status="SUCCEEDED"; detail="pg_restore 已在隔离目标数据库中完成单事务恢复";
+                verification = restoreValidation.verify();
+                if ("PASSED".equals(verification.status())) {
+                    status="SUCCEEDED"; detail="pg_restore 已完成；恢复后数据库结构与完整性验证通过";
+                } else {
+                    detail="pg_restore 已执行，但恢复后验证未通过：" + verification.detail();
+                }
             } else if(!process.isAlive() && process.exitValue()!=0) {
                 detail="pg_restore 恢复失败；目标数据库事务已回滚，请检查工具日志和目标环境";
             }
@@ -115,9 +123,17 @@ public class PostgresRestoreExecutionService {
             detail=safeDetail(failure);
         } finally { if(process!=null && process.isAlive()) terminate(process); deleteQuietly(errorLog); deleteQuietly(snapshot); }
         jdbc.update("""
-            UPDATE duno_backup_restore_execution SET status=?, completed_at=CURRENT_TIMESTAMP, detail=?
+            UPDATE duno_backup_restore_execution
+               SET status=?, completed_at=CURRENT_TIMESTAMP, detail=?,
+                   verification_status=?, verification_completed_at=CASE WHEN ?='NOT_RUN' THEN NULL ELSE CURRENT_TIMESTAMP END,
+                   verified_table_count=?, verified_migration_version=?, verification_detail=?
              WHERE id=? AND status='RUNNING'
-            """, status, detail, executionId);
+            """, status, detail,
+                verification == null ? "NOT_RUN" : verification.status(),
+                verification == null ? "NOT_RUN" : verification.status(),
+                verification == null ? null : verification.verifiedTableCount(),
+                verification == null ? null : verification.migrationVersion(),
+                verification == null ? "恢复执行阶段未到达验证步骤" : verification.detail(), executionId);
         jdbc.update("""
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES (?, ?, ?, jsonb_build_object('backupArtifactId', ?, 'restoreExecutionId', ?, 'targetDatabase', ?, 'status', ?))
@@ -132,12 +148,16 @@ public class PostgresRestoreExecutionService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if(limit<1 || limit>200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
-            SELECT id, backup_artifact_id, status, started_by, started_at, completed_at, target_database, detail
+            SELECT id, backup_artifact_id, status, started_by, started_at, completed_at, target_database, detail,
+                   verification_status, verification_completed_at, verified_table_count, verified_migration_version, verification_detail
               FROM duno_backup_restore_execution ORDER BY id DESC LIMIT ?
             """, (rs,n)->new RestoreHistory(rs.getLong("id"),rs.getLong("backup_artifact_id"),
             rs.getString("status"),rs.getLong("started_by"),rs.getTimestamp("started_at").toInstant(),
             rs.getTimestamp("completed_at")==null?null:rs.getTimestamp("completed_at").toInstant(),
-            rs.getString("target_database"),rs.getString("detail")),limit);
+            rs.getString("target_database"),rs.getString("detail"),rs.getString("verification_status"),
+            rs.getTimestamp("verification_completed_at")==null?null:rs.getTimestamp("verification_completed_at").toInstant(),
+            (Integer)rs.getObject("verified_table_count"),rs.getString("verified_migration_version"),
+            rs.getString("verification_detail")),limit);
     }
 
     static void validateCredentialSeparation(String restoreUsername, String restorePassword,
@@ -210,5 +230,7 @@ public class PostgresRestoreExecutionService {
     private static void deleteQuietly(Path p) { if(p!=null) try{Files.deleteIfExists(p);}catch(IOException ignored){} }
     private record Artifact(String reference,String sha256,long sizeBytes) {}
     public record RestoreResult(long executionId,long backupArtifactId,String status,String targetDatabase,Instant completedAt,String detail) {}
-    public record RestoreHistory(long executionId,long backupArtifactId,String status,long startedBy,Instant startedAt,Instant completedAt,String targetDatabase,String detail) {}
+    public record RestoreHistory(long executionId,long backupArtifactId,String status,long startedBy,Instant startedAt,Instant completedAt,
+            String targetDatabase,String detail,String verificationStatus,Instant verificationCompletedAt,
+            Integer verifiedTableCount,String verifiedMigrationVersion,String verificationDetail) {}
 }
