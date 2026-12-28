@@ -15,7 +15,7 @@ type User = {
 type UserPage = { items: User[]; total: number; page: number; size: number }
 type ApiEnvelope<T> = { success: boolean; code: string; message: string; data: T; traceId: string }
 
-const setupTokenFromUrl = ref(new URLSearchParams(window.location.search).get('setup') ?? '')
+const setupTokenFromUrl = ref(new URLSearchParams(window.location.hash.replace(/^#/, '')).get('setup') ?? '')
 const activationPassword = ref('')
 const activationConfirm = ref('')
 const activationLoading = ref(false)
@@ -346,7 +346,7 @@ async function createUser() {
     })
     const body = await response.json() as ApiEnvelope<{ userId: number; setupToken: string; expiresInHours: number }>
     if (!response.ok || !body.success || !body.data) throw new Error(body.message || `创建用户失败（HTTP ${response.status}）`)
-    setupLink.value = `${window.location.origin}/?setup=${encodeURIComponent(body.data.setupToken)}`
+    setupLink.value = `${window.location.origin}/#setup=${encodeURIComponent(body.data.setupToken)}`
     setupTokenCopied.value = false
     actionMessage.value = `用户已创建（编号 #${body.data.userId}），初始化链接24小时内有效，仅本次展示。`
     page.value = 0
