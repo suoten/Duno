@@ -40,6 +40,12 @@ public class UserController {
                 body.departmentId()), traceId(request));
     }
 
+    @PostMapping("/{userId}/setup-token")
+    public ApiResponse<UserManagementService.CreatedUser> reissueSetupToken(
+            @PathVariable long userId, HttpServletRequest request) {
+        return ApiResponse.ok(management.reissueSetupToken(userId), traceId(request));
+    }
+
     @PostMapping("/activate")
     public ApiResponse<Void> activate(@Valid @RequestBody ActivationRequest body, HttpServletRequest request) {
         management.activate(body.token(), body.newPassword());
