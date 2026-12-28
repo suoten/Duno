@@ -75,6 +75,18 @@ public class DataModelController {
         return ApiResponse.ok(models.listMigrationApprovals(modelId), traceId(request));
     }
 
+    @PostMapping("/migration-records/{recordId}/tasks")
+    public ApiResponse<DataModelDraftService.MigrationTask> prepareMigrationTask(
+            @PathVariable long recordId, HttpServletRequest request) {
+        return ApiResponse.ok(models.prepareMigrationTask(recordId), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/migration-tasks")
+    public ApiResponse<List<DataModelDraftService.MigrationTask>> migrationTasks(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.listMigrationTasks(modelId), traceId(request));
+    }
+
     @GetMapping("/migration-records/{recordId}/preflight")
     public ApiResponse<DataModelDraftService.MigrationPreflight> migrationPreflight(
             @PathVariable long recordId, HttpServletRequest request) {

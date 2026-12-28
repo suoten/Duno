@@ -199,6 +199,15 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationTaskPreparationRequiresAllIndependentSafetyGates() {
+        assertTrue(DataModelDraftService.isMigrationTaskPreparationAllowed(true, true, true));
+        assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(false, true, true));
+        assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(true, false, true));
+        assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(true, true, false));
+        assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(false, false, false));
+    }
+
+    @Test
     void migrationApprovalIsUsableOnlyWhileApprovedSnapshotAndDraftRemainCurrent() throws Exception {
         String snapshot = "{\"tableName\":\"duno_biz_customer_profile_12345678\",\"fromRelease\":2}";
         String digest = java.util.HexFormat.of().formatHex(

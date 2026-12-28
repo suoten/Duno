@@ -358,6 +358,91 @@ public class DataModelDraftService {
                 }, modelId);
     }
 
+    @Transactional
+    public MigrationTask prepareMigrationTask(long recordId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
+        long actor = actorId();
+        MigrationTaskCandidate candidate = jdbc.query("""
+                SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
+                       r.target_draft_version, r.from_release,
+                       a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       m.status AS model_status, m.version AS model_version,
+                       m.published_version
+                  FROM duno_data_model_migration_record r
+                  JOIN duno_data_model_migration_approval a
+                    ON a.migration_record_id = r.id
+                  JOIN duno_data_model m ON m.id = r.model_id
+                 WHERE r.id = ?
+                 FOR UPDATE OF r, a, m
+                """, rs -> {
+                    if (!rs.next()) throw new IllegalArgumentException("迁移计划不存在或尚未审批");
+                    String digest = rs.getString("plan_sha256");
+                    String snapshot = rs.getString("plan_snapshot");
+                    String decision = rs.getString("decision");
+                    java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
+                    Instant expiresAt = expiry == null ? null : expiry.toInstant();
+                    String status = rs.getString("model_status");
+                    int version = rs.getInt("model_version");
+                    int targetVersion = rs.getInt("target_draft_version");
+                    int publishedVersion = rs.getInt("published_version");
+                    int fromRelease = rs.getInt("from_release");
+                    boolean integrity = verifyMigrationPlanSnapshot(snapshot, digest);
+                    boolean approvalValid = digest.equals(rs.getString("approval_hash"))
+                            && isMigrationApprovalUsable(decision, snapshot, digest, expiresAt,
+                                    status, version, targetVersion, publishedVersion, fromRelease, Instant.now());
+                    boolean draftCurrent = "DRAFT".equals(status)
+                            && version == targetVersion && publishedVersion == fromRelease;
+                    if (!isMigrationTaskPreparationAllowed(integrity, approvalValid, draftCurrent)) {
+                        throw new IllegalStateException("迁移计划预检未通过，不能创建执行任务");
+                    }
+                    return new MigrationTaskCandidate(rs.getLong("id"), rs.getLong("model_id"),
+                            digest, targetVersion, fromRelease);
+                }, recordId);
+        String idempotencyKey = "migration:" + candidate.recordId() + ":" + candidate.planSha256();
+        Long taskId = jdbc.query("""
+                INSERT INTO duno_data_model_migration_task
+                    (migration_record_id, model_id, plan_sha256, idempotency_key, status,
+                     execution_enabled, created_by)
+                VALUES (?, ?, ?, ?, 'PREPARED', FALSE, ?)
+                ON CONFLICT (migration_record_id) DO NOTHING
+                RETURNING id
+                """, rs -> rs.next() ? rs.getLong(1) : null,
+                candidate.recordId(), candidate.modelId(), candidate.planSha256(), idempotencyKey, actor);
+        boolean created = taskId != null;
+        if (!created) {
+            taskId = jdbc.queryForObject("""
+                    SELECT id FROM duno_data_model_migration_task
+                     WHERE migration_record_id = ? AND plan_sha256 = ?
+                    """, Long.class, candidate.recordId(), candidate.planSha256());
+            if (taskId == null) throw new IllegalStateException("已有任务与当前迁移计划不一致");
+        } else {
+            jdbc.update("""
+                    INSERT INTO duno_data_model_migration_task_event
+                        (task_id, event_type, from_status, to_status, actor_user_id, detail)
+                    VALUES (?, 'TASK_PREPARED', NULL, 'PREPARED', ?, '审批及版本预检通过；DDL执行保持关闭')
+                    """, taskId, actor);
+            audit(actor, candidate.modelId(), "DATA_MODEL_MIGRATION_TASK_PREPARED");
+        }
+        return new MigrationTask(taskId, candidate.recordId(), candidate.modelId(),
+                candidate.planSha256(), "PREPARED", false, created);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MigrationTask> listMigrationTasks(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        findSummary(modelId);
+        return jdbc.query("""
+                SELECT id, migration_record_id, model_id, plan_sha256, status,
+                       execution_enabled, (created_at) AS created_at
+                  FROM duno_data_model_migration_task
+                 WHERE model_id = ? ORDER BY created_at DESC, id DESC
+                """, (rs, rowNum) -> new MigrationTask(rs.getLong("id"),
+                rs.getLong("migration_record_id"), rs.getLong("model_id"),
+                rs.getString("plan_sha256"), rs.getString("status"),
+                rs.getBoolean("execution_enabled"), false), modelId);
+    }
+
     @Transactional(readOnly = true)
     public MigrationPreflight migrationPreflight(long recordId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
@@ -742,6 +827,11 @@ public class DataModelDraftService {
 
     public enum FieldType { STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, DATETIME }
 
+    static boolean isMigrationTaskPreparationAllowed(boolean integrityVerified,
+                                                         boolean approvalValid, boolean draftCurrent) {
+        return integrityVerified && approvalValid && draftCurrent;
+    }
+
     static boolean isMigrationApprovalUsable(String decision, String snapshot, String digest,
                                               Instant expiry, String modelStatus, int modelVersion,
                                               int targetDraftVersion, int publishedVersion,
@@ -771,6 +861,10 @@ public class DataModelDraftService {
     public record MigrationApproval(long id, long migrationRecordId, long modelId, String planSha256,
                                     String decision, long decidedBy, Instant decidedAt, Instant expiresAt,
                                     String decisionNote, boolean valid) { }
+    private record MigrationTaskCandidate(long recordId, long modelId, String planSha256,
+                                          int targetDraftVersion, int fromRelease) { }
+    public record MigrationTask(long id, long migrationRecordId, long modelId, String planSha256,
+                                String status, boolean executionEnabled, boolean created) { }
     public record MigrationPreflight(long recordId, long modelId, String planSha256,
                                      boolean integrityVerified, boolean approvalValid,
                                      boolean draftCurrent, boolean reviewReady,
