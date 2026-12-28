@@ -109,3 +109,8 @@ The same backup resource exposes `GET /api/v1/developer/backup-artifacts/{id}/ve
 ## PostgreSQL backup archive inspection
 
 `POST /api/v1/developer/backup-artifacts/{artifactId}/inspect-archive` runs the configured `pg_restore --list` against a local backup artifact and records an immutable inspection result. `ARCHIVE_VALID` means the PostgreSQL client parsed a non-empty archive directory listing only; it does not mean the archive has been restored or that application data is consistent. Configure `DUNO_PG_RESTORE_PATH` and `DUNO_BACKUP_INSPECTION_TIMEOUT`. Results are available from `GET /api/v1/developer/backup-artifacts/{artifactId}/archive-inspections`.
+
+
+## Isolated PostgreSQL restore execution
+
+`POST /api/v1/developer/backup-artifacts/{artifactId}/restore` performs a real `pg_restore` into a separately configured disposable database. The target URL, username and password must be provided independently using `DUNO_BACKUP_RESTORE_TARGET_URL`, `DUNO_BACKUP_RESTORE_TARGET_USERNAME` and `DUNO_BACKUP_RESTORE_TARGET_PASSWORD`. The target database name must start with `duno_restore_`; production database credentials must never be reused. The operation requires an attested FULL artifact, the latest platform file verification to be `MATCH`, and the latest archive inspection to be `ARCHIVE_VALID`. Restore uses `--clean --if-exists --exit-on-error --single-transaction --no-owner --no-privileges`. Execution history is available at `GET /api/v1/developer/backup-artifacts/restores`. A successful result means pg_restore completed in the configured isolated target only; application-level consistency still needs separate validation.

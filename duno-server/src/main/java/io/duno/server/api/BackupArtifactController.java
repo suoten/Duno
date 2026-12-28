@@ -6,6 +6,7 @@ import io.duno.server.developer.BackupArtifactVerificationService;
 import io.duno.server.developer.BackupArtifactStorageService;
 import io.duno.server.developer.PostgresBackupExecutionService;
 import io.duno.server.developer.BackupArchiveInspectionService;
+import io.duno.server.developer.PostgresRestoreExecutionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -25,17 +26,19 @@ public class BackupArtifactController {
     private final BackupArtifactService backups;
     private final PostgresBackupExecutionService postgresBackup;
     private final BackupArchiveInspectionService archiveInspection;
+    private final PostgresRestoreExecutionService restoreExecution;
     private final BackupArtifactStorageService storage;
     private final BackupArtifactVerificationService verification;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
                                     BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
-                                    BackupArchiveInspectionService archiveInspection) {
+                                    BackupArchiveInspectionService archiveInspection, PostgresRestoreExecutionService restoreExecution) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
         this.postgresBackup = postgresBackup;
         this.archiveInspection = archiveInspection;
+        this.restoreExecution = restoreExecution;
     }
 
     @GetMapping
@@ -89,6 +92,18 @@ public class BackupArtifactController {
             @PathVariable long artifactId, @RequestParam(defaultValue = "100") @Min(1) int limit,
             HttpServletRequest request) {
         return ApiResponse.ok(archiveInspection.list(artifactId, limit), traceId(request));
+    }
+
+    @PostMapping("/{artifactId}/restore")
+    public ApiResponse<PostgresRestoreExecutionService.RestoreResult> restore(
+            @PathVariable long artifactId, HttpServletRequest request) {
+        return ApiResponse.ok(restoreExecution.restore(artifactId), traceId(request));
+    }
+
+    @GetMapping("/restores")
+    public ApiResponse<List<PostgresRestoreExecutionService.RestoreHistory>> restores(
+            @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(restoreExecution.list(limit), traceId(request));
     }
 
     @PostMapping("/{artifactId}/verify")

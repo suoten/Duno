@@ -1,0 +1,183 @@
+package io.duno.server.developer;
+
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+@Service
+public class PostgresRestoreExecutionService {
+    private final JdbcTemplate jdbc;
+    private final PermissionAuthorizationService authorization;
+    private final String storageRoot, pgRestorePath, targetUrl, targetUsername, targetPassword;
+    private final Duration timeout;
+    private final long maxLogBytes;
+
+    public PostgresRestoreExecutionService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+            @Value("${duno.backup.local-storage-root:}") String storageRoot,
+            @Value("${duno.backup.pg-restore-path:pg_restore}") String pgRestorePath,
+            @Value("${duno.backup.restore-target-url:}") String targetUrl,
+            @Value("${duno.backup.restore-target-username:}") String targetUsername,
+            @Value("${duno.backup.restore-target-password:}") String targetPassword,
+            @Value("${duno.backup.restore-timeout:PT2H}") Duration timeout,
+            @Value("${duno.backup.restore-max-log-bytes:10485760}") long maxLogBytes) {
+        this.jdbc=jdbc; this.authorization=authorization; this.storageRoot=storageRoot;
+        this.pgRestorePath=pgRestorePath; this.targetUrl=targetUrl; this.targetUsername=targetUsername;
+        this.targetPassword=targetPassword; this.timeout=timeout; this.maxLogBytes=maxLogBytes;
+    }
+
+    public RestoreResult restore(long artifactId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (artifactId < 1) throw new IllegalArgumentException("备份记录 ID 无效");
+        validateConfiguration();
+        long actor=actorId();
+        Artifact artifact=loadEligibleArtifact(artifactId);
+        long executionId;
+        try {
+            executionId=jdbc.queryForObject("""
+                INSERT INTO duno_backup_restore_execution (backup_artifact_id, status, started_by, target_database)
+                VALUES (?, 'RUNNING', ?, ?) RETURNING id
+                """, Long.class, artifactId, actor, databaseName(targetUrl));
+        } catch (DuplicateKeyException running) {
+            throw new IllegalStateException("已有数据库恢复任务正在执行，请等待其结束");
+        }
+        Path errorLog=null;
+        String status="FAILED";
+        String detail="恢复执行失败";
+        try {
+            Path root=Path.of(storageRoot).toRealPath();
+            if (!artifact.reference.startsWith("local://")) throw new IllegalArgumentException("恢复仅支持 local:// 备份对象");
+            Path archive=BackupArtifactVerificationService.resolveTarget(root, artifact.reference.substring("local://".length()));
+            errorLog=Files.createTempFile("duno-pg-restore-", ".stderr");
+            List<String> command=new ArrayList<>();
+            command.add(pgRestorePath); command.add("--no-password"); command.add("--exit-on-error");
+            command.add("--single-transaction"); command.add("--clean"); command.add("--if-exists");
+            command.add("--no-owner"); command.add("--no-privileges");
+            command.add("--host="+databaseHost(targetUrl)); command.add("--port="+databasePort(targetUrl));
+            command.add("--username="+targetUsername); command.add("--dbname="+databaseName(targetUrl));
+            command.add(archive.toString());
+            ProcessBuilder builder=new ProcessBuilder(command).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(errorLog.toFile());
+            String path=builder.environment().get("PATH");
+            String systemRoot=builder.environment().get("SystemRoot");
+            builder.environment().clear();
+            if(path!=null) builder.environment().put("PATH",path);
+            if(systemRoot!=null) builder.environment().put("SystemRoot",systemRoot);
+            builder.environment().put("PGPASSWORD",targetPassword);
+            builder.environment().put("PGCONNECT_TIMEOUT","15");
+            Process process=builder.start();
+            Instant deadline=Instant.now().plus(timeout);
+            while(!process.waitFor(250, TimeUnit.MILLISECONDS)) {
+                if(Files.size(errorLog)>maxLogBytes) { terminate(process); detail="pg_restore 错误日志超过限制，已终止恢复"; break; }
+                if(Instant.now().isAfter(deadline)) { terminate(process); detail="数据库恢复执行超时，事务已终止"; break; }
+            }
+            if(!process.isAlive() && process.exitValue()==0 && Files.size(errorLog)<=maxLogBytes) {
+                status="SUCCEEDED"; detail="pg_restore 已在隔离目标数据库中完成单事务恢复";
+            } else if(!process.isAlive() && process.exitValue()!=0) {
+                detail="pg_restore 恢复失败；目标数据库事务已回滚，请检查工具日志和目标环境";
+            }
+        } catch(InterruptedException interrupted) {
+            Thread.currentThread().interrupt(); detail="数据库恢复被中断，目标数据库事务已终止";
+        } catch(IOException failure) {
+            detail="备份文件不可用或 PostgreSQL 恢复工具无法启动";
+        } catch(RuntimeException failure) {
+            detail=safeDetail(failure);
+        } finally { deleteQuietly(errorLog); }
+        jdbc.update("""
+            UPDATE duno_backup_restore_execution SET status=?, completed_at=CURRENT_TIMESTAMP, detail=?
+             WHERE id=? AND status='RUNNING'
+            """, status, detail, executionId);
+        if(!"SUCCEEDED".equals(status)) throw new IllegalStateException(detail+"（执行记录："+executionId+"）");
+        return new RestoreResult(executionId, artifactId, status, databaseName(targetUrl), Instant.now(), detail);
+    }
+
+    @Transactional(readOnly=true)
+    public List<RestoreHistory> list(int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if(limit<1 || limit>200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        return jdbc.query("""
+            SELECT id, backup_artifact_id, status, started_by, started_at, completed_at, target_database, detail
+              FROM duno_backup_restore_execution ORDER BY id DESC LIMIT ?
+            """, (rs,n)->new RestoreHistory(rs.getLong("id"),rs.getLong("backup_artifact_id"),
+            rs.getString("status"),rs.getLong("started_by"),rs.getTimestamp("started_at").toInstant(),
+            rs.getTimestamp("completed_at")==null?null:rs.getTimestamp("completed_at").toInstant(),
+            rs.getString("target_database"),rs.getString("detail")),limit);
+    }
+
+    static void validateTargetDatabase(String name) {
+        if(name==null || !name.matches("duno_restore_[a-zA-Z0-9_]{1, forty}".replace("forty","40")))
+            throw new IllegalArgumentException("恢复目标数据库必须使用 duno_restore_ 前缀及安全字符");
+    }
+
+    private void validateConfiguration() {
+        if(storageRoot==null || storageRoot.isBlank() || targetUrl==null || targetUrl.isBlank()
+                || targetUsername==null || targetUsername.isBlank() || targetPassword==null || targetPassword.isBlank())
+            throw new IllegalStateException("必须单独配置备份目录及隔离恢复数据库连接凭据");
+        if(timeout==null || timeout.isZero() || timeout.isNegative() || maxLogBytes<1)
+            throw new IllegalStateException("恢复超时或日志大小限制配置无效");
+        validateTargetDatabase(databaseName(targetUrl));
+    }
+
+    private Artifact loadEligibleArtifact(long id) {
+        try { return jdbc.queryForObject("""
+            SELECT a.storage_reference FROM duno_backup_artifact a
+             WHERE a.id=? AND a.status='ATTESTED' AND a.backup_kind='FULL'
+               AND EXISTS (SELECT 1 FROM duno_backup_verification v WHERE v.backup_artifact_id=a.id AND v.status='MATCH'
+                    AND v.id=(SELECT max(v2.id) FROM duno_backup_verification v2 WHERE v2.backup_artifact_id=a.id))
+               AND EXISTS (SELECT 1 FROM duno_backup_archive_inspection i WHERE i.backup_artifact_id=a.id
+                    AND i.status='ARCHIVE_VALID' AND i.id=(SELECT max(i2.id) FROM duno_backup_archive_inspection i2 WHERE i2.backup_artifact_id=a.id))
+            """, (rs,n)->new Artifact(rs.getString(1)), id);
+        } catch(EmptyResultDataAccessException missing) {
+            throw new IllegalStateException("恢复前置条件未满足：需要已见证的 FULL 备份、最新平台文件校验 MATCH 和最新归档检查 ARCHIVE_VALID");
+        }
+    }
+
+    private long actorId() {
+        Authentication auth=SecurityContextHolder.getContext().getAuthentication();
+        if(auth==null || auth instanceof AnonymousAuthenticationToken || !auth.isAuthenticated()
+                || auth.getName()==null || auth.getName().isBlank() || "anonymousUser".equals(auth.getName()))
+            throw new IdentityAccessDeniedException("需要有效的登录身份");
+        try {
+            Long id=jdbc.queryForObject("SELECT id FROM duno_user WHERE username=? AND status='ACTIVE'",Long.class,auth.getName());
+            if(id==null) throw new IdentityAccessDeniedException("当前操作者账户不可用");
+            return id;
+        } catch(EmptyResultDataAccessException missing) { throw new IdentityAccessDeniedException("当前操作者账户不可用"); }
+    }
+    private static String databaseName(String url) { return parseUrl(url).getPath().substring(1); }
+    private static String databaseHost(String url) { return parseUrl(url).getHost(); }
+    private static String databasePort(String url) { int port=parseUrl(url).getPort(); return Integer.toString(port<0?5432:port); }
+    private static URI parseUrl(String url) {
+        if(url==null || !url.startsWith("jdbc:postgresql://")) throw new IllegalStateException("隔离恢复目标必须使用 PostgreSQL JDBC URL");
+        URI uri=URI.create(url.substring(5));
+        if(uri.getHost()==null || uri.getPath()==null || uri.getPath().length()<2 || uri.getUserInfo()!=null || uri.getQuery()!=null || uri.getFragment()!=null)
+            throw new IllegalStateException("隔离恢复目标 URL 格式无效，连接参数必须通过独立配置提供");
+        return uri;
+    }
+    private static String safeDetail(RuntimeException failure) {
+        String m=failure.getMessage(); if(m==null || m.isBlank() || m.contains("password") || m.contains("jdbc:")) return "恢复执行失败，敏感连接信息已隐藏";
+        return m.length()>400?m.substring(0,400):m;
+    }
+    private static void terminate(Process p) { p.descendants().forEach(ProcessHandle::destroyForcibly); p.destroyForcibly(); try{p.waitFor(5,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();} }
+    private static void deleteQuietly(Path p) { if(p!=null) try{Files.deleteIfExists(p);}catch(IOException ignored){} }
+    private record Artifact(String reference) {}
+    public record RestoreResult(long executionId,long backupArtifactId,String status,String targetDatabase,Instant completedAt,String detail) {}
+    public record RestoreHistory(long executionId,long backupArtifactId,String status,long startedBy,Instant startedAt,Instant completedAt,String targetDatabase,String detail) {}
+}
