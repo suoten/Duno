@@ -93,15 +93,25 @@ public class MfaLoginCompletionService {
                     .authorities(authorities)
                     .build();
 
-            // Reset password-stage counters only after the entire MFA login succeeds.
-            jdbc.update("""
+            // Re-check every security-sensitive account condition atomically at the
+            // final promotion boundary. A concurrent disable/lock/MFA change must
+            // prevent both the success audit and full-session promotion.
+            int updated = jdbc.update("""
                     UPDATE duno_user
                        SET failed_login_count = 0,
                            locked_until = NULL,
                            last_login_at = CURRENT_TIMESTAMP,
                            updated_at = CURRENT_TIMESTAMP
-                     WHERE id = ? AND status = 'ACTIVE'
+                     WHERE id = ?
+                       AND status = 'ACTIVE'
+                       AND mfa_enabled = TRUE
+                       AND mfa_confirmed_at IS NOT NULL
+                       AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)
                     """, account.id());
+            if (updated != 1) {
+                challengeSessions.clear(request);
+                return false;
+            }
             jdbc.update("""
                     INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                     VALUES ('MFA_LOGIN_SUCCEEDED', ?, ?, jsonb_build_object('method', ?))

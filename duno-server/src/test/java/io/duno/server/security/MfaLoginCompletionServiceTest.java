@@ -56,6 +56,7 @@ class MfaLoginCompletionServiceTest {
         when(sessions.requireChallengeUserId(request)).thenReturn(73L);
         when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
         when(challenges.verify(73L, "123456")).thenReturn(true);
+        when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(1);
         when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
@@ -100,6 +101,40 @@ class MfaLoginCompletionServiceTest {
         when(challenges.verify(73L, "123456")).thenReturn(true);
         when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
                 .thenReturn(java.util.List.of());
+
+        assertFalse(service.complete(request, response, "123456"));
+
+        verify(sessions).clear(request);
+        verify(jdbc, never()).update(contains("MFA_LOGIN_SUCCEEDED"), anyLong(), anyLong(), anyString());
+        verify(repository, never()).saveContext(any(), any(), any());
+        verify(request, never()).changeSessionId();
+    }
+
+    @Test
+    void accountBecomingIneligibleAtFinalPromotionUpdateCannotReceiveFullSession() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(sessions.requireChallengeUserId(request)).thenReturn(73L);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
+        when(challenges.verify(73L, "123456")).thenReturn(true);
+        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L)))
+                .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
+                    org.springframework.jdbc.core.RowMapper mapper = invocation.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    if (sql.contains("SELECT id, username")) {
+                        when(rs.getLong("id")).thenReturn(73L);
+                        when(rs.getString("username")).thenReturn("alice");
+                    } else {
+                        when(rs.getString("role_code")).thenReturn("ADMIN");
+                    }
+                    return java.util.List.of(mapper.mapRow(rs, 0));
+                });
+        // The guarded UPDATE affects no row because the account was disabled,
+        // locked, or had MFA changed after the preceding account read.
+        when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(0);
 
         assertFalse(service.complete(request, response, "123456"));
 
