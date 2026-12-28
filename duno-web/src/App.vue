@@ -15,6 +15,12 @@ type User = {
 type UserPage = { items: User[]; total: number; page: number; size: number }
 type ApiEnvelope<T> = { success: boolean; code: string; message: string; data: T; traceId: string }
 
+const setupTokenFromUrl = ref(new URLSearchParams(window.location.search).get('setup') ?? '')
+const activationPassword = ref('')
+const activationConfirm = ref('')
+const activationLoading = ref(false)
+const activationError = ref('')
+const activationMessage = ref('')
 const activeSection = ref('overview')
 const sections = [
   { id: 'overview', label: '总览', icon: '◫' },
@@ -60,6 +66,36 @@ const organizationLoading = ref(false)
 const organizationError = ref('')
 const organizationMessage = ref('')
 const organizationLoaded = ref(false)
+
+async function activateAccount() {
+  activationError.value = ''
+  activationMessage.value = ''
+  if (activationPassword.value.length < 12 || activationPassword.value.length > 128) {
+    activationError.value = '密码长度必须为12到128位。'
+    return
+  }
+  if (activationPassword.value !== activationConfirm.value) {
+    activationError.value = '两次输入的密码不一致。'
+    return
+  }
+  activationLoading.value = true
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/identity/users/activate', {
+      method: 'POST', credentials: 'same-origin', headers,
+      body: JSON.stringify({ token: setupTokenFromUrl.value, newPassword: activationPassword.value }),
+    })
+    const body = await response.json() as ApiEnvelope<null>
+    if (!response.ok || !body.success) throw new Error(body.message || '初始化链接无效或已过期。')
+    activationMessage.value = '密码设置成功，账号已启用。现在可以返回登录页面使用新密码登录。'
+    setupTokenFromUrl.value = ''
+    window.history.replaceState({}, document.title, window.location.pathname)
+  } catch (cause) {
+    activationError.value = cause instanceof Error ? cause.message : '账号初始化失败，请稍后重试。'
+  } finally {
+    activationLoading.value = false
+  }
+}
 
 async function csrfHeaders(): Promise<Record<string, string>> {
   const response = await fetch('/api/v1/security/csrf', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
@@ -504,7 +540,22 @@ watch(activeSection, (section) => {
 </script>
 
 <template>
-  <div class="shell">
+  <div v-if="setupTokenFromUrl" class="activation-shell">
+    <section class="activation-card">
+      <div class="brand-mark activation-mark">盾</div>
+      <span class="detail-kicker">ACCOUNT ACTIVATION</span>
+      <h1>设置你的登录密码</h1>
+      <p>请设置一个至少12位的密码。此初始化链接仅能使用一次，并将在24小时后失效。</p>
+      <form class="activation-form" @submit.prevent="activateAccount">
+        <label>新密码<input v-model="activationPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+        <label>确认新密码<input v-model="activationConfirm" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+        <div v-if="activationError" class="detail-error" role="alert">{{ activationError }}</div>
+        <div v-if="activationMessage" class="action-success" role="status">{{ activationMessage }}</div>
+        <button class="primary-button" type="submit" :disabled="activationLoading">{{ activationLoading ? '正在启用…' : '设置密码并启用账号' }}</button>
+      </form>
+    </section>
+  </div>
+  <div v-else class="shell">
     <aside class="sidebar">
       <a class="brand" href="#" aria-label="Duno 首页" @click.prevent="activeSection = 'overview'">
         <span class="brand-mark">盾</span>
@@ -727,5 +778,6 @@ watch(activeSection, (section) => {
         </div>
       </section>
     </main>
+  </div>
   </div>
 </template>
