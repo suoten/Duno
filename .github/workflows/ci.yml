@@ -163,6 +163,34 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress clean verify
       - name: Smoke test standalone audit verifier
         run: java -jar duno-verify-cli/target/duno-verify-cli-0.1.0.jar --help
+      - name: Verify external audit checkpoint workflow
+        env:
+          DUNO_DB_USER: duno
+          DUNO_DB_PASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          verifier="duno-verify-cli/target/duno-verify-cli-0.1.0.jar"
+          jdbc_url="jdbc:postgresql://localhost:5432/duno_migration_test"
+          checkpoint="$RUNNER_TEMP/duno-audit.checkpoint"
+          java -jar "$verifier" --url "$jdbc_url" --checkpoint-out "$checkpoint"
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "INSERT INTO duno_security_event (event_type, detail_json) VALUES ('CI_AUDIT_CHECKPOINT_APPEND', '{\"after\":\"checkpoint\"}'::jsonb)"
+          java -jar "$verifier" --url "$jdbc_url" --checkpoint "$checkpoint"
+          if java -jar "$verifier" --url "$jdbc_url" --checkpoint-out "$checkpoint"; then
+            echo "Expected checkpoint export to refuse overwriting an existing file"
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 3
+          fi
+          cp "$checkpoint" "$RUNNER_TEMP/duno-audit-tampered.checkpoint"
+          sed -i "s/^head_hash=.*/head_hash=$(printf 'f%.0s' {1..64})/" "$RUNNER_TEMP/duno-audit-tampered.checkpoint"
+          if java -jar "$verifier" --url "$jdbc_url" --checkpoint "$RUNNER_TEMP/duno-audit-tampered.checkpoint"; then
+            echo "Expected tampered checkpoint to fail"
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
 
   frontend:
     name: Frontend typecheck and build
