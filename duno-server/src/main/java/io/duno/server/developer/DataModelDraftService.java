@@ -330,6 +330,7 @@ public class DataModelDraftService {
         findSummary(modelId);
         return jdbc.query("""
                 SELECT a.id, a.migration_record_id, r.model_id, a.plan_sha256,
+                       r.plan_sha256 AS record_plan_sha256,
                        a.decision, a.decided_by, a.decided_at, a.expires_at,
                        a.decision_note, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release,
@@ -343,12 +344,13 @@ public class DataModelDraftService {
                     String digest = rs.getString("plan_sha256");
                     String snapshot = rs.getString("plan_snapshot");
                     java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
-                    boolean valid = isMigrationApprovalUsable(
-                            rs.getString("decision"), snapshot, digest,
-                            expiry == null ? null : expiry.toInstant(),
-                            rs.getString("model_status"), rs.getInt("model_version"),
-                            rs.getInt("target_draft_version"), rs.getInt("published_version"),
-                            rs.getInt("from_release"), Instant.now());
+                    boolean valid = digest.equals(rs.getString("record_plan_sha256"))
+                            && isMigrationApprovalUsable(
+                                    rs.getString("decision"), snapshot, digest,
+                                    expiry == null ? null : expiry.toInstant(),
+                                    rs.getString("model_status"), rs.getInt("model_version"),
+                                    rs.getInt("target_draft_version"), rs.getInt("published_version"),
+                                    rs.getInt("from_release"), Instant.now());
                     return new MigrationApproval(rs.getLong("id"), rs.getLong("migration_record_id"),
                             rs.getLong("model_id"), digest, rs.getString("decision"),
                             rs.getLong("decided_by"), rs.getTimestamp("decided_at").toInstant(),
