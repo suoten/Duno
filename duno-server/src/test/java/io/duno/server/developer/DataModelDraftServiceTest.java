@@ -110,7 +110,8 @@ class DataModelDraftServiceTest {
     @Test
     void approvalDecisionRejectsInvalidRecordIdBeforeDatabaseAccess() {
         assertThrows(IllegalArgumentException.class, () -> service.decideMigrationPlan(0, true, ""));
-        verifyNoInteractions(jdbc, authorization);
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        verifyNoInteractions(jdbc);
     }
 
     @Test

@@ -331,19 +331,21 @@ public class DataModelDraftService {
         return jdbc.query("""
                 SELECT a.id, a.migration_record_id, r.model_id, a.plan_sha256,
                        a.decision, a.decided_by, a.decided_at, a.expires_at,
-                       a.decision_note,
-                       (a.plan_sha256 = r.plan_sha256
-                        AND a.plan_sha256 = encode(digest(r.plan_snapshot::text, 'sha256'), 'hex')
-                        AND (a.expires_at IS NULL OR a.expires_at > CURRENT_TIMESTAMP)) AS valid
+                       a.decision_note, r.plan_snapshot::text AS plan_snapshot
                   FROM duno_data_model_migration_approval a
                   JOIN duno_data_model_migration_record r ON r.id = a.migration_record_id
                  WHERE r.model_id = ? ORDER BY a.decided_at DESC, a.id DESC
-                """, (rs, rowNum) -> new MigrationApproval(rs.getLong("id"),
-                rs.getLong("migration_record_id"), rs.getLong("model_id"),
-                rs.getString("plan_sha256"), rs.getString("decision"), rs.getLong("decided_by"),
-                rs.getTimestamp("decided_at").toInstant(),
-                rs.getTimestamp("expires_at") == null ? null : rs.getTimestamp("expires_at").toInstant(),
-                rs.getString("decision_note"), rs.getBoolean("valid")), modelId);
+                """, (rs, rowNum) -> {
+                    String digest = rs.getString("plan_sha256");
+                    String snapshot = rs.getString("plan_snapshot");
+                    java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
+                    boolean valid = verifyMigrationPlanSnapshot(snapshot, digest)
+                            && (expiry == null || expiry.toInstant().isAfter(Instant.now()));
+                    return new MigrationApproval(rs.getLong("id"), rs.getLong("migration_record_id"),
+                            rs.getLong("model_id"), digest, rs.getString("decision"),
+                            rs.getLong("decided_by"), rs.getTimestamp("decided_at").toInstant(),
+                            expiry == null ? null : expiry.toInstant(), rs.getString("decision_note"), valid);
+                }, modelId);
     }
 
     @Transactional
