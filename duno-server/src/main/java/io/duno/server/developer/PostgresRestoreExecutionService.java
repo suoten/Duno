@@ -168,7 +168,14 @@ public class PostgresRestoreExecutionService {
      * A matching pg_stat_activity entry means the restore process is still connected and must not
      * be disturbed. If PostgreSQL cannot be queried, fail closed and keep the execution reserved.
      */
-    private void reconcileAbandonedExecutions() {
+    /**
+     * Reconcile old RUNNING rows only after the configured restore deadline plus a grace period.
+     * A matching pg_stat_activity entry means the restore process is still connected and must not
+     * be disturbed. If PostgreSQL cannot be queried, fail closed and keep the execution reserved.
+     *
+     * @return number of abandoned executions successfully transitioned to FAILED
+     */
+    public int reconcileAbandonedExecutions() {
         long staleAfterMillis = timeout.plus(Duration.ofMinutes(5)).toMillis();
         List<Long> staleIds = jdbc.query("""
             SELECT id FROM duno_backup_restore_execution
@@ -176,6 +183,7 @@ public class PostgresRestoreExecutionService {
                AND started_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
              ORDER BY id
             """, (rs, row) -> rs.getLong(1), staleAfterMillis);
+        int recovered = 0;
         for (Long executionId : staleIds) {
             boolean active;
             try {
@@ -184,7 +192,7 @@ public class PostgresRestoreExecutionService {
                 throw new IllegalStateException("无法确认历史恢复进程是否仍在运行；为避免并发恢复，暂不回收遗留任务");
             }
             if (!active) {
-                jdbc.update("""
+                recovered += jdbc.update("""
                     UPDATE duno_backup_restore_execution
                        SET status='FAILED', completed_at=CURRENT_TIMESTAMP,
                            detail='恢复任务超过超时与宽限期限，且未发现对应 PostgreSQL 活动连接；已回收遗留执行状态'
@@ -192,6 +200,7 @@ public class PostgresRestoreExecutionService {
                     """, executionId);
             }
         }
+        return recovered;
     }
 
     private boolean hasActiveRestoreConnection(String applicationName) throws java.sql.SQLException {
