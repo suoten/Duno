@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
+import java.security.NoSuchAlgorithmException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -104,7 +105,7 @@ public class PostgresRestoreExecutionService {
             }
         } catch(InterruptedException interrupted) {
             Thread.currentThread().interrupt(); detail="数据库恢复被中断，目标数据库事务已终止";
-        } catch(IOException failure) {
+        } catch(IOException | NoSuchAlgorithmException failure) {
             detail="备份文件不可用或 PostgreSQL 恢复工具无法启动";
         } catch(RuntimeException failure) {
             detail=safeDetail(failure);
