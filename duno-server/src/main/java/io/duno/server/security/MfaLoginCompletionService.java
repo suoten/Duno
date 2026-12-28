@@ -24,7 +24,7 @@ import java.util.UUID;
 
 /**
  * Promotes a valid MFA challenge to a full application authentication.
- * Account state and active roles are reloaded from the database after factor verification;
+ * Account state is locked before factor verification and active roles are reloaded before promotion;
  * no roles or user IDs are accepted from the caller.
  */
 @Service
@@ -61,10 +61,14 @@ public class MfaLoginCompletionService {
         }
 
         synchronized (session) {
-            if (Boolean.TRUE.equals(session.getAttribute(COMPLETION_IN_PROGRESS_ATTRIBUTE))) {
-                return false;
+            try {
+                if (Boolean.TRUE.equals(session.getAttribute(COMPLETION_IN_PROGRESS_ATTRIBUTE))) {
+                    return false;
+                }
+                session.setAttribute(COMPLETION_IN_PROGRESS_ATTRIBUTE, Boolean.TRUE);
+            } catch (IllegalStateException invalidated) {
+                throw new MfaChallengeRequiredException();
             }
-            session.setAttribute(COMPLETION_IN_PROGRESS_ATTRIBUTE, Boolean.TRUE);
             boolean transactionManaged = TransactionSynchronizationManager.isSynchronizationActive();
             if (transactionManaged) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -82,7 +86,11 @@ public class MfaLoginCompletionService {
                 return completeLocked(request, response, session, code);
             } finally {
                 if (!transactionManaged) {
-                    session.removeAttribute(COMPLETION_IN_PROGRESS_ATTRIBUTE);
+                    try {
+                        session.removeAttribute(COMPLETION_IN_PROGRESS_ATTRIBUTE);
+                    } catch (IllegalStateException invalidated) {
+                        // The session has already been invalidated by another request.
+                    }
                 }
             }
         }

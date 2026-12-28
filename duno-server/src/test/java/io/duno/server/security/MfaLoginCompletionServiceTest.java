@@ -314,6 +314,41 @@ class MfaLoginCompletionServiceTest {
     }
 
     @Test
+    void invalidatedHttpSessionIsRejectedAsMissingChallenge() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        org.springframework.mock.web.MockHttpSession invalidated = new org.springframework.mock.web.MockHttpSession();
+        invalidated.invalidate();
+        when(request.getSession(false)).thenReturn(invalidated);
+
+        assertThrows(MfaChallengeRequiredException.class,
+                () -> service.complete(request, response, "123456"));
+
+        verifyNoInteractions(sessions, challenges, jdbc, repository);
+    }
+
+    @Test
+    void challengeMustBeAtomicallyConsumedBeforeLoginPromotion() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(sessions.requireChallenge(request)).thenReturn(challengePrincipal());
+        when(challenges.verify(73L, "123456")).thenReturn(true);
+        when(jdbc.update(contains("last_login_at"), eq(73L))).thenReturn(1);
+        when(jdbc.update(contains("UPDATE duno_mfa_login_challenge"), eq(CHALLENGE_ID), eq(73L)))
+                .thenReturn(0);
+
+        assertThrows(MfaChallengeRequiredException.class,
+                () -> service.complete(request, response, "123456"));
+
+        verify(jdbc, never()).update(contains("MFA_LOGIN_SUCCEEDED"), anyLong(), anyLong(), anyString());
+        verify(challenges, never()).recordSuccessfulLogin(anyLong());
+        verify(repository, never()).saveContext(any(), any(), any());
+        verify(request, never()).changeSessionId();
+    }
+
+    @Test
     void malformedChallengeIdentifierFailsClosedBeforeDatabaseAccess() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpServletResponse response = mock(HttpServletResponse.class);
