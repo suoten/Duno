@@ -23,7 +23,7 @@ class MfaEnrollmentAttemptServiceTest {
     void rejectsAndLocksWhenAttemptBudgetIsExhausted() {
         when(jdbc.update(contains("UPDATE duno_mfa_enrollment_attempt"), eq(7L), eq(5))).thenReturn(0);
         assertThrows(MfaEnrollmentRateLimitException.class, () -> service.reserveAttempt(7L));
-        verify(jdbc).update(contains("SET locked_until = COALESCE"), eq(7L), eq(5));
+        verify(jdbc, never()).update(contains("SET locked_until = COALESCE"), any(), any());
     }
 
     @Test

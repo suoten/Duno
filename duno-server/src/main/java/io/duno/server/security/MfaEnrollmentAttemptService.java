@@ -50,12 +50,9 @@ public class MfaEnrollmentAttemptService {
                         OR failed_attempts < ?)
                 """, userId, MAX_FAILURES);
         if (reserved != 1) {
-            jdbc.update("""
-                    UPDATE duno_mfa_enrollment_attempt
-                       SET locked_until = COALESCE(locked_until, CURRENT_TIMESTAMP + INTERVAL '15 minutes')
-                     WHERE user_id = ? AND failed_attempts >= ?
-                       AND window_started_at > CURRENT_TIMESTAMP - INTERVAL '15 minutes'
-                    """, userId, MAX_FAILURES);
+            // Do not mutate state and then throw: this method is REQUIRES_NEW,
+            // so the exception would roll back that lock update. The fifth
+            // invalid reserved attempt persists the lock in recordFailure().
             throw new MfaEnrollmentRateLimitException();
         }
     }
