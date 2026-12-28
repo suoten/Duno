@@ -65,6 +65,20 @@ public class RoleQueryService {
         return new RoleDetail(roles.get(0), permissions);
     }
 
+    @Transactional(readOnly = true)
+    public List<PermissionSummary> listPermissions() {
+        authorization.requireCurrentUserPermission(PermissionCodes.Security.ROLE_READ);
+        return jdbc.query("""
+                SELECT permission_code, permission_name, resource_code,
+                       action_code, description
+                  FROM duno_permission
+                 ORDER BY resource_code, action_code, permission_code
+                """, (rs, rowNum) -> new PermissionSummary(
+                rs.getString("permission_code"), rs.getString("permission_name"),
+                rs.getString("resource_code"), rs.getString("action_code"),
+                rs.getString("description")));
+    }
+
     public record PermissionSummary(String permissionCode, String permissionName,
                                     String resourceCode, String actionCode, String description) {
     }
