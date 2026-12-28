@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -45,7 +44,6 @@ class MfaLoginAttemptServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.reserveAttempt(0));
         assertThrows(IllegalArgumentException.class, () -> service.recordFailure(-1));
         assertThrows(IllegalArgumentException.class, () -> service.recordSuccess(0));
-        assertTrue(true);
         verifyNoInteractions(jdbc);
     }
 }

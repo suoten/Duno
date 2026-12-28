@@ -7,7 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Persistent per-account throttling for the MFA login challenge.
- * This service is groundwork only; the login challenge endpoint is not enabled yet.
+ * Challenge reservations are persisted independently so parallel requests and application instances share one budget.
  */
 @Service
 public class MfaLoginAttemptService {

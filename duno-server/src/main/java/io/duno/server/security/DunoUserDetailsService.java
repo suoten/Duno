@@ -17,7 +17,7 @@ import java.util.List;
 
 /**
  * Loads account credentials and only currently active role authorities.
- * MFA-enabled accounts remain disabled until a complete second-factor flow exists.
+ * MFA-enabled accounts remain disabled in password-only authentication and receive no full-access authority.
  */
 @Service
 public class DunoUserDetailsService implements UserDetailsService {

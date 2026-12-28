@@ -61,6 +61,47 @@ class MfaChallengeSessionServiceTest {
     }
 
     @Test
+    void rejectsChallengePrincipalWhenSessionAndSecurityContextDoNotMatch() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        service.begin(request, response, 42L, "alice");
+        MockHttpSession session = (MockHttpSession) request.getSession(false);
+        var stored = (MfaChallengeSessionService.ChallengePrincipal)
+                session.getAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
+        var forgedContextPrincipal = new MfaChallengeSessionService.ChallengePrincipal(
+                stored.userId(), stored.username(), "different-challenge", stored.expiresAtEpochMillis());
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                forgedContextPrincipal, null,
+                java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                        MfaChallengeSessionService.AUTHORITY))));
+        SecurityContextHolder.setContext(context);
+
+        assertThrows(MfaChallengeRequiredException.class, () -> service.requireChallengeUserId(request));
+        assertTrue(session.isInvalid());
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    @Test
+    void rejectsChallengeAuthenticationThatAlsoHasApplicationAuthority() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        service.begin(request, new MockHttpServletResponse(), 42L, "alice");
+        var principal = (MfaChallengeSessionService.ChallengePrincipal)
+                request.getSession(false).getAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                principal, null, java.util.List.of(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                        MfaChallengeSessionService.AUTHORITY),
+                new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                        DunoUserDetailsService.MFA_COMPLETE_AUTHORITY))));
+        SecurityContextHolder.setContext(context);
+
+        assertThrows(MfaChallengeRequiredException.class, () -> service.requireChallengeUserId(request));
+        assertNotNull(request.getSession(false));
+    }
+
+    @Test
     void rejectsExpiredChallengeAndInvalidatesSession() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         service.begin(request, new MockHttpServletResponse(), 42L, "alice");
