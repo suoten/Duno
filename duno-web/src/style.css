@@ -280,3 +280,10 @@ td small.muted { display: block; margin-top: 3px; }
 .chain-verification strong, .chain-verification span { display: block; margin-bottom: 4px; }
 .chain-verification.chain-valid { border-color: #cce5d8; background: #f5fbf7; color: #286947; }
 .chain-verification.chain-invalid { border-color: #f0c9c4; background: #fff8f7; color: #9b4037; }
+
+
+/* Sign-in and MFA challenge */
+.login-card { max-width: 440px; }
+.login-loading { padding: 16px 0; color: #7b8b9e; font-size: 12px; }
+.login-message { padding: 10px 12px; border: 1px solid #dce7f2; border-radius: 7px; background: #f6f9fc; color: #56708c; font-size: 11px; line-height: 1.6; }
+.login-back { justify-self: center; padding: 7px 12px; }

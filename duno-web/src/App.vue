@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 type User = {
   id: number
@@ -21,6 +21,14 @@ const activationConfirm = ref('')
 const activationLoading = ref(false)
 const activationError = ref('')
 const activationMessage = ref('')
+const authStatus = ref<'checking' | 'authenticated' | 'anonymous'>('checking')
+const loginStage = ref<'credentials' | 'mfa'>('credentials')
+const loginUsername = ref('')
+const loginPassword = ref('')
+const loginCode = ref('')
+const loginLoading = ref(false)
+const loginError = ref('')
+const loginMessage = ref('')
 const activeSection = ref('overview')
 const sections = [
   { id: 'overview', label: '总览', icon: '◫' },
@@ -97,6 +105,101 @@ async function activateAccount() {
   } finally {
     activationLoading.value = false
   }
+}
+
+async function checkSession() {
+  if (setupTokenFromUrl.value) return
+  try {
+    const response = await fetch('/api/v1/security/mfa/session', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    if (!response.ok) throw new Error('尚未登录')
+    const body = await response.json() as ApiEnvelope<{ username: string }>
+    if (!body.success || !body.data?.username) throw new Error('尚未登录')
+    authStatus.value = 'authenticated'
+  } catch {
+    authStatus.value = 'anonymous'
+  }
+}
+
+async function signIn() {
+  if (loginLoading.value) return
+  loginError.value = ''
+  loginMessage.value = ''
+  if (!loginUsername.value.trim() || !loginPassword.value) {
+    loginError.value = '请输入用户名和密码。'
+    return
+  }
+  loginLoading.value = true
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/security/mfa/login/challenge', {
+      method: 'POST', credentials: 'same-origin', headers,
+      body: JSON.stringify({ username: loginUsername.value.trim(), password: loginPassword.value }),
+    })
+    if (response.ok) {
+      const body = await response.json() as ApiEnvelope<null>
+      if (body.success) {
+        loginStage.value = 'mfa'
+        loginPassword.value = ''
+        loginMessage.value = '密码验证通过。请输入动态验证码，或使用一次性恢复码。'
+        return
+      }
+    }
+
+    // Non-MFA accounts continue through Spring Security's standard form-login provider.
+    const formHeaders = await csrfHeaders()
+    const form = new URLSearchParams()
+    form.set('username', loginUsername.value.trim())
+    form.set('password', loginPassword.value)
+    const formResponse = await fetch('/login', {
+      method: 'POST', credentials: 'same-origin', redirect: 'follow',
+      headers: { ...formHeaders, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    })
+    if (formResponse.redirected && !new URL(formResponse.url).pathname.endsWith('/login')) {
+      window.location.reload()
+      return
+    }
+    throw new Error('用户名或密码错误，或账户暂时不可用。')
+  } catch (cause) {
+    loginError.value = cause instanceof Error ? cause.message : '登录失败，请稍后重试。'
+  } finally {
+    loginLoading.value = false
+  }
+}
+
+async function completeMfaLogin() {
+  if (loginLoading.value) return
+  loginError.value = ''
+  const code = loginCode.value.trim()
+  if (!code) {
+    loginError.value = '请输入动态验证码或恢复码。'
+    return
+  }
+  loginLoading.value = true
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/security/mfa/login/complete', {
+      method: 'POST', credentials: 'same-origin', headers,
+      body: JSON.stringify({ code }),
+    })
+    const body = await response.json() as ApiEnvelope<null>
+    if (!response.ok || !body.success) throw new Error(body.message || '验证码无效，请重试。')
+    window.location.reload()
+  } catch (cause) {
+    loginError.value = cause instanceof Error ? cause.message : '二次验证失败，请重试。'
+  } finally {
+    loginLoading.value = false
+  }
+}
+
+function restartLogin() {
+  loginStage.value = 'credentials'
+  loginCode.value = ''
+  loginError.value = ''
+  loginMessage.value = ''
+  window.location.reload()
 }
 
 async function csrfHeaders(): Promise<Record<string, string>> {
@@ -692,6 +795,8 @@ function formatDate(value: string | null) {
   if (!value) return '从未登录'
   return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
+onMounted(() => { if (!setupTokenFromUrl.value) void checkSession() })
+
 watch(activeSection, (section) => {
   if (section === 'identity') { if (!loaded.value) void loadUsers(); if (!organizationLoaded.value) void loadOrganization() }
   if (section === 'security' && !roleCatalogLoaded.value) void loadRoles()
@@ -712,6 +817,29 @@ watch(activeSection, (section) => {
         <div v-if="activationError" class="detail-error" role="alert">{{ activationError }}</div>
         <div v-if="activationMessage" class="action-success" role="status">{{ activationMessage }}</div>
         <button class="primary-button" type="submit" :disabled="activationLoading">{{ activationLoading ? '正在启用…' : '设置密码并启用账号' }}</button>
+      </form>
+    </section>
+  </div>
+  <div v-else-if="authStatus !== 'authenticated'" class="activation-shell">
+    <section class="activation-card login-card">
+      <div class="brand-mark activation-mark">盾</div>
+      <span class="detail-kicker">DUNO SECURE SIGN-IN</span>
+      <h1>{{ loginStage === 'credentials' ? '登录 Duno' : '完成二次验证' }}</h1>
+      <p v-if="loginStage === 'credentials'">使用你的工作账号登录。已启用多因素认证的账号会在密码验证后进入第二步。</p>
+      <p v-else>请打开身份验证器输入当前 6 位验证码，或输入 32 位一次性恢复码。</p>
+      <div v-if="authStatus === 'checking'" class="login-loading" role="status">正在检查登录状态…</div>
+      <form v-else-if="loginStage === 'credentials'" class="activation-form" @submit.prevent="signIn">
+        <label>用户名<input v-model="loginUsername" maxlength="120" autocomplete="username" required autofocus></label>
+        <label>密码<input v-model="loginPassword" type="password" maxlength="256" autocomplete="current-password" required></label>
+        <div v-if="loginError" class="detail-error" role="alert">{{ loginError }}</div>
+        <button class="primary-button" type="submit" :disabled="loginLoading">{{ loginLoading ? '正在验证…' : '登录' }}</button>
+      </form>
+      <form v-else class="activation-form" @submit.prevent="completeMfaLogin">
+        <div v-if="loginMessage" class="login-message" role="status">{{ loginMessage }}</div>
+        <label>动态验证码 / 恢复码<input v-model="loginCode" type="text" inputmode="text" maxlength="32" autocomplete="one-time-code" required autofocus placeholder="6位验证码或恢复码"></label>
+        <div v-if="loginError" class="detail-error" role="alert">{{ loginError }}</div>
+        <button class="primary-button" type="submit" :disabled="loginLoading">{{ loginLoading ? '正在验证…' : '验证并登录' }}</button>
+        <button class="text-button login-back" type="button" :disabled="loginLoading" @click="restartLogin">返回登录</button>
       </form>
     </section>
   </div>

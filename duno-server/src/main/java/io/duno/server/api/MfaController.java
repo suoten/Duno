@@ -14,6 +14,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -34,6 +35,13 @@ public class MfaController {
         this.passwordChallenge = passwordChallenge;
         this.loginCompletion = loginCompletion;
     }
+
+    @GetMapping("/session")
+    public ApiResponse<SessionInfo> session(Authentication authentication, HttpServletRequest request) {
+        return ApiResponse.ok(new SessionInfo(authentication.getName()), traceId(request));
+    }
+
+    public record SessionInfo(String username) { }
 
     @PostMapping("/login/challenge")
     public ApiResponse<Void> beginLogin(@Valid @RequestBody PasswordRequest body,
