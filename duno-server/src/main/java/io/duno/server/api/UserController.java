@@ -4,6 +4,8 @@ import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.UserQueryService;
 import io.duno.server.identity.UserStatusManagementService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,14 +28,14 @@ public class UserController {
     @PatchMapping("/{userId}/status")
     public ApiResponse<Boolean> changeStatus(
             @PathVariable long userId,
-            @RequestBody StatusChangeRequest body,
+            @Valid @RequestBody StatusChangeRequest body,
             HttpServletRequest request) {
         Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
         String traceId = value instanceof String id ? id : "unknown";
         return ApiResponse.ok(statusManagement.changeStatus(userId, body.status()), traceId);
     }
 
-    public record StatusChangeRequest(String status) {
+    public record StatusChangeRequest(@NotBlank String status) {
     }
 
     @GetMapping("/{userId}")
