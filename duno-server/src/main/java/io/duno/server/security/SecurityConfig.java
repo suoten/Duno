@@ -14,7 +14,7 @@ public class SecurityConfig {
     SecurityFilterChain applicationSecurity(HttpSecurity http) throws Exception {
         return http
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/actuator/health", "/actuator/health/**", "/api/v1/identity/users/activate").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/api/v1/identity/users/activate", "/api/v1/security/csrf").permitAll()
                         .anyRequest().authenticated())
                 .formLogin(form -> form.permitAll())
                 .logout(logout -> logout.permitAll())
