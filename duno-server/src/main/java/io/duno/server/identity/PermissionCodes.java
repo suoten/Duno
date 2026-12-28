@@ -14,6 +14,7 @@ public final class PermissionCodes {
     public static final class Identity {
         public static final String USER_READ = "identity.user.read";
         public static final String USER_MANAGE = "identity.user.manage";
+        public static final String USER_UNLOCK = "identity.user.unlock";
         public static final String DEPARTMENT_READ = "identity.department.read";
         public static final String DEPARTMENT_MANAGE = "identity.department.manage";
         public static final String POSITION_READ = "identity.position.read";
