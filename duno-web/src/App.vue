@@ -545,7 +545,7 @@ async function resetMfaAuthenticator() {
   if (mfaBusy.value) return
   if (!window.confirm('这将立即停用旧认证器并撤销所有旧恢复码。你必须重新绑定并启用 MFA。确定继续吗？')) return
   const factor = mfaResetCode.value.trim()
-  if (!/^\\d{6}$/.test(factor) && !/^[A-Za-z0-9_-]{32}$/.test(factor)) {
+  if (!/^\d{6}$/.test(factor) && !/^[A-Za-z0-9_-]{32}$/.test(factor)) {
     mfaError.value = '请输入6位动态验证码或32位未使用的恢复码。'
     return
   }

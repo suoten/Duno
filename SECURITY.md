@@ -30,7 +30,7 @@ The repository now contains a two-stage MFA login flow and a self-service enroll
 - `POST /api/v1/security/mfa/enrollment` creates a pending TOTP seed. The seed is encrypted with AES-256-GCM and expires after 10 minutes.
 - `POST /api/v1/security/mfa/enrollment/confirm` proves possession of the pending seed and moves it to the confirmed-secret column. Confirmation alone deliberately does **not** enable MFA.
 - `POST /api/v1/security/mfa/activate` requires a fresh TOTP proof, atomically enables MFA, consumes that time step, issues ten one-time recovery codes, and invalidates the current authenticated session. The next login must complete MFA.
-- Recovery codes are returned only once at activation. The database stores SHA-256 digests; each code is consumed atomically once. Self-service recovery-code rotation is available after a fresh TOTP or unused recovery-code proof. Lost-device recovery/reset is not yet exposed.
+- Recovery codes are returned only once at activation. The database stores SHA-256 digests; each code is consumed atomically once. Self-service recovery-code rotation is available after a fresh TOTP or unused recovery-code proof. Lost-authenticator reset is available after a fresh TOTP or unused recovery-code proof; administrator-assisted recovery and production recovery operations still require review.
 
 ### Login and session boundary
 

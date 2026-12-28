@@ -14,6 +14,10 @@ This document describes the current Duno development implementation. It is not a
 
 The UI displays the secret and `otpauth://` provisioning URI for manual entry. QR-code rendering is not currently included.
 
+## Lost-authenticator reset
+
+If an MFA-enabled user has lost the authenticator but still has a current TOTP or one unused recovery code, they can use `POST /api/v1/security/mfa/recovery/reset-authenticator` from **安全策略 → 多因素认证**. The service verifies the factor, disables and clears the old authenticator, revokes every remaining old recovery code, records `MFA_AUTHENTICATOR_RESET`, and creates a new pending enrollment. The user must add the new secret, confirm it, and activate MFA again. The current authenticated session remains available to finish setup. If the user abandons setup, password-only login is possible until MFA is re-enabled; the reset action therefore requires a fresh factor proof and is audited.
+
 ## Recovery-code rotation
 
 An MFA-authenticated user can rotate recovery codes from **安全策略 → 多因素认证** using `POST /api/v1/security/mfa/recovery-codes/rotate`. The request must include either a fresh six-digit TOTP code or an unused 32-character recovery code. The service consumes that factor, revokes all remaining unused recovery codes, issues a replacement set, and returns the new codes once. The rotation and factor consumption share one transaction; if rotation fails, the factor consumption rolls back. The user must confirm before rotating because old codes become invalid immediately.
