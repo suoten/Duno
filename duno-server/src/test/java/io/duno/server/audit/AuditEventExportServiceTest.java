@@ -68,6 +68,28 @@ class AuditEventExportServiceTest {
 
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
+    void exportsUtf8CsvUsingTheRequestedFilters() {
+        AuditRow row = new AuditRow(17L, "LOGIN_SUCCEEDED", 4L, "alice", "Alice",
+                9L, "bob", "Bob", "{\"method\":\"PASSWORD\"}",
+                Instant.parse("2026-12-28T12:00:00Z"));
+        doReturn(List.of(row)).when(jdbc).query(anyString(), any(RowMapper.class), any(Object[].class));
+        Instant from = Instant.parse("2026-12-28T00:00:00Z");
+        Instant to = Instant.parse("2026-12-28T23:59:59Z");
+
+        byte[] exported = service.exportCsv(" LOGIN_SUCCEEDED ", " alice ", " ", from, to);
+        String csv = new String(exported, java.nio.charset.StandardCharsets.UTF_8);
+
+        assertTrue(csv.startsWith("\uFEFF"));
+        assertTrue(csv.contains("LOGIN_SUCCEEDED"));
+        assertTrue(csv.contains("alice"));
+        assertTrue(csv.contains("bob"));
+        assertTrue(csv.contains("{\"\"method\"\":\"\"PASSWORD\"\"}"));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Audit.EVENT_EXPORT);
+        verify(jdbc).query(contains("LIMIT ?"), any(RowMapper.class), any(Object[].class));
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
     void refusesExportsLargerThanTenThousandRows() {
         List<AuditRow> oversized = java.util.Collections.nCopies(
                 AuditEventExportService.MAX_EXPORT_ROWS + 1,
