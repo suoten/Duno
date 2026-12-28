@@ -1,5 +1,19 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+
+type User = {
+  id: number
+  username: string
+  displayName: string
+  status: string
+  departmentId: number | null
+  departmentName: string | null
+  lastLoginAt: string | null
+  roleCodes: string[]
+  positionCodes: string[]
+}
+type UserPage = { items: User[]; total: number; page: number; size: number }
+type ApiEnvelope<T> = { success: boolean; code: string; message: string; data: T; traceId: string }
 
 const activeSection = ref('overview')
 const sections = [
@@ -8,48 +22,100 @@ const sections = [
   { id: 'security', label: '安全策略', icon: '◇' },
   { id: 'audit', label: '审计中心', icon: '≋' },
 ]
+const title = computed(() => sections.find((item) => item.id === activeSection.value)?.label ?? '总览')
+const keyword = ref('')
+const status = ref('')
+const page = ref(0)
+const pageSize = 10
+const users = ref<User[]>([])
+const total = ref(0)
+const loading = ref(false)
+const loaded = ref(false)
+const error = ref('')
+const traceId = ref('')
+const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
-const title = () => sections.find((item) => item.id === activeSection.value)?.label ?? '总览'
+async function loadUsers() {
+  loading.value = true
+  error.value = ''
+  const params = new URLSearchParams({ page: String(page.value), size: String(pageSize) })
+  if (keyword.value.trim()) params.set('keyword', keyword.value.trim())
+  if (status.value) params.set('status', status.value)
+  try {
+    const response = await fetch(`/api/v1/identity/users?${params.toString()}`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+    const contentType = response.headers.get('content-type') ?? ''
+    if (contentType.includes('text/html')) {
+      throw new Error('当前尚未登录，或登录会话已失效。请先通过服务端登录后再访问用户目录。')
+    }
+    const body = await response.json() as ApiEnvelope<UserPage>
+    traceId.value = body.traceId ?? ''
+    if (!response.ok || !body.success) {
+      if (response.status === 401 || response.status === 403) {
+        throw new Error(response.status === 401 ? '登录状态无效，请重新登录。' : '当前账号没有查看用户目录的权限。')
+      }
+      throw new Error(body.message || `请求失败（HTTP ${response.status}）`)
+    }
+    users.value = body.data.items
+    total.value = body.data.total
+    loaded.value = true
+  } catch (cause) {
+    users.value = []
+    total.value = 0
+    error.value = cause instanceof Error ? cause.message : '暂时无法连接服务，请稍后重试。'
+  } finally {
+    loading.value = false
+  }
+}
+
+function searchUsers() {
+  page.value = 0
+  void loadUsers()
+}
+function changePage(next: number) {
+  if (next < 0 || next >= pageCount.value || loading.value) return
+  page.value = next
+  void loadUsers()
+}
+function statusLabel(value: string) {
+  return ({ ACTIVE: '正常', DISABLED: '已停用', LOCKED: '已锁定', PENDING: '待启用' } as Record<string, string>)[value] ?? value
+}
+function formatDate(value: string | null) {
+  if (!value) return '从未登录'
+  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+}
+watch(activeSection, (section) => {
+  if (section === 'identity' && !loaded.value) void loadUsers()
+})
 </script>
 
 <template>
   <div class="shell">
     <aside class="sidebar">
-      <a class="brand" href="#" aria-label="Duno 首页">
+      <a class="brand" href="#" aria-label="Duno 首页" @click.prevent="activeSection = 'overview'">
         <span class="brand-mark">盾</span>
         <span><strong>Duno</strong><small>盾诺 · 安全应用基座</small></span>
       </a>
-
       <div class="nav-caption">工作空间</div>
       <nav aria-label="主导航">
-        <button
-          v-for="item in sections"
-          :key="item.id"
-          class="nav-item"
-          :class="{ active: activeSection === item.id }"
-          type="button"
-          @click="activeSection = item.id"
-        >
-          <span class="nav-icon">{{ item.icon }}</span>
-          {{ item.label }}
+        <button v-for="item in sections" :key="item.id" class="nav-item"
+          :class="{ active: activeSection === item.id }" type="button" @click="activeSection = item.id">
+          <span class="nav-icon">{{ item.icon }}</span>{{ item.label }}
         </button>
       </nav>
-
-      <div class="sidebar-bottom">
-        <span class="status-dot"></span>
-        <span>界面原型 · 尚未连接业务服务</span>
-      </div>
+      <div class="sidebar-bottom"><span class="status-dot"></span><span>安全服务端 · 会话认证</span></div>
     </aside>
 
     <main class="main">
       <header class="topbar">
-        <div class="breadcrumb">Duno <span>/</span> {{ title() }}</div>
-        <div class="profile"><span class="avatar">D</span><span>演示界面</span></div>
+        <div class="breadcrumb">Duno <span>/</span> {{ title }}</div>
+        <div class="profile"><span class="avatar">D</span><span>管理工作台</span></div>
       </header>
-
       <section class="content">
         <div class="eyebrow">SECURE APPLICATION FOUNDATION</div>
-        <h1>{{ title() }}</h1>
+        <h1>{{ title }}</h1>
         <p class="lead">让安全能力成为默认能力，让复杂管理保持清晰简单。</p>
 
         <template v-if="activeSection === 'overview'">
@@ -57,48 +123,63 @@ const title = () => sections.find((item) => item.id === activeSection.value)?.la
             <div>
               <div class="welcome-label">欢迎使用 Duno 盾诺</div>
               <h2>安全、清晰、可验证。</h2>
-              <p>这里将成为企业安全管理的统一入口。当前版本正在搭建基础工程，身份、组织与权限管理的服务端接口已逐步建立，前端工作台正在接入中。</p>
+              <p>这里是企业安全管理的统一入口。身份与组织服务端已具备用户、角色、部门、岗位管理能力，用户目录现已开始接入真实 API。</p>
+              <button class="welcome-action" type="button" @click="activeSection = 'identity'">进入身份管理 <span>→</span></button>
             </div>
             <div class="shield-art" aria-hidden="true"><span>盾</span></div>
           </div>
-
-          <div class="section-heading">
-            <div><h2>建设进度</h2><p>当前工程阶段的真实交付状态</p></div>
-            <span class="phase">BOOTSTRAP · 0.1.0</span>
-          </div>
-
+          <div class="section-heading"><div><h2>建设进度</h2><p>当前工程阶段的真实交付状态</p></div><span class="phase">BOOTSTRAP · 0.1.0</span></div>
           <div class="progress-grid">
-            <article class="progress-card">
-              <span class="card-icon">⌘</span>
-              <strong>工程基座</strong>
-              <span class="card-state done">已建立</span>
-              <p>Maven 多模块与 Spring Boot 服务入口</p>
-            </article>
-            <article class="progress-card">
-              <span class="card-icon">▤</span>
-              <strong>数据底座</strong>
-              <span class="card-state working">初始化中</span>
-              <p>PostgreSQL 与 Flyway 数据库迁移</p>
-            </article>
-            <article class="progress-card">
-              <span class="card-icon">♙</span>
-              <strong>身份与组织 API</strong>
-              <span class="card-state working">服务端已交付</span>
-              <p>用户、角色、部门、岗位查询与管理接口；前端尚未接入</p>
-            </article>
-            <article class="progress-card">
-              <span class="card-icon">≋</span>
-              <strong>审计与核验</strong>
-              <span class="card-state planned">建设中</span>
-              <p>审计事件查询已具备基础接口，防篡改链与独立核验待完善</p>
-            </article>
+            <article class="progress-card"><span class="card-icon">⌘</span><strong>工程基座</strong><span class="card-state done">已建立</span><p>Maven 多模块与 Spring Boot 服务入口</p></article>
+            <article class="progress-card"><span class="card-icon">▤</span><strong>数据底座</strong><span class="card-state done">迁移校验通过</span><p>PostgreSQL 与 Flyway 数据库迁移</p></article>
+            <article class="progress-card"><span class="card-icon">♙</span><strong>身份与组织 API</strong><span class="card-state done">服务端已交付</span><p>用户、角色、部门、岗位查询与管理接口</p></article>
+            <article class="progress-card"><span class="card-icon">≋</span><strong>审计与核验</strong><span class="card-state working">持续建设</span><p>审计事件查询已具备基础接口，防篡改链与独立核验待完善</p></article>
           </div>
         </template>
 
+        <template v-else-if="activeSection === 'identity'">
+          <div class="page-toolbar">
+            <div><h2>用户目录</h2><p>查询用户身份、组织归属与账号状态。敏感凭据不会通过此接口返回。</p></div>
+            <button class="primary-button" type="button" :disabled="loading" @click="loadUsers">刷新列表</button>
+          </div>
+          <div class="filter-panel">
+            <label class="search-field"><span>搜索用户</span><input v-model="keyword" maxlength="100" placeholder="输入用户名或姓名" @keyup.enter="searchUsers"></label>
+            <label class="filter-field"><span>账号状态</span><select v-model="status"><option value="">全部状态</option><option value="ACTIVE">正常</option><option value="DISABLED">已停用</option><option value="LOCKED">已锁定</option><option value="PENDING">待启用</option></select></label>
+            <button class="primary-button" type="button" :disabled="loading" @click="searchUsers">查询</button>
+            <button class="text-button" type="button" @click="keyword = ''; status = ''; searchUsers()">重置</button>
+          </div>
+
+          <div v-if="error" class="feedback error-feedback" role="alert">
+            <strong>暂时无法加载用户目录</strong><p>{{ error }}</p>
+            <small v-if="traceId">追踪编号：{{ traceId }}</small>
+            <button class="text-button" type="button" @click="loadUsers">重试</button>
+          </div>
+          <div v-else class="table-panel">
+            <div class="table-meta"><span>用户列表</span><span>{{ loading ? '正在加载…' : `共 ${total} 位用户` }}</span></div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>用户</th><th>所属部门</th><th>角色</th><th>账号状态</th><th>最近登录</th></tr></thead>
+                <tbody>
+                  <tr v-for="user in users" :key="user.id">
+                    <td><div class="user-cell"><span class="user-avatar">{{ (user.displayName || user.username).slice(0, 1).toUpperCase() }}</span><span><strong>{{ user.displayName || '未设置姓名' }}</strong><small>{{ user.username }} · #{{ user.id }}</small></span></div></td>
+                    <td>{{ user.departmentName || '未分配部门' }}</td>
+                    <td><div class="tag-list"><span v-for="role in user.roleCodes" :key="role" class="tag">{{ role }}</span><span v-if="!user.roleCodes.length" class="muted">未分配</span></div></td>
+                    <td><span class="user-status" :class="user.status.toLowerCase()">{{ statusLabel(user.status) }}</span></td>
+                    <td class="date-cell">{{ formatDate(user.lastLoginAt) }}</td>
+                  </tr>
+                  <tr v-if="!loading && users.length === 0"><td colspan="5" class="empty-state"><strong>没有找到匹配的用户</strong><span>试试调整关键词或状态筛选条件。</span></td></tr>
+                  <tr v-if="loading && users.length === 0"><td colspan="5" class="empty-state">正在读取用户数据…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="pagination"><span>第 {{ page + 1 }} / {{ pageCount }} 页</span><div><button type="button" :disabled="page === 0 || loading" @click="changePage(page - 1)">上一页</button><button type="button" :disabled="page + 1 >= pageCount || loading" @click="changePage(page + 1)">下一页</button></div></div>
+          </div>
+          <p class="security-note">访问受服务端权限控制。若账号缺少“用户读取”权限，系统会拒绝请求；前端不会绕过权限校验。</p>
+        </template>
+
         <div v-else class="placeholder-card">
-          <span class="placeholder-icon">◇</span>
-          <h2>{{ title() }}模块正在建设</h2>
-          <p>此入口目前仅用于导航结构预览，尚未接入真实业务功能。</p>
+          <span class="placeholder-icon">◇</span><h2>{{ title }}模块正在建设</h2>
+          <p>该模块尚未接入完整业务流程，当前不会展示虚假的功能入口。</p>
           <button type="button" class="back-button" @click="activeSection = 'overview'">返回总览</button>
         </div>
       </section>
