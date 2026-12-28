@@ -74,6 +74,37 @@ public class UserManagementService {
     }
 
     @Transactional
+    public CreatedUser reissueSetupToken(long userId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Identity.USER_MANAGE);
+        if (userId < 1) throw new IllegalArgumentException("用户ID必须大于0");
+        long actorId = actorId();
+        SetupAccount account;
+        try {
+            account = jdbc.queryForObject("""
+                    SELECT id, status FROM duno_user WHERE id = ? FOR UPDATE
+                    """, (rs, rowNum) -> new SetupAccount(rs.getLong("id"), rs.getString("status")), userId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new UserNotFoundException(userId);
+        }
+        if (!"PENDING".equals(account.status())) {
+            throw new IllegalArgumentException("只有待启用账号可以重新签发初始化链接");
+        }
+        String token = newSetupToken();
+        int changed = jdbc.update("""
+                UPDATE duno_user
+                   SET setup_token_hash = ?, setup_token_expires_at = CURRENT_TIMESTAMP + INTERVAL '24 hours',
+                       setup_token_used_at = NULL, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND status = 'PENDING'
+                """, sha256(token), userId);
+        if (changed != 1) throw new IllegalStateException("初始化凭证签发失败");
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('USER_SETUP_TOKEN_REISSUED', ?, ?, jsonb_build_object('expiresInHours', 24))
+                """, actorId, userId);
+        return new CreatedUser(userId, token, 24);
+    }
+
+    @Transactional
     public void activate(String token, String newPassword) {
         if (token == null || token.length() < 32 || token.length() > 128) {
             throw new IllegalArgumentException("初始化链接无效或已过期");
