@@ -139,14 +139,15 @@ public class DataModelDraftService {
         for (FieldDefinition field : current) {
             FieldDefinition old = oldByCode.get(field.fieldCode());
             if (old == null) {
-                boolean safeAdd = !field.required();
+                boolean safeAdd = !field.required() && !field.uniqueValue();
                 changes.add(new FieldChange("ADD", field.fieldCode(), null, field.fieldType(),
                         safeAdd ? "SAFE_ADDITIVE" : "REQUIRES_BACKFILL",
                         safeAdd ? "新增可空字段，可生成非执行性 SQL 建议"
-                                : "新增必填字段需要默认值或数据回填，不能自动迁移"));
+                                : field.required() ? "新增必填字段需要默认值或数据回填，不能自动迁移"
+                                : "新增唯一约束可能因现有重复数据失败，需要人工检查"));
                 if (safeAdd && fromRelease > 0) {
                     safeStatements.add("ALTER TABLE \"" + table + "\" ADD COLUMN \""
-                            + field.fieldCode() + "\\" " + postgresType(field) + ";");
+                            + field.fieldCode() + "\" " + postgresType(field) + ";");
                 } else if (!safeAdd) {
                     manualReview = true;
                 }
