@@ -54,7 +54,7 @@ BEGIN
                       CONSTRAINT = 'ck_duno_security_permission_catalog';
         END IF;
     END IF;
-    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+    IF TG_OP = 'DELETE' THEN\n        RETURN OLD;\n    END IF;\n    RETURN NEW;
 END;
 $$;
 
