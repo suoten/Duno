@@ -1,0 +1,84 @@
+package io.duno.server.security;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class MfaEnrollmentServiceTest {
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final TotpService totp = new TotpService();
+    private final MfaSecretEncryptionService encryption = mock(MfaSecretEncryptionService.class);
+    private final Clock clock = Clock.fixed(Instant.ofEpochSecond(1_700_000_000L), ZoneOffset.UTC);
+    private final MfaEnrollmentService service = new MfaEnrollmentService(jdbc, totp, encryption, clock);
+
+    @Test
+    void beginStoresEncryptedSeedAndReturnsTenMinuteExpiry() {
+        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
+                .thenReturn(account(12L, false, null, null, null));
+        when(encryption.encrypt(anyString())).thenReturn("v1.encrypted");
+        when(jdbc.update(contains("SET mfa_secret_ciphertext"), eq("v1.encrypted"), any(java.sql.Timestamp.class), eq(12L))).thenReturn(1);
+
+        MfaEnrollmentService.Enrollment result = service.begin("alice");
+        assertTrue(result.secret().matches("[A-Z2-7]{32}"));
+        assertTrue(result.provisioningUri().startsWith("otpauth://totp/Duno:alice?"));
+        assertEquals(clock.instant().plusSeconds(600), result.expiresAt());
+        verify(jdbc).update(contains("SET mfa_secret_ciphertext"), eq("v1.encrypted"), any(java.sql.Timestamp.class), eq(12L));
+    }
+
+    @Test
+    void confirmRecordsMatchedStepAndLeavesMfaDisabledUntilLoginChallengeExists() {
+        String secret = totp.generateSecret();
+        String ciphertext = "v1.pending";
+        String code = totp.codeAt(secret, clock.instant(), 6);
+        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
+                .thenReturn(account(12L, false, null, ciphertext, clock.instant().plusSeconds(600)));
+        when(encryption.decrypt(ciphertext)).thenReturn(secret);
+        when(jdbc.update(contains("SET mfa_confirmed_at"), anyLong(), eq(12L), eq(ciphertext))).thenReturn(1);
+
+        assertDoesNotThrow(() -> service.confirm("alice", code));
+        verify(jdbc).update(contains("mfa_enabled = FALSE"), anyLong(), eq(12L), eq(ciphertext));
+        verify(jdbc).update(contains("MFA_ENROLLMENT_CONFIRMED"), eq(12L));
+    }
+
+    @Test
+    void rejectsExpiredEnrollmentWithoutDecryptingOrUpdating() {
+        String ciphertext = "v1.pending";
+        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
+                .thenReturn(account(12L, false, null, ciphertext, clock.instant().minusSeconds(1)));
+
+        assertThrows(IllegalStateException.class, () -> service.confirm("alice", "123456"));
+        verify(encryption, never()).decrypt(anyString());
+        verify(jdbc, never()).update(contains("SET mfa_confirmed_at"), anyLong(), anyLong(), anyString());
+    }
+
+    @Test
+    void rejectsInvalidCodeWithoutChangingEnrollment() {
+        String ciphertext = "v1.pending";
+        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
+                .thenReturn(account(12L, false, null, ciphertext, clock.instant().plusSeconds(600)));
+        when(encryption.decrypt(ciphertext)).thenReturn(totp.generateSecret());
+        assertThrows(IllegalArgumentException.class, () -> service.confirm("alice", "000000"));
+        verify(jdbc, never()).update(contains("SET mfa_confirmed_at"), anyLong(), anyLong(), anyString());
+    }
+
+    @Test
+    void rejectsAlreadyEnabledAccountAtEnrollmentStart() {
+        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
+                .thenReturn(account(12L, true, null, "v1.pending", null));
+        assertThrows(IllegalStateException.class, () -> service.begin("alice"));
+        verify(encryption, never()).encrypt(anyString());
+    }
+
+    private static MfaEnrollmentService.Account account(long id, boolean enabled, Instant confirmedAt,
+                                                          String ciphertext, Instant expiresAt) {
+        return new MfaEnrollmentService.Account(id, "ACTIVE", enabled, confirmedAt, ciphertext, expiresAt);
+    }
+}
