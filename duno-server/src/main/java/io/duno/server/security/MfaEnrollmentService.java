@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
+import java.util.List;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -142,13 +143,13 @@ public class MfaEnrollmentService {
             throw new IllegalArgumentException("MFA activation could not be completed; verify the code and try again");
         }
 
-        List<String> recoveryCodes = recoveryCodesService().rotate(account.id());
+        List<String> issuedRecoveryCodes = recoveryCodes.rotate(account.id());
         attempts.recordSuccess(account.id());
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('MFA_ENABLED', ?, ?, '{}'::jsonb)
                 """, account.id(), account.id());
-        return recoveryCodes;
+        return issuedRecoveryCodes;
     }
 
     private Account loadActiveAccount(String username, boolean lock) {
