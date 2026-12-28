@@ -4,6 +4,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import java.util.List;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -84,6 +85,6 @@ class UserRoleAssignmentServiceTest {
 
     private static void authenticate() {
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken("security-operator", "n/a"));
+                UsernamePasswordAuthenticationToken.authenticated("security-operator", "n/a", List.of()));
     }
 }
