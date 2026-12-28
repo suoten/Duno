@@ -167,6 +167,7 @@ jobs:
         env:
           DUNO_DB_USER: duno
           DUNO_DB_PASSWORD: duno_ci_only
+          PGPASSWORD: duno_ci_only
         run: |
           set -euo pipefail
           verifier="duno-verify-cli/target/duno-verify-cli-0.1.0.jar"
