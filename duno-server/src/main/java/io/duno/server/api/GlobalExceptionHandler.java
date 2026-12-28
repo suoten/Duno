@@ -22,6 +22,13 @@ public class GlobalExceptionHandler {
                 "VALIDATION_ERROR", "请求参数校验失败", traceId(request)));
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiResponse<Void>> handleBadRequest(
+            IllegalArgumentException exception, HttpServletRequest request) {
+        return ResponseEntity.badRequest().body(ApiResponse.failure(
+                "INVALID_ARGUMENT", exception.getMessage(), traceId(request)));
+    }
+
     @ExceptionHandler(IdentityAccessDeniedException.class)
     public ResponseEntity<ApiResponse<Void>> handleAccessDenied(
             IdentityAccessDeniedException exception, HttpServletRequest request) {
