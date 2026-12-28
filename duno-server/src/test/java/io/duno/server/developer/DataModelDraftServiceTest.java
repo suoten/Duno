@@ -182,6 +182,25 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationPlanDoesNotAutoAddUniqueColumns() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 3, 2, java.time.Instant.EPOCH);
+        var previous = List.of(new DataModelDraftService.FieldDefinition(
+                "name", "名称", "STRING", false, false, 80, 0));
+        var current = List.of(
+                new DataModelDraftService.FieldDefinition("name", "名称", "STRING", false, false, 80, 0),
+                new DataModelDraftService.FieldDefinition("external_ref", "外部编号",
+                        "STRING", false, true, 64, 1));
+
+        var plan = DataModelDraftService.buildMigrationPlan(model, 1, previous, current);
+
+        assertTrue(plan.safeSqlSuggestions().isEmpty());
+        assertTrue(plan.manualReviewRequired());
+        assertTrue(plan.changes().stream().anyMatch(change ->
+                change.fieldCode().equals("external_ref") && change.risk().equals("REQUIRES_REVIEW")));
+    }
+
+    @Test
     void firstMigrationPlanNeverSuggestsExecutableDdl() {
         var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
                 "客户档案", "", "DRAFT", 1, 1, java.time.Instant.EPOCH);

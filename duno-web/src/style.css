@@ -356,3 +356,13 @@ td small.muted { display: block; margin-top: 3px; }
 .model-release-row small { color: var(--muted, #718096); font-size: 10px; }
 .model-release-row code { color: var(--muted, #718096); font: 10px ui-monospace, SFMono-Regular, Consolas, monospace; }
 @media (max-width: 560px) { .model-release-row { align-items: flex-start; flex-direction: column; } }
+
+
+.model-migration-warning, .model-migration-safe { padding: 10px 12px; border-radius: 7px; font-size: 12px; line-height: 1.6; }
+.model-migration-warning { border: 1px solid #e6c58a; background: #fff8e9; color: #815719; }
+.model-migration-safe { border: 1px solid #b9dfc7; background: #effaf3; color: #24613c; }
+.model-migration-changes { display: grid; gap: 8px; margin: 12px 0; }
+.model-migration-change { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; }
+.model-migration-change strong { color: var(--ink, #26364b); font-size: 12px; }
+.model-migration-change span, .model-migration-change small { color: var(--muted, #718096); font-size: 11px; line-height: 1.5; }
+.model-migration-subtitle { margin: 16px 0 8px; color: var(--ink, #26364b); font-size: 13px; }

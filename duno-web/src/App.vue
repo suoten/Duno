@@ -1743,7 +1743,7 @@ watch(securityTab, (tab) => {
                 <div class="model-editor-footer">
                   <span>系统保留字段（id、created_at、updated_at 等）由平台统一管理。</span>
                   <div><button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving || modelPreviewLoading" @click="previewModelSql">{{ modelPreviewLoading ? '生成中…' : 'SQL 预览' }}</button>
-                    <button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelMigrationLoading" @click="loadModelMigrationPlan">{{ modelMigrationLoading ? '分析中…' : '迁移风险分析' }}</button>
+                    <button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelMigrationLoading || modelSaving" @click="loadModelMigrationPlan">{{ modelMigrationLoading ? '分析中…' : '迁移风险分析' }}</button>
                     <button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving || modelPublishing || modelPreviewLoading" @click="publishModelDraft">{{ modelPublishing ? '发布中…' : '发布版本' }}</button>
                     <button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving" @click="archiveDataModel">归档草稿</button>
                     <button class="primary-button" type="button" :disabled="modelSaving || modelDraftStatus !== 'DRAFT'" @click="saveModelDraft">{{ modelSaving ? '正在保存…' : '保存模型草稿' }}</button></div>
@@ -1763,6 +1763,7 @@ watch(securityTab, (tab) => {
             <section class="model-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="model-migration-title">
               <div class="model-preview-heading"><div><span class="detail-kicker">SCHEMA MIGRATION PLAN</span><h2 id="model-migration-title">结构变更与迁移风险</h2><p>{{ modelMigrationPlan.tableName }} · 对比发布版本 {{ modelMigrationPlan.fromRelease }} 与草稿 v{{ modelMigrationPlan.draftVersion }}</p></div>
                 <button class="text-button" type="button" aria-label="关闭迁移分析" @click="modelMigrationPlan = null">关闭</button></div>
+              <p class="security-note">分析基于服务器已保存的草稿；如刚修改字段，请先保存后重新分析。</p>
               <p v-if="modelMigrationPlan.manualReviewRequired" class="model-migration-warning">存在需要人工评审的变更；系统不会自动执行这些操作。</p>
               <p v-else class="model-migration-safe">当前差异仅包含可空新增字段。</p>
               <div v-if="modelMigrationPlan.changes.length" class="model-migration-changes">

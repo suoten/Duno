@@ -141,7 +141,7 @@ public class DataModelDraftService {
             if (old == null) {
                 boolean safeAdd = !field.required() && !field.uniqueValue();
                 changes.add(new FieldChange("ADD", field.fieldCode(), null, field.fieldType(),
-                        safeAdd ? "SAFE_ADDITIVE" : "REQUIRES_BACKFILL",
+                        safeAdd ? "SAFE_ADDITIVE" : field.required() ? "REQUIRES_BACKFILL" : "REQUIRES_REVIEW",
                         safeAdd ? "新增可空字段，可生成非执行性 SQL 建议"
                                 : field.required() ? "新增必填字段需要默认值或数据回填，不能自动迁移"
                                 : "新增唯一约束可能因现有重复数据失败，需要人工检查"));
