@@ -37,6 +37,24 @@ jobs:
           cache: maven
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Smoke test isolated PostgreSQL archive restore
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/duno-restore-smoke.dump"
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE SCHEMA ci_restore_probe;
+          CREATE TABLE ci_restore_probe.restore_probe (id BIGINT PRIMARY KEY, payload TEXT NOT NULL);
+          INSERT INTO ci_restore_probe.restore_probe VALUES (1, 'restore-ok'), (2, 'transactional-restore');
+          SQL
+          pg_dump --host localhost --username duno --dbname duno_migration_test --format=custom --schema=ci_restore_probe --no-owner --no-privileges --file "$archive"
+          createdb --host localhost --username duno duno_restore_ci
+          pg_restore --no-password --exit-on-error --single-transaction --clean --if-exists --no-owner --no-privileges --host localhost --username duno --dbname duno_restore_ci "$archive"
+          restored=$(psql --host localhost --username duno --dbname duno_restore_ci --tuples-only --no-align --command "SELECT COUNT(*) FROM ci_restore_probe.restore_probe WHERE payload IN ('restore-ok', 'transactional-restore')")
+          test "$restored" -eq 2
+          dropdb --host localhost --username duno duno_restore_ci
+          rm -f "$archive"
       - name: Validate PostgreSQL migrations
         env:
           PGPASSWORD: duno_ci_only
