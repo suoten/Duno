@@ -3,6 +3,7 @@ package io.duno.server.api;
 import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.UserNotFoundException;
+import io.duno.server.identity.UsernameAlreadyExistsException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +29,13 @@ public class GlobalExceptionHandler {
             IllegalArgumentException exception, HttpServletRequest request) {
         return ResponseEntity.badRequest().body(ApiResponse.failure(
                 "INVALID_ARGUMENT", exception.getMessage(), traceId(request)));
+    }
+
+    @ExceptionHandler(UsernameAlreadyExistsException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUsernameConflict(
+            UsernameAlreadyExistsException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.failure(
+                "USERNAME_ALREADY_EXISTS", exception.getMessage(), traceId(request)));
     }
 
     @ExceptionHandler(UserNotFoundException.class)
