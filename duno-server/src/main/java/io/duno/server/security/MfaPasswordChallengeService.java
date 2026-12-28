@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * Verifies the primary credential for MFA-enabled accounts and creates only
@@ -19,6 +20,7 @@ public class MfaPasswordChallengeService {
     private final JdbcTemplate jdbc;
     private final PasswordEncoder passwords;
     private final MfaChallengeSessionService sessions;
+    private volatile String dummyPasswordHash;
 
     public MfaPasswordChallengeService(
             JdbcTemplate jdbc, PasswordEncoder passwords, MfaChallengeSessionService sessions) {
@@ -46,21 +48,22 @@ public class MfaPasswordChallengeService {
                     rs.getTimestamp("mfa_confirmed_at"),
                     rs.getTimestamp("locked_until")), username);
         } catch (EmptyResultDataAccessException missing) {
+            // Perform one password-hash verification even for unknown usernames so
+            // the public challenge endpoint does not become a cheap account oracle.
+            passwords.matches(password, dummyPasswordHash());
             throw new MfaAuthenticationException();
         }
 
+        // Always perform the expensive hash check before status/lock decisions.
+        // This keeps locked and inactive accounts closer to the normal failure path.
+        boolean passwordMatches = passwords.matches(password, account.passwordHash());
         boolean unlocked = account.lockedUntil() == null
                 || !account.lockedUntil().toInstant().isAfter(Instant.now());
-        if (!"ACTIVE".equals(account.status()) || !unlocked) {
-            // Do not keep incrementing or extending a lock for requests that arrive
-            // while the account is already temporarily locked.
-            throw new MfaAuthenticationException();
-        }
-
-        if (!passwords.matches(password, account.passwordHash())) {
+        if (!"ACTIVE".equals(account.status()) || !unlocked || !passwordMatches) {
             // Ordinary accounts are throttled by Spring Security's authentication
-            // provider; only MFA accounts use this dedicated password-stage counter.
-            if (account.mfaEnabled()) {
+            // provider; only unlocked MFA accounts use this dedicated password-stage counter.
+            if ("ACTIVE".equals(account.status()) && unlocked
+                    && account.mfaEnabled() && !passwordMatches) {
                 recordPasswordFailure(account.username());
             }
             throw new MfaAuthenticationException();
@@ -71,6 +74,20 @@ public class MfaPasswordChallengeService {
         }
 
         sessions.begin(request, response, account.id(), account.username());
+    }
+
+    private String dummyPasswordHash() {
+        String current = dummyPasswordHash;
+        if (current == null) {
+            synchronized (this) {
+                current = dummyPasswordHash;
+                if (current == null) {
+                    current = passwords.encode("duno-mfa-timing-padding-" + UUID.randomUUID());
+                    dummyPasswordHash = current;
+                }
+            }
+        }
+        return current;
     }
 
     private void recordPasswordFailure(String username) {

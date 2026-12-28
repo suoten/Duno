@@ -34,6 +34,22 @@ class MfaPasswordChallengeServiceTest {
     }
 
     @Test
+    void unknownUsernameStillPerformsDummyPasswordHashVerification() {
+        when(jdbc.queryForObject(anyString(), any(RowMapper.class), eq("nobody")))
+                .thenThrow(new org.springframework.dao.EmptyResultDataAccessException(1));
+        when(passwords.encode(anyString())).thenReturn("dummy-encoded");
+        when(passwords.matches("guess", "dummy-encoded")).thenReturn(false);
+
+        assertThrows(MfaAuthenticationException.class,
+                () -> service.begin("nobody", "guess", mock(jakarta.servlet.http.HttpServletRequest.class),
+                        mock(jakarta.servlet.http.HttpServletResponse.class)));
+
+        verify(passwords).encode(anyString());
+        verify(passwords).matches("guess", "dummy-encoded");
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
     void nonMfaAccountCannotEnterMfaChallengeFlow() throws Exception {
         stubAccount(91L, "alice", "encoded", "ACTIVE", false, null, null);
         when(passwords.matches("correct", "encoded")).thenReturn(true);
@@ -81,7 +97,8 @@ class MfaPasswordChallengeServiceTest {
         assertThrows(MfaAuthenticationException.class,
                 () -> service.begin("alice", "wrong", request, response));
 
-        verifyNoInteractions(passwords, sessions);
+        verify(passwords).matches("wrong", "encoded");
+        verifyNoInteractions(sessions);
         verify(jdbc, never()).update(anyString(), (Object[]) any());
     }
 
