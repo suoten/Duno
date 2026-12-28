@@ -43,6 +43,7 @@ const selectedUser = ref<User | null>(null)
 const detailLoading = ref(false)
 const mutationLoading = ref(false)
 const setupTokenLoading = ref(false)
+const loginUnlockLoading = ref(false)
 const detailError = ref('')
 const actionMessage = ref('')
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
@@ -509,6 +510,27 @@ async function changeUserAssignment(kind: 'roles' | 'positions', assign: boolean
   }
 }
 
+async function unlockUserLogin() {
+  if (!selectedUser.value || selectedUser.value.status !== 'ACTIVE' || loginUnlockLoading.value) return
+  if (!window.confirm(`确定解除用户“${selectedUser.value.username}”的登录临时锁定并清零失败次数吗？`)) return
+  loginUnlockLoading.value = true
+  detailError.value = ''
+  actionMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch(`/api/v1/identity/users/${selectedUser.value.id}/unlock`, {
+      method: 'POST', credentials: 'same-origin', headers, body: '{}',
+    })
+    const body = await response.json() as ApiEnvelope<boolean>
+    if (!response.ok || !body.success) throw new Error(body.message || '解除登录锁定失败。')
+    actionMessage.value = body.data ? '登录临时锁定已解除，失败次数已清零。' : '账号当前没有待解除的登录锁定。'
+  } catch (cause) {
+    detailError.value = cause instanceof Error ? cause.message : '解除登录锁定失败，请稍后重试。'
+  } finally {
+    loginUnlockLoading.value = false
+  }
+}
+
 async function changeUserStatus() {
   if (!selectedUser.value || mutationLoading.value) return
   const targetStatus = selectedUser.value.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'
@@ -728,7 +750,7 @@ watch(activeSection, (section) => {
 
                 <div v-if="setupLink" class="setup-link-panel"><strong>一次性初始化链接</strong><p>请通过受控渠道交付给用户。链接24小时有效，成功设置密码后立即失效。关闭此窗口后将不再显示。</p><input :value="setupLink" readonly aria-label="一次性初始化链接"><button class="primary-button" type="button" @click="copySetupLink">{{ setupTokenCopied ? '已复制' : '复制初始化链接' }}</button></div>
                 <div v-if="actionMessage" class="action-success" role="status">{{ actionMessage }}</div>
-                <div class="detail-footer"><span>状态变更将由服务端校验并记录审计</span><button v-if="selectedUser.status === 'PENDING'" class="permission-action grant" type="button" :disabled="setupTokenLoading" @click="reissueSetupLink">{{ setupTokenLoading ? '签发中…' : '重新签发初始化链接' }}</button><button v-if="selectedUser.status === 'ACTIVE' || selectedUser.status === 'DISABLED'" class="danger-button" :class="{ enable: selectedUser.status === 'DISABLED' }" type="button" :disabled="mutationLoading" @click="changeUserStatus">{{ mutationLoading ? '处理中…' : selectedUser.status === 'ACTIVE' ? '停用账号' : '启用账号' }}</button><span v-else class="muted">该状态暂不支持在此处直接切换</span></div>
+                <div class="detail-footer"><span>状态变更将由服务端校验并记录审计</span><button v-if="selectedUser.status === 'PENDING'" class="permission-action grant" type="button" :disabled="setupTokenLoading" @click="reissueSetupLink">{{ setupTokenLoading ? '签发中…' : '重新签发初始化链接' }}</button><button v-if="selectedUser.status === 'ACTIVE'" class="permission-action grant" type="button" :disabled="loginUnlockLoading" @click="unlockUserLogin">{{ loginUnlockLoading ? '处理中…' : '解除登录临时锁定' }}</button><button v-if="selectedUser.status === 'ACTIVE' || selectedUser.status === 'DISABLED'" class="danger-button" :class="{ enable: selectedUser.status === 'DISABLED' }" type="button" :disabled="mutationLoading" @click="changeUserStatus">{{ mutationLoading ? '处理中…' : selectedUser.status === 'ACTIVE' ? '停用账号' : '启用账号' }}</button><span v-else class="muted">该状态暂不支持在此处直接切换</span></div>
               </template>
             </section>
           </div>
