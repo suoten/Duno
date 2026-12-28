@@ -44,62 +44,90 @@ public class MfaLoginCompletionService {
 
     /**
      * Completes the challenge in the current server-side session.
-     * Returns false for a rejected factor or an account that is no longer eligible.
+     * Synchronization serializes completion attempts sharing the same HTTP session.
      */
     public boolean complete(HttpServletRequest request, HttpServletResponse response, String code) {
-        long userId = challengeSessions.requireChallengeUserId(request);
-        if (!challenges.verify(userId, code)) {
-            return false;
+        HttpSession session = request.getSession(false);
+        if (session == null) {
+            throw new MfaChallengeRequiredException();
         }
 
-        List<Account> accounts = jdbc.query("""
-                SELECT id, username
+        synchronized (session) {
+            long userId = challengeSessions.requireChallengeUserId(request);
+            if (!isEligibleMfaAccount(userId)) {
+                challengeSessions.clear(request);
+                return false;
+            }
+            if (!challenges.verify(userId, code)) {
+                return false;
+            }
+
+            List<Account> accounts = jdbc.query("""
+                    SELECT id, username
+                      FROM duno_user
+                     WHERE id = ?
+                       AND status = 'ACTIVE'
+                       AND mfa_enabled = TRUE
+                       AND mfa_confirmed_at IS NOT NULL
+                       AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)
+                    """, (rs, rowNum) -> new Account(rs.getLong("id"), rs.getString("username")), userId);
+            if (accounts.size() != 1) {
+                challengeSessions.clear(request);
+                return false;
+            }
+
+            Account account = accounts.get(0);
+            List<GrantedAuthority> authorities = new ArrayList<>(jdbc.query("""
+                    SELECT r.role_code
+                      FROM duno_user_role ur
+                      JOIN duno_role r ON r.id = ur.role_id
+                     WHERE ur.user_id = ?
+                       AND r.status = 'ACTIVE'
+                     ORDER BY r.role_code
+                    """, (rs, rowNum) -> new SimpleGrantedAuthority(
+                    "ROLE_" + rs.getString("role_code").toUpperCase()), account.id()));
+            authorities.add(new SimpleGrantedAuthority(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY));
+
+            UserDetails principal = User.withUsername(account.username())
+                    .password("")
+                    .authorities(authorities)
+                    .build();
+
+            // Reset password-stage counters only after the entire MFA login succeeds.
+            jdbc.update("""
+                    UPDATE duno_user
+                       SET failed_login_count = 0,
+                           locked_until = NULL,
+                           last_login_at = CURRENT_TIMESTAMP,
+                           updated_at = CURRENT_TIMESTAMP
+                     WHERE id = ? AND status = 'ACTIVE'
+                    """, account.id());
+
+            request.changeSessionId();
+            session.removeAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
+            int applicationTimeout = request.getServletContext().getSessionTimeout() * 60;
+            session.setMaxInactiveInterval(applicationTimeout > 0
+                    ? applicationTimeout : FALLBACK_SESSION_TTL_SECONDS);
+
+            SecurityContext context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(new UsernamePasswordAuthenticationToken(principal, null, authorities));
+            SecurityContextHolder.setContext(context);
+            contextRepository.saveContext(context, request, response);
+            return true;
+        }
+    }
+
+    private boolean isEligibleMfaAccount(long userId) {
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(*)
                   FROM duno_user
                  WHERE id = ?
                    AND status = 'ACTIVE'
                    AND mfa_enabled = TRUE
                    AND mfa_confirmed_at IS NOT NULL
                    AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)
-                """, (rs, rowNum) -> new Account(rs.getLong("id"), rs.getString("username")), userId);
-        if (accounts.size() != 1) {
-            challengeSessions.clear(request);
-            return false;
-        }
-
-        Account account = accounts.get(0);
-        List<GrantedAuthority> authorities = new ArrayList<>(jdbc.query("""
-                SELECT r.role_code
-                  FROM duno_user_role ur
-                  JOIN duno_role r ON r.id = ur.role_id
-                 WHERE ur.user_id = ?
-                   AND r.status = 'ACTIVE'
-                 ORDER BY r.role_code
-                """, (rs, rowNum) -> new SimpleGrantedAuthority(
-                "ROLE_" + rs.getString("role_code").toUpperCase()), account.id()));
-        authorities.add(new SimpleGrantedAuthority(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY));
-
-        UserDetails principal = User.withUsername(account.username())
-                .password("")
-                .authorities(authorities)
-                .build();
-
-        // Rotate the session identifier after the privilege transition.
-        HttpSession session = request.getSession(false);
-        if (session == null) {
-            SecurityContextHolder.clearContext();
-            return false;
-        }
-        request.changeSessionId();
-        session.removeAttribute(MfaChallengeSessionService.SESSION_ATTRIBUTE);
-        int applicationTimeout = request.getServletContext().getSessionTimeout() * 60;
-        session.setMaxInactiveInterval(applicationTimeout > 0
-                ? applicationTimeout : FALLBACK_SESSION_TTL_SECONDS);
-
-        SecurityContext context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(new UsernamePasswordAuthenticationToken(principal, null, authorities));
-        SecurityContextHolder.setContext(context);
-        contextRepository.saveContext(context, request, response);
-        return true;
+                """, Integer.class, userId);
+        return count != null && count == 1;
     }
 
     private record Account(long id, String username) {
