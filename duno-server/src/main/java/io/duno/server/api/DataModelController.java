@@ -69,6 +69,26 @@ public class DataModelController {
         return ApiResponse.ok(models.recordMigrationPlan(modelId), traceId(request));
     }
 
+    @GetMapping("/{modelId}/migration-approvals")
+    public ApiResponse<List<DataModelDraftService.MigrationApproval>> migrationApprovals(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.listMigrationApprovals(modelId), traceId(request));
+    }
+
+    @PostMapping("/migration-records/{recordId}/approve")
+    public ApiResponse<DataModelDraftService.MigrationApproval> approveMigrationPlan(
+            @PathVariable long recordId, @Valid @RequestBody MigrationDecisionRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.decideMigrationPlan(recordId, true, body.note()), traceId(request));
+    }
+
+    @PostMapping("/migration-records/{recordId}/reject")
+    public ApiResponse<DataModelDraftService.MigrationApproval> rejectMigrationPlan(
+            @PathVariable long recordId, @Valid @RequestBody MigrationDecisionRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.decideMigrationPlan(recordId, false, body.note()), traceId(request));
+    }
+
     @GetMapping("/{modelId}/migration-plan")
     public ApiResponse<DataModelDraftService.ModelMigrationPlan> migrationPlan(
             @PathVariable long modelId, HttpServletRequest request) {
@@ -100,6 +120,7 @@ public class DataModelController {
     }
 
     public record PublishRequest(@Min(1) int expectedVersion) { }
+    public record MigrationDecisionRequest(@Size(max = 1000) String note) { }
 
     public record ModelDraftRequest(
             @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{1,62}") String modelCode,

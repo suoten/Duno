@@ -17,6 +17,9 @@ All endpoints require an authenticated session and check a database-backed permi
 | GET | /api/v1/developer/models/{id}/releases | developer.model.read | List immutable published schema snapshots |
 | GET | /api/v1/developer/models/{id}/migration-records | developer.model.read | List immutable migration-plan audit records |
 | POST | /api/v1/developer/models/{id}/migration-records | developer.model.manage | Persist a deduplicated migration-plan snapshot (does not execute DDL) |
+| GET | /api/v1/developer/models/{id}/migration-approvals | developer.model.read | List approval decisions and validity |
+| POST | /api/v1/developer/models/migration-records/{recordId}/approve | developer.model.manage | Approve an unchanged plan for 24 hours |
+| POST | /api/v1/developer/models/migration-records/{recordId}/reject | developer.model.manage | Reject an unchanged plan |
 | POST | /api/v1/developer/models/{id}/releases | developer.model.manage | Publish a versioned schema snapshot (expectedVersion required) |
 | POST | /api/v1/developer/models | developer.model.manage | Create a draft |
 | PUT | /api/v1/developer/models/{id} | developer.model.manage | Replace draft metadata and fields |
@@ -47,6 +50,8 @@ Publishing locks the draft row, verifies the editor's expected version, and stor
 
 Migration plans can be persisted as immutable audit records with `POST /api/v1/developer/models/{id}/migration-records` and listed with `GET /api/v1/developer/models/{id}/migration-records`. Records are deduplicated by model, source release, target draft version and canonical JSONB SHA-256. The snapshot is hashed after PostgreSQL JSONB canonicalization so read-time verification is stable. Records are immutable at the database layer. Recording a plan does not approve or execute DDL.
 
+
+Migration plans support one immutable approval or rejection decision bound to the exact plan SHA-256. Approval requires a different user from the plan author, rechecks that the model remains a draft at the recorded version and source release, and expires after 24 hours. Rejection does not expire. Decisions cannot be edited or deleted; changed drafts require a newly recorded plan and a new review. Approval is an audit gate only and does not enable DDL execution.
 
 The migration-plan endpoint compares current draft fields with the latest immutable release snapshot. It classifies nullable additions as additive, required additions as requiring backfill, modifications as requiring review, and removals as destructive. It emits SQL suggestions only for nullable added columns on an existing released table. First-release plans never emit executable DDL. No migration plan is executed by the application.
 

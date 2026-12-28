@@ -22,6 +22,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.Set;
+import java.time.Instant;
 
 /**
  * Manages safe, metadata-only data-model drafts. This service intentionally does not
@@ -270,6 +271,79 @@ public class DataModelDraftService {
                             rs.getString("table_name"), digest, verifyMigrationPlanSnapshot(snapshot, digest),
                             false, snapshot);
                 }, modelId);
+    }
+
+
+    @Transactional
+    public MigrationApproval decideMigrationPlan(long recordId, boolean approved, String note) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
+        String normalizedNote = note == null ? "" : note.strip();
+        if (normalizedNote.length() > 1000) throw new IllegalArgumentException("审批说明不能超过1000字");
+        long actor = actorId();
+        MigrationApproval candidate = jdbc.query("""
+                SELECT r.id, r.model_id, r.from_release, r.target_draft_version,
+                       r.plan_sha256, r.plan_snapshot::text AS plan_snapshot, r.recorded_by,
+                       m.status AS model_status, m.version AS model_version, m.published_version
+                  FROM duno_data_model_migration_record r
+                  JOIN duno_data_model m ON m.id = r.model_id
+                 WHERE r.id = ?
+                 FOR UPDATE OF r, m
+                """, rs -> {
+                    if (!rs.next()) throw new IllegalArgumentException("迁移记录不存在");
+                    if (rs.getLong("recorded_by") == actor) {
+                        throw new IdentityAccessDeniedException("迁移计划创建者不能审批自己的计划");
+                    }
+                    String snapshot = rs.getString("plan_snapshot");
+                    String digest = rs.getString("plan_sha256");
+                    if (!verifyMigrationPlanSnapshot(snapshot, digest)) {
+                        throw new IllegalStateException("迁移计划摘要校验失败，已拒绝审批");
+                    }
+                    if (!"DRAFT".equals(rs.getString("model_status"))
+                            || rs.getInt("model_version") != rs.getInt("target_draft_version")
+                            || rs.getInt("published_version") != rs.getInt("from_release")) {
+                        throw new DataModelVersionConflictException();
+                    }
+                    return new MigrationApproval(0L, rs.getLong("id"), rs.getLong("model_id"),
+                            digest, approved ? "APPROVED" : "REJECTED", actor, null, null,
+                            normalizedNote, true);
+                }, recordId);
+        Instant expiry = approved ? Instant.now().plusSeconds(86400) : null;
+        Long id = jdbc.query("""
+                INSERT INTO duno_data_model_migration_approval
+                    (migration_record_id, plan_sha256, decision, decided_by, expires_at, decision_note)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (migration_record_id) DO NOTHING
+                RETURNING id
+                """, rs -> rs.next() ? rs.getLong(1) : null,
+                recordId, candidate.planSha256(), candidate.decision(), actor, expiry, normalizedNote);
+        if (id == null) throw new IllegalStateException("该迁移计划已经完成审批，不允许重复决策");
+        audit(actor, candidate.modelId(), approved
+                ? "DATA_MODEL_MIGRATION_PLAN_APPROVED" : "DATA_MODEL_MIGRATION_PLAN_REJECTED");
+        return new MigrationApproval(id, recordId, candidate.modelId(), candidate.planSha256(),
+                candidate.decision(), actor, Instant.now(), expiry, normalizedNote, true);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MigrationApproval> listMigrationApprovals(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        findSummary(modelId);
+        return jdbc.query("""
+                SELECT a.id, a.migration_record_id, r.model_id, a.plan_sha256,
+                       a.decision, a.decided_by, a.decided_at, a.expires_at,
+                       a.decision_note,
+                       (a.plan_sha256 = r.plan_sha256
+                        AND a.plan_sha256 = encode(digest(r.plan_snapshot::text, 'sha256'), 'hex')
+                        AND (a.expires_at IS NULL OR a.expires_at > CURRENT_TIMESTAMP)) AS valid
+                  FROM duno_data_model_migration_approval a
+                  JOIN duno_data_model_migration_record r ON r.id = a.migration_record_id
+                 WHERE r.model_id = ? ORDER BY a.decided_at DESC, a.id DESC
+                """, (rs, rowNum) -> new MigrationApproval(rs.getLong("id"),
+                rs.getLong("migration_record_id"), rs.getLong("model_id"),
+                rs.getString("plan_sha256"), rs.getString("decision"), rs.getLong("decided_by"),
+                rs.getTimestamp("decided_at").toInstant(),
+                rs.getTimestamp("expires_at") == null ? null : rs.getTimestamp("expires_at").toInstant(),
+                rs.getString("decision_note"), rs.getBoolean("valid")), modelId);
     }
 
     @Transactional
@@ -619,6 +693,9 @@ public class DataModelDraftService {
                                      boolean manualReviewRequired, List<String> notes) { }
     public record MigrationRecord(long id, long modelId, int fromRelease, int targetDraftVersion,
                                   String tableName, String planSha256, boolean integrityVerified, boolean created, String snapshot) { }
+    public record MigrationApproval(long id, long migrationRecordId, long modelId, String planSha256,
+                                    String decision, long decidedBy, Instant decidedAt, Instant expiresAt,
+                                    String decisionNote, boolean valid) { }
     public record FieldDefinition(String fieldCode, String fieldName, String fieldType,
                                   boolean required, boolean uniqueValue, Integer lengthLimit, int sortOrder) { }
 }

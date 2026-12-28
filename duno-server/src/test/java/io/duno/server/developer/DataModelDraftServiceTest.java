@@ -108,6 +108,12 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void approvalDecisionRejectsInvalidRecordIdBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.decideMigrationPlan(0, true, ""));
+        verifyNoInteractions(jdbc, authorization);
+    }
+
+    @Test
     void recordingMigrationPlanRejectsArchivedDraftBeforeReadingOrWritingSnapshot() {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("model_admin", "n/a",
