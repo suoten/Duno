@@ -88,6 +88,9 @@ class MfaLoginCompletionServiceTest {
         verify(repository).saveContext(any(), eq(request), eq(response));
         verify(jdbc).update(contains("last_login_at"), eq(73L));
         verify(jdbc).update(contains("MFA_LOGIN_SUCCEEDED"), eq(73L), eq(73L), eq("TOTP"));
+        org.mockito.InOrder order = inOrder(jdbc);
+        order.verify(jdbc).update(contains("last_login_at"), eq(73L));
+        order.verify(jdbc).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(73L));
     }
 
     @Test

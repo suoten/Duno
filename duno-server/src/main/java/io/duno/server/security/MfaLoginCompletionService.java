@@ -77,17 +77,6 @@ public class MfaLoginCompletionService {
             }
 
             Account account = accounts.get(0);
-            List<GrantedAuthority> authorities = new ArrayList<>(jdbc.query("""
-                    SELECT r.role_code
-                      FROM duno_user_role ur
-                      JOIN duno_role r ON r.id = ur.role_id
-                     WHERE ur.user_id = ?
-                       AND r.status = 'ACTIVE'
-                     ORDER BY r.role_code
-                    """, (rs, rowNum) -> new SimpleGrantedAuthority(
-                    "ROLE_" + rs.getString("role_code").toUpperCase()), account.id()));
-            authorities.add(new SimpleGrantedAuthority(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY));
-
             UserDetails principal = User.withUsername(account.username())
                     .password("")
                     .authorities(authorities)
@@ -112,6 +101,19 @@ public class MfaLoginCompletionService {
                 challengeSessions.clear(request);
                 return false;
             }
+            // Read roles only after the guarded account update. Role assignment/revocation
+            // locks the same user row, so this avoids promoting stale pre-revocation roles.
+            List<GrantedAuthority> authorities = new ArrayList<>(jdbc.query("""
+                    SELECT r.role_code
+                      FROM duno_user_role ur
+                      JOIN duno_role r ON r.id = ur.role_id
+                     WHERE ur.user_id = ?
+                       AND r.status = 'ACTIVE'
+                     ORDER BY r.role_code
+                    """, (rs, rowNum) -> new SimpleGrantedAuthority(
+                    "ROLE_" + rs.getString("role_code").toUpperCase()), account.id()));
+            authorities.add(new SimpleGrantedAuthority(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY));
+
             jdbc.update("""
                     INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                     VALUES ('MFA_LOGIN_SUCCEEDED', ?, ?, jsonb_build_object('method', ?))
