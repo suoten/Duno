@@ -40,6 +40,98 @@ const detailError = ref('')
 const actionMessage = ref('')
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
+type Role = { roleCode: string; roleName: string; privileged: boolean; permissionCount: number }
+type Permission = { permissionCode: string; permissionName: string; resourceCode: string; actionCode: string; description: string }
+type RoleDetail = { role: Role; permissions: Permission[] }
+const roles = ref<Role[]>([])
+const permissions = ref<Permission[]>([])
+const selectedRole = ref<RoleDetail | null>(null)
+const roleLoading = ref(false)
+const roleSaving = ref(false)
+const roleError = ref('')
+const roleMessage = ref('')
+const roleCatalogLoaded = ref(false)
+const assignedPermissionCodes = computed(() => new Set(selectedRole.value?.permissions.map((item) => item.permissionCode) ?? []))
+
+async function loadRoles() {
+  roleLoading.value = true
+  roleError.value = ''
+  try {
+    const [roleResponse, permissionResponse] = await Promise.all([
+      fetch('/api/v1/security/roles', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
+      fetch('/api/v1/security/permissions', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
+    ])
+    const roleBody = await roleResponse.json() as ApiEnvelope<Role[]>
+    const permissionBody = await permissionResponse.json() as ApiEnvelope<Permission[]>
+    if (!roleResponse.ok || !roleBody.success) throw new Error(roleBody.message || '角色列表读取失败，请检查角色查看权限。')
+    if (!permissionResponse.ok || !permissionBody.success) throw new Error(permissionBody.message || '权限目录读取失败。')
+    roles.value = roleBody.data
+    permissions.value = permissionBody.data
+    roleCatalogLoaded.value = true
+    if (selectedRole.value) await loadRoleDetail(selectedRole.value.role.roleCode)
+  } catch (cause) {
+    roleError.value = cause instanceof Error ? cause.message : '暂时无法读取角色与权限目录。'
+  } finally {
+    roleLoading.value = false
+  }
+}
+async function loadRoleDetail(roleCode: string) {
+  roleError.value = ''
+  roleMessage.value = ''
+  try {
+    const response = await fetch(`/api/v1/security/roles/${encodeURIComponent(roleCode)}`, {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RoleDetail>
+    if (!response.ok || !body.success) throw new Error(body.message || '角色详情读取失败。')
+    selectedRole.value = body.data
+  } catch (cause) {
+    selectedRole.value = null
+    roleError.value = cause instanceof Error ? cause.message : '暂时无法读取角色详情。'
+  }
+}
+async function changeRolePermission(permission: Permission, grant: boolean) {
+  const role = selectedRole.value?.role
+  if (!role || role.privileged || roleSaving.value) return
+  const verb = grant ? '授予' : '撤销'
+  if (!grant && !window.confirm(`确定从“${role.roleName}”撤销“${permission.permissionName}”权限吗？`)) return
+  roleSaving.value = true
+  roleError.value = ''
+  roleMessage.value = ''
+  try {
+    const csrfResponse = await fetch('/api/v1/security/csrf', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    if (!csrfResponse.ok) throw new Error('无法取得安全校验令牌，请刷新页面后重试。')
+    const csrf = await csrfResponse.json() as { headerName: string; token: string }
+    const url = `/api/v1/security/roles/${encodeURIComponent(role.roleCode)}/permissions/${encodeURIComponent(permission.permissionCode)}`
+    const response = await fetch(url, {
+      method: grant ? 'PUT' : 'DELETE',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
+    })
+    const body = await response.json() as ApiEnvelope<{ changed: boolean }>
+    if (!response.ok || !body.success) throw new Error(body.message || `${verb}权限失败（HTTP ${response.status}）`)
+    roleMessage.value = body.data.changed ? `已${verb}“${permission.permissionName}”，操作已写入安全审计。` : '权限状态没有变化，无需重复操作。'
+    await loadRoleDetail(role.roleCode)
+    await loadRoles()
+  } catch (cause) {
+    roleError.value = cause instanceof Error ? cause.message : `${verb}权限失败，请稍后重试。`
+  } finally {
+    roleSaving.value = false
+  }
+}
+const permissionGroups = computed(() => {
+  const groups = new Map<string, Permission[]>()
+  for (const permission of permissions.value) {
+    const current = groups.get(permission.resourceCode) ?? []
+    current.push(permission)
+    groups.set(permission.resourceCode, current)
+  }
+  return [...groups.entries()]
+})
+
+
 async function loadUsers() {
   loading.value = true
   error.value = ''
@@ -153,6 +245,7 @@ function formatDate(value: string | null) {
 }
 watch(activeSection, (section) => {
   if (section === 'identity' && !loaded.value) void loadUsers()
+  if (section === 'security' && !roleCatalogLoaded.value) void loadRoles()
 })
 </script>
 
@@ -251,6 +344,46 @@ watch(activeSection, (section) => {
                 <div v-if="actionMessage" class="action-success" role="status">{{ actionMessage }}</div>
                 <div class="detail-footer"><span>状态变更将由服务端校验并记录审计</span><button v-if="selectedUser.status === 'ACTIVE' || selectedUser.status === 'DISABLED'" class="danger-button" :class="{ enable: selectedUser.status === 'DISABLED' }" type="button" :disabled="mutationLoading" @click="changeUserStatus">{{ mutationLoading ? '处理中…' : selectedUser.status === 'ACTIVE' ? '停用账号' : '启用账号' }}</button><span v-else class="muted">该状态暂不支持在此处直接切换</span></div>
               </template>
+            </section>
+          </div>
+        </template>
+
+        <template v-else-if="activeSection === 'security'">
+          <div class="page-toolbar">
+            <div><h2>角色与权限</h2><p>按角色查看授权关系，变更实时生效并写入安全审计。三员角色受到额外保护。</p></div>
+            <button class="primary-button" type="button" :disabled="roleLoading" @click="loadRoles">{{ roleLoading ? '正在加载…' : '刷新目录' }}</button>
+          </div>
+          <div v-if="roleError" class="feedback error-feedback" role="alert"><strong>角色工作台暂不可用</strong><p>{{ roleError }}</p><button class="text-button" type="button" @click="loadRoles">重试</button></div>
+          <div v-else class="role-workspace">
+            <section class="role-list-panel">
+              <div class="table-meta"><span>角色目录</span><span>{{ roles.length }} 个角色</span></div>
+              <button v-for="role in roles" :key="role.roleCode" class="role-item" :class="{ selected: selectedRole?.role.roleCode === role.roleCode }" type="button" @click="loadRoleDetail(role.roleCode)">
+                <span class="role-symbol">{{ role.privileged ? '盾' : '职' }}</span>
+                <span class="role-copy"><strong>{{ role.roleName }}</strong><small>{{ role.roleCode }}</small></span>
+                <span class="role-count">{{ role.permissionCount }} 项</span>
+              </button>
+              <div v-if="!roleLoading && roles.length === 0" class="role-empty">暂无可查看角色</div>
+            </section>
+            <section class="permission-panel">
+              <template v-if="selectedRole">
+                <div class="permission-heading">
+                  <div><span class="detail-kicker">ROLE PERMISSIONS</span><h2>{{ selectedRole.role.roleName }}</h2><p>{{ selectedRole.role.roleCode }} · {{ selectedRole.permissions.length }} 项已授权</p></div>
+                  <span v-if="selectedRole.role.privileged" class="protected-label">三员保护角色</span>
+                  <span v-else class="editable-label">普通角色</span>
+                </div>
+                <div v-if="roleMessage" class="action-success" role="status">{{ roleMessage }}</div>
+                <div v-if="selectedRole.role.privileged" class="protected-note">该角色属于三员分立体系。为避免职责冲突，不能在普通角色工作台中修改其权限。</div>
+                <div v-for="[group, items] in permissionGroups" :key="group" class="permission-group">
+                  <div class="permission-group-title"><strong>{{ group }}</strong><span>{{ items.filter(item => assignedPermissionCodes.has(item.permissionCode)).length }} / {{ items.length }} 已授权</span></div>
+                  <div v-for="permission in items" :key="permission.permissionCode" class="permission-row">
+                    <div class="permission-description"><strong>{{ permission.permissionName }}</strong><small>{{ permission.permissionCode }}</small><span>{{ permission.description }}</span></div>
+                    <button v-if="assignedPermissionCodes.has(permission.permissionCode)" class="permission-action revoke" type="button" :disabled="selectedRole.role.privileged || roleSaving" @click="changeRolePermission(permission, false)">{{ roleSaving ? '处理中…' : '撤销' }}</button>
+                    <button v-else class="permission-action grant" type="button" :disabled="selectedRole.role.privileged || roleSaving" @click="changeRolePermission(permission, true)">{{ roleSaving ? '处理中…' : '授予' }}</button>
+                  </div>
+                </div>
+                <p class="security-note">权限变更由服务端实时校验操作者权限，并与审计事件在同一事务中提交。重复授权或撤销不会产生重复审计记录。</p>
+              </template>
+              <div v-else class="role-detail-empty"><span class="placeholder-icon">◇</span><strong>选择一个角色</strong><p>从左侧角色目录选择角色，查看权限并进行授权管理。</p></div>
             </section>
           </div>
         </template>
