@@ -99,3 +99,8 @@ The same backup resource exposes `GET /api/v1/developer/backup-artifacts/{id}/ve
 ## Local backup upload
 
 `POST /api/v1/developer/backup-artifacts/upload` accepts multipart form data with `file` and optional `backupKind` (default `FULL`). The server writes to a temporary file inside the configured `DUNO_BACKUP_LOCAL_STORAGE_ROOT`, enforces `DUNO_BACKUP_UPLOAD_MAX_BYTES` while streaming, computes SHA-256 during the write, fsyncs the file, atomically renames it to a generated filename, and registers the resulting `local://` manifest. If manifest registration fails, the newly stored file is removed. Configure the HTTP multipart cap with `DUNO_BACKUP_UPLOAD_MAX_FILE_SIZE` as well. This endpoint ingests an existing backup dump; it does not execute `pg_dump` itself.
+
+
+## PostgreSQL full backup execution
+
+`POST /api/v1/developer/backup-artifacts/database/full` invokes `pg_dump` in custom format without a shell, uses the configured datasource host/database/user and passes the password only in the child process environment. The server enforces a wall-clock timeout and maximum output size, writes into the configured backup root, atomically commits the dump, computes SHA-256, and registers a FULL artifact. Execution history is stored in `duno_backup_execution`. The runtime image must include a compatible `pg_dump`; configure `DUNO_PG_DUMP_PATH`, `DUNO_BACKUP_EXECUTION_TIMEOUT`, and `DUNO_BACKUP_LOCAL_STORAGE_ROOT`. JDBC URLs with query parameters are rejected rather than silently dropping TLS/connection options.

@@ -4,6 +4,7 @@ import io.duno.core.api.ApiResponse;
 import io.duno.server.developer.BackupArtifactService;
 import io.duno.server.developer.BackupArtifactVerificationService;
 import io.duno.server.developer.BackupArtifactStorageService;
+import io.duno.server.developer.PostgresBackupExecutionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -21,14 +22,16 @@ import java.util.List;
 @RequestMapping("/api/v1/developer/backup-artifacts")
 public class BackupArtifactController {
     private final BackupArtifactService backups;
+    private final PostgresBackupExecutionService postgresBackup;
     private final BackupArtifactStorageService storage;
     private final BackupArtifactVerificationService verification;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
-                                    BackupArtifactStorageService storage) {
+                                    BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
+        this.postgresBackup = postgresBackup;
     }
 
     @GetMapping
@@ -42,6 +45,12 @@ public class BackupArtifactController {
             @Valid @RequestBody RegisterRequest body, HttpServletRequest request) {
         return ApiResponse.ok(backups.register(body.storageReference(), body.sha256(),
                 body.sizeBytes(), body.backupKind()), traceId(request));
+    }
+
+    @PostMapping(path = "/database/full", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ApiResponse<PostgresBackupExecutionService.ExecutionResult> createFullDatabaseBackup(
+            HttpServletRequest request) {
+        return ApiResponse.ok(postgresBackup.executeFullBackup(), traceId(request));
     }
 
     @PostMapping(path = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
