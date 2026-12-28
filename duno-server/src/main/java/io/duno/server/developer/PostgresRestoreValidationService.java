@@ -59,7 +59,7 @@ public class PostgresRestoreValidationService {
                 if (actualVersion == null) {
                     return VerificationResult.failed("恢复目标缺少成功的 Flyway 迁移记录");
                 }
-                if (!expectedVersion.equals(actualVersion)) {
+                if (!sameMigrationVersion(expectedVersion, actualVersion)) {
                     return VerificationResult.failed("数据库迁移版本不兼容：应用版本 " + expectedVersion
                             + "，恢复目标版本 " + actualVersion);
                 }
@@ -88,6 +88,10 @@ public class PostgresRestoreValidationService {
         } catch (SQLException | RuntimeException failure) {
             return VerificationResult.failed("恢复后数据库验证失败，连接或结构检查未通过");
         }
+    }
+
+    static boolean sameMigrationVersion(String expected, String actual) {
+        return expected != null && !expected.isBlank() && expected.equals(actual);
     }
 
     private static String latestSuccessfulVersion(Connection connection) throws SQLException {
