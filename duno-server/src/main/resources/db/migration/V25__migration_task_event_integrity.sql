@@ -31,15 +31,15 @@ BEGIN
 
     IF NEW.event_type = 'TASK_PREPARED' THEN
         IF NEW.from_status IS NOT NULL
-           OR NEW.to_status <> 'PREPARED'
-           OR current_status <> 'PREPARED'
+           OR NEW.to_status IS DISTINCT FROM 'PREPARED'
+           OR current_status IS DISTINCT FROM 'PREPARED'
            OR NEW.actor_user_id <> task_creator THEN
             RAISE EXCEPTION 'invalid TASK_PREPARED event' USING ERRCODE = '23514';
         END IF;
     ELSIF NEW.event_type = 'TASK_CANCELLED' THEN
-        IF NEW.from_status <> 'PREPARED'
-           OR NEW.to_status <> 'CANCELLED'
-           OR current_status <> 'CANCELLED' THEN
+        IF NEW.from_status IS DISTINCT FROM 'PREPARED'
+           OR NEW.to_status IS DISTINCT FROM 'CANCELLED'
+           OR current_status IS DISTINCT FROM 'CANCELLED' THEN
             RAISE EXCEPTION 'invalid TASK_CANCELLED event' USING ERRCODE = '23514';
         END IF;
     ELSE
