@@ -45,9 +45,9 @@ public class MfaEnrollmentService {
                 """, ciphertext, Timestamp.from(expiresAt), account.id());
         if (changed != 1) throw new IllegalStateException("Unable to start MFA enrollment");
         jdbc.update("""
-                INSERT INTO duno_security_event (event_type, subject_user_id, detail_json)
-                VALUES ('MFA_ENROLLMENT_STARTED', ?, jsonb_build_object('expiresAt', ?))
-                """, account.id(), Timestamp.from(expiresAt));
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('MFA_ENROLLMENT_STARTED', ?, ?, jsonb_build_object('expiresAt', ?))
+                """, account.id(), account.id(), Timestamp.from(expiresAt));
         return new Enrollment(secret, totp.provisioningUri("Duno", username, secret), expiresAt);
     }
 
@@ -79,9 +79,9 @@ public class MfaEnrollmentService {
                 """, acceptedStep, account.id(), account.pendingSecretCiphertext());
         if (changed != 1) throw new IllegalArgumentException("MFA enrollment has changed or expired; start again");
         jdbc.update("""
-                INSERT INTO duno_security_event (event_type, subject_user_id, detail_json)
-                VALUES ('MFA_ENROLLMENT_CONFIRMED', ?, '{}'::jsonb)
-                """, account.id());
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('MFA_ENROLLMENT_CONFIRMED', ?, ?, '{}'::jsonb)
+                """, account.id(), account.id());
     }
 
     private Account lockActiveAccount(String username) {

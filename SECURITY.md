@@ -25,8 +25,9 @@ These settings are defense-in-depth, not a claim that the full authentication or
 MFA is partially implemented and is not ready for production use:
 
 - TOTP generation and verification primitives are implemented.
-- Pending enrollment endpoints can generate an encrypted seed and confirm possession with a TOTP code.
+- Pending enrollment endpoints store the encrypted seed separately from the active MFA credential. Pending enrollment expires after 10 minutes; confirmation verifies possession and atomically promotes the seed to the confirmed-secret column.
 - Confirmed enrollment deliberately does **not** set `mfa_enabled`; a complete login challenge, recovery flow integration, attempt throttling, and session lifecycle controls are still required.
+- Enrollment start and confirmation are attributed to the authenticated account in the append-only security audit log.
 - Accounts with `mfa_enabled = true` remain blocked by the current password-login user-details service. Do not manually enable this flag; doing so will prevent normal password login until the MFA challenge flow is deployed.
 - Recovery-code generation and one-time consumption primitives exist, but are not yet exposed as a complete user recovery workflow.
 - MFA encryption requires an externally managed `DUNO_MFA_ENCRYPTION_KEY` containing Base64-encoded 32-byte key material. No default key is provided.

@@ -33,6 +33,7 @@ class MfaEnrollmentServiceTest {
         assertEquals(clock.instant().plusSeconds(600), result.expiresAt());
         verify(jdbc).update(contains("SET mfa_pending_secret_ciphertext"), eq("v1.encrypted"),
                 any(java.sql.Timestamp.class), eq(12L));
+        verify(jdbc).update(contains("MFA_ENROLLMENT_STARTED"), eq(12L), eq(12L), any(java.sql.Timestamp.class));
     }
 
     @Test
@@ -48,7 +49,7 @@ class MfaEnrollmentServiceTest {
 
         assertDoesNotThrow(() -> service.confirm("alice", code));
         verify(jdbc).update(contains("mfa_enabled = FALSE"), anyLong(), eq(12L), eq(ciphertext));
-        verify(jdbc).update(contains("MFA_ENROLLMENT_CONFIRMED"), eq(12L));
+        verify(jdbc).update(contains("MFA_ENROLLMENT_CONFIRMED"), eq(12L), eq(12L));
     }
 
     @Test
