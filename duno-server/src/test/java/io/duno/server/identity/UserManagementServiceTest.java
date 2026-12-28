@@ -74,6 +74,56 @@ class UserManagementServiceTest {
     }
 
     @Test
+    void activatesAccountAndConsumesTokenAfterValidSetup() throws Exception {
+        when(jdbc.queryForObject(contains("SELECT id, status"), any(org.springframework.jdbc.core.RowMapper.class),
+                anyString())).thenAnswer(invocation -> {
+            java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+            when(rs.getLong("id")).thenReturn(22L);
+            when(rs.getString("status")).thenReturn("PENDING");
+            return ((org.springframework.jdbc.core.RowMapper<?>) invocation.getArgument(1)).mapRow(rs, 0);
+        });
+        when(encoder.encode("A-very-strong-password")).thenReturn("new-bcrypt-hash");
+        when(jdbc.update(contains("UPDATE duno_user"), eq("new-bcrypt-hash"), eq(22L))).thenReturn(1);
+
+        assertDoesNotThrow(() -> service.activate("A".repeat(43), "A-very-strong-password"));
+        verify(jdbc).update(contains("setup_token_used_at = CURRENT_TIMESTAMP"), eq("new-bcrypt-hash"), eq(22L));
+        verify(jdbc).update(contains("USER_ACTIVATED"), eq(22L));
+    }
+
+    @Test
+    void reissuesSetupTokenOnlyForPendingAccountAndAuditsRotation() throws Exception {
+        authenticate();
+        when(jdbc.queryForObject(contains("SELECT id, status FROM duno_user"), any(org.springframework.jdbc.core.RowMapper.class),
+                eq(22L))).thenAnswer(invocation -> {
+            java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+            when(rs.getLong("id")).thenReturn(22L);
+            when(rs.getString("status")).thenReturn("PENDING");
+            return ((org.springframework.jdbc.core.RowMapper<?>) invocation.getArgument(1)).mapRow(rs, 0);
+        });
+        when(jdbc.update(contains("UPDATE duno_user"), anyString(), eq(22L))).thenReturn(1);
+
+        UserManagementService.CreatedUser created = service.reissueSetupToken(22L);
+        assertEquals(22L, created.userId());
+        assertEquals(24, created.expiresInHours());
+        assertNotNull(created.setupToken());
+        verify(jdbc).update(contains("USER_SETUP_TOKEN_REISSUED"), eq(1L), eq(22L));
+    }
+
+    @Test
+    void rejectsSetupTokenRotationForActiveAccount() throws Exception {
+        authenticate();
+        when(jdbc.queryForObject(contains("SELECT id, status FROM duno_user"), any(org.springframework.jdbc.core.RowMapper.class),
+                eq(22L))).thenAnswer(invocation -> {
+            java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+            when(rs.getLong("id")).thenReturn(22L);
+            when(rs.getString("status")).thenReturn("ACTIVE");
+            return ((org.springframework.jdbc.core.RowMapper<?>) invocation.getArgument(1)).mapRow(rs, 0);
+        });
+        assertThrows(IllegalArgumentException.class, () -> service.reissueSetupToken(22L));
+        verify(jdbc, never()).update(contains("setup_token_hash = ?"), any(Object[].class));
+    }
+
+    @Test
     void rejectsWeakActivationPasswordBeforeDatabaseAccess() {
         assertThrows(IllegalArgumentException.class, () -> service.activate("a".repeat(43), "weak"));
         verifyNoInteractions(jdbc, encoder);
