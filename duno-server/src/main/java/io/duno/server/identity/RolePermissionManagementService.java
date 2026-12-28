@@ -113,10 +113,8 @@ public class RolePermissionManagementService {
         jdbc.update("""
                 INSERT INTO duno_security_event
                     (event_type, actor_user_id, detail_json)
-                VALUES (?, ?, CAST(? AS jsonb))
-                """, eventType, actorId,
-                "{\"roleCode\":\"" + jsonEscape(roleCode)
-                        + "\",\"permissionCode\":\"" + jsonEscape(permissionCode) + "\"}");
+                VALUES (?, ?, jsonb_build_object('roleCode', ?, 'permissionCode', ?))
+                """, eventType, actorId, roleCode, permissionCode);
     }
 
     private static String currentActorName() {
@@ -135,7 +133,4 @@ public class RolePermissionManagementService {
         }
     }
 
-    private static String jsonEscape(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
 }
