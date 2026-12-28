@@ -446,6 +446,40 @@ public class DataModelDraftService {
                 candidate.planSha256(), "PREPARED", false, created);
     }
 
+    @Transactional
+    public MigrationTask cancelMigrationTask(long taskId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        long actor = actorId();
+        MigrationTask current = jdbc.query("""
+                SELECT id, migration_record_id, model_id, plan_sha256, status, execution_enabled
+                  FROM duno_data_model_migration_task
+                 WHERE id = ?
+                 FOR UPDATE
+                """, rs -> {
+                    if (!rs.next()) throw new IllegalArgumentException("迁移任务不存在");
+                    return new MigrationTask(rs.getLong("id"), rs.getLong("migration_record_id"),
+                            rs.getLong("model_id"), rs.getString("plan_sha256"),
+                            rs.getString("status"), rs.getBoolean("execution_enabled"), false);
+                }, taskId);
+        if (!isMigrationTaskCancellationAllowed(current.status(), current.executionEnabled())) {
+            throw new IllegalStateException("只有尚未执行且执行开关关闭的 PREPARED 任务可以取消");
+        }
+        jdbc.update("""
+                UPDATE duno_data_model_migration_task
+                   SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND status = 'PREPARED' AND execution_enabled = FALSE
+                """, taskId);
+        jdbc.update("""
+                INSERT INTO duno_data_model_migration_task_event
+                    (task_id, event_type, from_status, to_status, actor_user_id, detail)
+                VALUES (?, 'TASK_CANCELLED', 'PREPARED', 'CANCELLED', ?, '操作者主动取消；未执行任何SQL')
+                """, taskId, actor);
+        audit(actor, current.modelId(), "DATA_MODEL_MIGRATION_TASK_CANCELLED");
+        return new MigrationTask(current.id(), current.migrationRecordId(), current.modelId(),
+                current.planSha256(), "CANCELLED", false, false);
+    }
+
     @Transactional(readOnly = true)
     public List<MigrationTask> listMigrationTasks(long modelId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
@@ -844,6 +878,10 @@ public class DataModelDraftService {
     }
 
     public enum FieldType { STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, DATETIME }
+
+    static boolean isMigrationTaskCancellationAllowed(String status, boolean executionEnabled) {
+        return "PREPARED".equals(status) && !executionEnabled;
+    }
 
     static boolean isMigrationTaskPreparationAllowed(boolean integrityVerified,
                                                          boolean approvalValid, boolean draftCurrent) {

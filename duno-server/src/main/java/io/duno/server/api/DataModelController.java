@@ -81,6 +81,12 @@ public class DataModelController {
         return ApiResponse.ok(models.prepareMigrationTask(recordId), traceId(request));
     }
 
+    @PostMapping("/migration-tasks/{taskId}/cancel")
+    public ApiResponse<DataModelDraftService.MigrationTask> cancelMigrationTask(
+            @PathVariable long taskId, HttpServletRequest request) {
+        return ApiResponse.ok(models.cancelMigrationTask(taskId), traceId(request));
+    }
+
     @GetMapping("/{modelId}/migration-tasks")
     public ApiResponse<List<DataModelDraftService.MigrationTask>> migrationTasks(
             @PathVariable long modelId, HttpServletRequest request) {

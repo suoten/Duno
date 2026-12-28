@@ -199,6 +199,17 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationTaskCancellationOnlyAllowsPreparedTasksWithExecutionDisabled() {
+        assertTrue(DataModelDraftService.isMigrationTaskCancellationAllowed("PREPARED", false));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("RUNNING", false));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("SUCCEEDED", false));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("FAILED", false));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("CANCELLED", false));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("PREPARED", true));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed(null, false));
+    }
+
+    @Test
     void migrationTaskPreparationRequiresAllIndependentSafetyGates() {
         assertTrue(DataModelDraftService.isMigrationTaskPreparationAllowed(true, true, true));
         assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(false, true, true));

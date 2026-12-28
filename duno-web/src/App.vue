@@ -970,6 +970,7 @@ const modelMigrationPreflightBusy = ref<number | null>(null)
 const modelMigrationPreflights = ref<Record<number, ModelMigrationPreflight>>({})
 const modelMigrationTasks = ref<ModelMigrationTask[]>([])
 const modelMigrationTaskBusy = ref<number | null>(null)
+const modelMigrationTaskCancelling = ref<number | null>(null)
 const modelMigrationRecording = ref(false)
 const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
@@ -1190,6 +1191,26 @@ async function prepareModelMigrationTask(recordId: number) {
     dataModelError.value = cause instanceof Error ? cause.message : '迁移任务准备失败。'
   } finally {
     modelMigrationTaskBusy.value = null
+  }
+}
+async function cancelModelMigrationTask(taskId: number) {
+  if (modelMigrationTaskCancelling.value !== null) return
+  modelMigrationTaskCancelling.value = taskId
+  dataModelError.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/models/migration-tasks/' + taskId + '/cancel', {
+      method: 'POST', credentials: 'same-origin', headers,
+    })
+    const body = await response.json() as ApiEnvelope<ModelMigrationTask>
+    if (!response.ok || !body.success) throw new Error(body.message || '取消迁移任务失败。')
+    modelMigrationTasks.value = modelMigrationTasks.value.map(task =>
+      task.id === taskId ? { ...task, status: 'CANCELLED', executionEnabled: false } : task)
+    dataModelMessage.value = '迁移任务已取消，未执行 SQL。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '取消迁移任务失败。'
+  } finally {
+    modelMigrationTaskCancelling.value = null
   }
 }
 async function preflightModelMigration(recordId: number) {
@@ -1904,7 +1925,13 @@ watch(securityTab, (tab) => {
                     <span v-if="!modelMigrationPreflights[record.id].executionEnabled">真实 DDL 执行当前未开放；预检通过不代表已经执行。</span>
                   </div>
                   <div v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)" class="security-note">
-                    任务 #{{ modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id }} · 已准备 · SQL 执行关闭
+                    <span>任务 #{{ modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id }} · {{ modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.status }} · SQL 执行关闭</span>
+                    <button v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.status === 'PREPARED'"
+                      class="text-button" type="button"
+                      :disabled="modelMigrationTaskCancelling !== null"
+                      @click="cancelModelMigrationTask(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id)">
+                      {{ modelMigrationTaskCancelling === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '取消中…' : '取消任务' }}
+                    </button>
                   </div>
                   <button v-else-if="modelMigrationPreflights[record.id]?.reviewReady" class="secondary-button" type="button"
                     :disabled="modelMigrationTaskBusy !== null"
