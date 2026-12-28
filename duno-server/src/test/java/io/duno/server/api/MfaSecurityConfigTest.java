@@ -149,6 +149,31 @@ class MfaSecurityConfigTest {
     }
 
     @Test
+    void lostAuthenticatorResetRequiresFullMfaAuthenticationAndCsrf() throws Exception {
+        mvc.perform(post("/api/v1/security/mfa/recovery/reset-authenticator")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}")
+                        .with(user("alice").authorities(new SimpleGrantedAuthority("ROLE_USER")))
+                        .with(csrf()))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/v1/security/mfa/recovery/reset-authenticator")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}")
+                        .with(user("alice").authorities(new SimpleGrantedAuthority(
+                                DunoUserDetailsService.MFA_COMPLETE_AUTHORITY))))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/v1/security/mfa/recovery/reset-authenticator")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}")
+                        .with(user("alice").authorities(new SimpleGrantedAuthority(
+                                DunoUserDetailsService.MFA_COMPLETE_AUTHORITY)))
+                        .with(csrf()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void enrollmentEndpointRequiresFullMfaAuthentication() throws Exception {
         mvc.perform(post("/api/v1/security/mfa/enrollment")
                         .with(user("alice").authorities(new SimpleGrantedAuthority("ROLE_USER")))

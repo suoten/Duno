@@ -83,6 +83,14 @@ public class MfaController {
         return ApiResponse.ok(new Activation(recoveryCodes), traceId(request));
     }
 
+    @PostMapping("/recovery/reset-authenticator")
+    public ApiResponse<MfaEnrollmentService.Enrollment> resetAuthenticator(
+            @Valid @RequestBody ConfirmRequest body, Authentication authentication, HttpServletRequest request) {
+        MfaEnrollmentService.Enrollment enrollment =
+                recoveryCodeManagement.resetAuthenticator(authentication.getName(), body.code());
+        return ApiResponse.ok(enrollment, traceId(request));
+    }
+
     @PostMapping("/login/challenge")
     public ApiResponse<Void> beginLogin(@Valid @RequestBody PasswordRequest body,
                                         HttpServletRequest request, HttpServletResponse response) {

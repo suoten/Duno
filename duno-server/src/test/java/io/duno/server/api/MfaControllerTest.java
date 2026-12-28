@@ -133,6 +133,23 @@ class MfaControllerTest {
     }
 
     @Test
+    void lostAuthenticatorResetReturnsNewPendingEnrollment() {
+        MockHttpServletRequest request = requestWithTraceId();
+        Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
+                "alice", null, java.util.List.of());
+        var enrollmentResult = new MfaEnrollmentService.Enrollment(
+                "NEWSECRET", "otpauth://new", java.time.Instant.now());
+        when(recoveryCodeManagement.resetAuthenticator("alice", "A".repeat(32)))
+                .thenReturn(enrollmentResult);
+
+        var response = controller.resetAuthenticator(
+                new MfaController.ConfirmRequest("A".repeat(32)), authentication, request);
+
+        assertSame(enrollmentResult, response.data());
+        verify(recoveryCodeManagement).resetAuthenticator("alice", "A".repeat(32));
+    }
+
+    @Test
     void requestDtosRejectBlankAndOversizedCredentialsAndMalformedFactors() {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             Validator validator = factory.getValidator();
