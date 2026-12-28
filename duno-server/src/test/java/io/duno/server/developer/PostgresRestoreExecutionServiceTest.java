@@ -31,6 +31,13 @@ class PostgresRestoreExecutionServiceTest {
         assertThrows(IllegalStateException.class, () -> PostgresRestoreExecutionService.validateCredentialSeparation(
                 "duno_restore", "restore-secret", "duno_app", ""));
     }
+    @Test void mapsOnlyTerminalExecutionStatesToTerminalProgressStages() {
+        assertEquals("COMPLETED", PostgresRestoreExecutionService.terminalStage("SUCCEEDED"));
+        assertEquals("FAILED", PostgresRestoreExecutionService.terminalStage("FAILED"));
+        assertThrows(IllegalArgumentException.class,
+                () -> PostgresRestoreExecutionService.terminalStage("RUNNING"));
+    }
+
     @Test void assignsStablePostgresApplicationNamesToRestoreExecutions() {
         assertEquals("duno-restore-1", PostgresRestoreExecutionService.restoreApplicationName(1));
         assertEquals("duno-restore-987654", PostgresRestoreExecutionService.restoreApplicationName(987654));

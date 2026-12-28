@@ -71,10 +71,12 @@ public class PostgresRestoreExecutionService {
         Path errorLog=null;
         Path snapshot=null;
         Process process=null;
+        Instant executionStartedAt = Instant.now();
         String status="FAILED";
         String detail="恢复执行失败";
         PostgresRestoreValidationService.VerificationResult verification = null;
         try {
+            updateProgress(executionId, "PREPARING");
             Path root=Path.of(storageRoot).toRealPath();
             if (!artifact.reference.startsWith("local://")) throw new IllegalArgumentException("恢复仅支持 local:// 备份对象");
             Path archive=BackupArtifactVerificationService.resolveTarget(root, artifact.reference.substring("local://".length()));
@@ -102,12 +104,19 @@ public class PostgresRestoreExecutionService {
             builder.environment().put("PGCONNECT_TIMEOUT","15");
             builder.environment().put("PGAPPNAME",restoreApplicationName(executionId));
             process=builder.start();
+            updateProgress(executionId, "RESTORING");
             Instant deadline=Instant.now().plus(timeout);
+            Instant nextHeartbeat = Instant.now().plusSeconds(10);
             while(!process.waitFor(250, TimeUnit.MILLISECONDS)) {
+                if (Instant.now().isAfter(nextHeartbeat)) {
+                    updateProgress(executionId, "RESTORING");
+                    nextHeartbeat = Instant.now().plusSeconds(10);
+                }
                 if(Files.size(errorLog)>maxLogBytes) { terminate(process); detail="pg_restore 错误日志超过限制，已终止恢复"; break; }
                 if(Instant.now().isAfter(deadline)) { terminate(process); detail="数据库恢复执行超时，事务已终止"; break; }
             }
             if(!process.isAlive() && process.exitValue()==0 && Files.size(errorLog)<=maxLogBytes) {
+                updateProgress(executionId, "VERIFYING");
                 verification = restoreValidation.verify(restoreApplicationName(executionId));
                 if ("PASSED".equals(verification.status())) {
                     status="SUCCEEDED"; detail="pg_restore 已完成；恢复后数据库结构与完整性验证通过";
@@ -124,13 +133,17 @@ public class PostgresRestoreExecutionService {
         } catch(RuntimeException failure) {
             detail=safeDetail(failure);
         } finally { if(process!=null && process.isAlive()) terminate(process); deleteQuietly(errorLog); deleteQuietly(snapshot); }
+        String terminalStage = terminalStage(status);
         jdbc.update("""
             UPDATE duno_backup_restore_execution
-               SET status=?, completed_at=CURRENT_TIMESTAMP, detail=?,
-                   verification_status=?, verification_completed_at=CASE WHEN ?='NOT_RUN' THEN NULL ELSE CURRENT_TIMESTAMP END,
+               SET status=?, progress_stage=?, completed_at=CURRENT_TIMESTAMP,
+                   last_heartbeat_at=CURRENT_TIMESTAMP,
+                   duration_ms=GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - started_at)) * 1000)::BIGINT),
+                   detail=?, verification_status=?,
+                   verification_completed_at=CASE WHEN ?='NOT_RUN' THEN NULL ELSE CURRENT_TIMESTAMP END,
                    verified_table_count=?, verified_migration_version=?, verification_detail=?
              WHERE id=? AND status='RUNNING'
-            """, status, detail,
+            """, status, terminalStage, detail,
                 verification == null ? "NOT_RUN" : verification.status(),
                 verification == null ? "NOT_RUN" : verification.status(),
                 verification == null ? null : verification.verifiedTableCount(),
@@ -143,7 +156,8 @@ public class PostgresRestoreExecutionService {
                 actor, actor, artifactId, executionId, databaseName(targetUrl), status);
         if(!"SUCCEEDED".equals(status)) throw new IllegalStateException(detail+"（执行记录："+executionId+"）");
         return new RestoreResult(executionId, artifactId, status, databaseName(targetUrl), Instant.now(), detail,
-                verification.status(), verification.verifiedTableCount(), verification.migrationVersion(), verification.detail());
+                verification.status(), verification.verifiedTableCount(), verification.migrationVersion(), verification.detail(),
+                "COMPLETED", Duration.between(executionStartedAt, Instant.now()).toMillis());
     }
 
     @Transactional(readOnly=true)
@@ -152,22 +166,20 @@ public class PostgresRestoreExecutionService {
         if(limit<1 || limit>200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
             SELECT id, backup_artifact_id, status, started_by, started_at, completed_at, target_database, detail,
+                   progress_stage, last_heartbeat_at, duration_ms,
                    verification_status, verification_completed_at, verified_table_count, verified_migration_version, verification_detail
               FROM duno_backup_restore_execution ORDER BY id DESC LIMIT ?
             """, (rs,n)->new RestoreHistory(rs.getLong("id"),rs.getLong("backup_artifact_id"),
             rs.getString("status"),rs.getLong("started_by"),rs.getTimestamp("started_at").toInstant(),
             rs.getTimestamp("completed_at")==null?null:rs.getTimestamp("completed_at").toInstant(),
-            rs.getString("target_database"),rs.getString("detail"),rs.getString("verification_status"),
+            rs.getString("target_database"),rs.getString("detail"),rs.getString("progress_stage"),
+            rs.getTimestamp("last_heartbeat_at").toInstant(),(Long)rs.getObject("duration_ms"),
+            rs.getString("verification_status"),
             rs.getTimestamp("verification_completed_at")==null?null:rs.getTimestamp("verification_completed_at").toInstant(),
             (Integer)rs.getObject("verified_table_count"),rs.getString("verified_migration_version"),
             rs.getString("verification_detail")),limit);
     }
 
-    /**
-     * Reconcile old RUNNING rows only after the configured restore deadline plus a grace period.
-     * A matching pg_stat_activity entry means the restore process is still connected and must not
-     * be disturbed. If PostgreSQL cannot be queried, fail closed and keep the execution reserved.
-     */
     /**
      * Reconcile old RUNNING rows only after the configured restore deadline plus a grace period.
      * A matching pg_stat_activity entry means the restore process is still connected and must not
@@ -201,6 +213,23 @@ public class PostgresRestoreExecutionService {
             }
         }
         return recovered;
+    }
+
+    private void updateProgress(long executionId, String stage) {
+        int updated = jdbc.update("""
+            UPDATE duno_backup_restore_execution
+               SET progress_stage=?, last_heartbeat_at=CURRENT_TIMESTAMP
+             WHERE id=? AND status='RUNNING'
+            """, stage, executionId);
+        if (updated != 1) {
+            throw new IllegalStateException("恢复执行记录已不处于运行状态，已停止继续推进");
+        }
+    }
+
+    static String terminalStage(String status) {
+        if ("SUCCEEDED".equals(status)) return "COMPLETED";
+        if ("FAILED".equals(status)) return "FAILED";
+        throw new IllegalArgumentException("恢复执行终态无效");
     }
 
     private boolean hasActiveRestoreConnection(String applicationName) throws java.sql.SQLException {
@@ -301,8 +330,10 @@ public class PostgresRestoreExecutionService {
     private static void deleteQuietly(Path p) { if(p!=null) try{Files.deleteIfExists(p);}catch(IOException ignored){} }
     private record Artifact(String reference,String sha256,long sizeBytes) {}
     public record RestoreResult(long executionId,long backupArtifactId,String status,String targetDatabase,Instant completedAt,String detail,
-            String verificationStatus,int verifiedTableCount,String verifiedMigrationVersion,String verificationDetail) {}
+            String verificationStatus,int verifiedTableCount,String verifiedMigrationVersion,String verificationDetail,
+            String progressStage, long durationMs) {}
     public record RestoreHistory(long executionId,long backupArtifactId,String status,long startedBy,Instant startedAt,Instant completedAt,
-            String targetDatabase,String detail,String verificationStatus,Instant verificationCompletedAt,
+            String targetDatabase,String detail,String progressStage,Instant lastHeartbeatAt,Long durationMs,
+            String verificationStatus,Instant verificationCompletedAt,
             Integer verifiedTableCount,String verifiedMigrationVersion,String verificationDetail) {}
 }

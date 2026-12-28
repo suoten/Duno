@@ -33,3 +33,9 @@ Duno checks `pg_stat_activity` on the isolated target database using the dedicat
 Reconciliation also runs automatically in the background. The scheduler starts 30 seconds after application startup and then runs every 60 seconds by default; both delays are configurable through `DUNO_BACKUP_RESTORE_RECONCILIATION_INITIAL_DELAY_MS` and `DUNO_BACKUP_RESTORE_RECONCILIATION_INTERVAL_MS`. The same reconciliation is still performed before a new restore is reserved, so a stale slot can be recovered immediately when an operator requests a restore.
 
 Each application instance may run the check. The conditional `UPDATE ... WHERE status='RUNNING'` and the database's single-running constraint make concurrent reconciliation idempotent. A scheduler failure is logged and does not disable subsequent scheduled attempts. It avoids treating a long-running but connected restore as abandoned and makes an interrupted execution recoverable without deleting its immutable history.
+
+## Live progress and timing
+
+Migration `V34__postgres_restore_execution_progress.sql` adds a constrained progress stage, the latest heartbeat timestamp, and the final elapsed duration in milliseconds. Restore history returns these fields through the existing `GET /api/v1/developer/backup-artifacts/restores` endpoint.
+
+A restore advances through `PREPARING`, `RESTORING`, and `VERIFYING`. While `pg_restore` is active, Duno refreshes the heartbeat every ten seconds. Terminal records use `COMPLETED` for successful restores and `FAILED` for unsuccessful restores, with the duration calculated by PostgreSQL from the recorded start and completion times. The migration enforces valid stage/status combinations and non-negative durations. This heartbeat is execution progress evidence; it does not replace the PostgreSQL activity check used by abandoned-execution reconciliation.

@@ -73,6 +73,17 @@ jobs:
           verification_constraints=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_constraint WHERE conrelid='duno_backup_restore_execution'::regclass AND conname IN ('ck_duno_backup_restore_verification_status', 'ck_duno_backup_restore_verification_result', 'ck_duno_backup_restore_verified_table_count')")
           test "$verification_columns" -eq 5
           test "$verification_constraints" -eq 3
+      - name: Verify PostgreSQL restore execution progress schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          progress_columns=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='duno_backup_restore_execution' AND column_name IN ('progress_stage', 'last_heartbeat_at', 'duration_ms')")
+          progress_constraints=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_constraint WHERE conrelid='duno_backup_restore_execution'::regclass AND conname IN ('ck_duno_backup_restore_progress_stage', 'ck_duno_backup_restore_duration', 'ck_duno_backup_restore_terminal_stage')")
+          heartbeat_index=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_indexes WHERE schemaname='public' AND tablename='duno_backup_restore_execution' AND indexname='idx_duno_backup_restore_running_heartbeat'")
+          test "$progress_columns" -eq 3
+          test "$progress_constraints" -eq 3
+          test "$heartbeat_index" -eq 1
       - name: Verify append-only audit chain protections
         env:
           PGPASSWORD: duno_ci_only
