@@ -15,13 +15,28 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/identity/users")
 public class UserController {
-    private final UserQueryService queries;\n    private final UserStatusManagementService statusManagement;
+    private final UserQueryService queries;
+    private final UserStatusManagementService statusManagement;
 
-    public UserController(UserQueryService queries) {
+    public UserController(UserQueryService queries, UserStatusManagementService statusManagement) {
         this.queries = queries;
+        this.statusManagement = statusManagement;
     }
 
-    @PatchMapping("/{userId}/status")\n    public ApiResponse<Boolean> changeStatus(\n            @PathVariable long userId, @RequestBody StatusChangeRequest body,\n            HttpServletRequest request) {\n        Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);\n        String traceId = value instanceof String id ? id : "unknown";\n        return ApiResponse.ok(statusManagement.changeStatus(userId, body.status()), traceId);\n    }\n\n    public record StatusChangeRequest(String status) {\n    }\n\n    @GetMapping("/{userId}")
+    @PatchMapping("/{userId}/status")
+    public ApiResponse<Boolean> changeStatus(
+            @PathVariable long userId,
+            @RequestBody StatusChangeRequest body,
+            HttpServletRequest request) {
+        Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
+        String traceId = value instanceof String id ? id : "unknown";
+        return ApiResponse.ok(statusManagement.changeStatus(userId, body.status()), traceId);
+    }
+
+    public record StatusChangeRequest(String status) {
+    }
+
+    @GetMapping("/{userId}")
     public ApiResponse<UserQueryService.UserSummary> get(
             @PathVariable long userId,
             HttpServletRequest request) {
