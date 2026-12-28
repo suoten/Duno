@@ -89,8 +89,9 @@ public class MfaLoginCompletionService {
 
     private boolean completeLocked(
             HttpServletRequest request, HttpServletResponse response, HttpSession session, String code) {
+        long userId = challengeSessions.requireChallengeUserId(request);
 
-            if (!isEligibleMfaAccount(userId)) {
+        if (!isEligibleMfaAccount(userId)) {
                 challengeSessions.clear(request);
                 return false;
             }
