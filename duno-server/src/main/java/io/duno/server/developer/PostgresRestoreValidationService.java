@@ -5,8 +5,8 @@ import org.springframework.stereotype.Service;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
-import java.sql.ResultSet;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -20,8 +20,24 @@ import java.util.Properties;
 @Service
 public class PostgresRestoreValidationService {
     static final List<String> REQUIRED_TABLES = List.of(
-            "duno_user", "duno_role", "duno_permission", "duno_role_permission",
-            "duno_security_event", "duno_backup_artifact", "duno_backup_restore_execution");
+            "duno_department", "duno_user", "duno_role", "duno_user_role",
+            "duno_permission", "duno_role_permission", "duno_position", "duno_user_position",
+            "duno_security_event", "duno_backup_artifact", "duno_backup_verification",
+            "duno_backup_archive_inspection", "duno_backup_restore_execution", "duno_restore_rehearsal");
+
+    private static final List<String> BUSINESS_INTEGRITY_QUERIES = List.of(
+            "SELECT count(*) FROM public.duno_department child LEFT JOIN public.duno_department parent ON parent.id = child.parent_id WHERE child.parent_id IS NOT NULL AND parent.id IS NULL",
+            "SELECT count(*) FROM public.duno_user u LEFT JOIN public.duno_department d ON d.id = u.department_id WHERE u.department_id IS NOT NULL AND d.id IS NULL",
+            "SELECT count(*) FROM public.duno_user_role ur LEFT JOIN public.duno_user u ON u.id = ur.user_id LEFT JOIN public.duno_role r ON r.id = ur.role_id LEFT JOIN public.duno_user a ON a.id = ur.assigned_by WHERE u.id IS NULL OR r.id IS NULL OR (ur.assigned_by IS NOT NULL AND a.id IS NULL)",
+            "SELECT count(*) FROM public.duno_role_permission rp LEFT JOIN public.duno_role r ON r.id = rp.role_id LEFT JOIN public.duno_permission p ON p.id = rp.permission_id LEFT JOIN public.duno_user g ON g.id = rp.granted_by WHERE r.id IS NULL OR p.id IS NULL OR (rp.granted_by IS NOT NULL AND g.id IS NULL)",
+            "SELECT count(*) FROM public.duno_position p LEFT JOIN public.duno_department d ON d.id = p.department_id WHERE d.id IS NULL",
+            "SELECT count(*) FROM public.duno_user_position up LEFT JOIN public.duno_user u ON u.id = up.user_id LEFT JOIN public.duno_position p ON p.id = up.position_id LEFT JOIN public.duno_user a ON a.id = up.assigned_by WHERE u.id IS NULL OR p.id IS NULL OR (up.assigned_by IS NOT NULL AND a.id IS NULL)",
+            "SELECT count(*) FROM public.duno_security_event e LEFT JOIN public.duno_user actor ON actor.id = e.actor_user_id LEFT JOIN public.duno_user subject ON subject.id = e.subject_user_id WHERE (e.actor_user_id IS NOT NULL AND actor.id IS NULL) OR (e.subject_user_id IS NOT NULL AND subject.id IS NULL)",
+            "SELECT count(*) FROM public.duno_backup_artifact a LEFT JOIN public.duno_user creator ON creator.id = a.created_by LEFT JOIN public.duno_user attester ON attester.id = a.attested_by WHERE creator.id IS NULL OR (a.attested_by IS NOT NULL AND attester.id IS NULL)",
+            "SELECT count(*) FROM public.duno_backup_verification v LEFT JOIN public.duno_backup_artifact a ON a.id = v.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = v.verified_by WHERE a.id IS NULL OR u.id IS NULL",
+            "SELECT count(*) FROM public.duno_backup_archive_inspection i LEFT JOIN public.duno_backup_artifact a ON a.id = i.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = i.inspected_by WHERE a.id IS NULL OR u.id IS NULL",
+            "SELECT count(*) FROM public.duno_backup_restore_execution e LEFT JOIN public.duno_backup_artifact a ON a.id = e.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = e.started_by WHERE a.id IS NULL OR u.id IS NULL",
+            "SELECT count(*) FROM public.duno_restore_rehearsal r LEFT JOIN public.duno_backup_artifact a ON a.id = r.backup_artifact_id LEFT JOIN public.duno_user u ON u.id = r.recorded_by WHERE a.id IS NULL OR u.id IS NULL");
 
     private final JdbcTemplate applicationJdbc;
     private final String targetUrl;
@@ -80,12 +96,43 @@ public class PostgresRestoreValidationService {
                     return VerificationResult.failed("恢复目标存在 " + invalidForeignKeys + " 个未验证的外键约束");
                 }
 
+                long businessViolations = 0;
+                for (String query : BUSINESS_INTEGRITY_QUERIES) {
+                    businessViolations += scalarLong(connection, query);
+                }
+                if (businessViolations != 0) {
+                    return VerificationResult.failed("恢复目标存在 " + businessViolations
+                            + " 条业务关系异常：包含孤立用户/角色/权限/组织/备份引用");
+                }
+
+                long auditChainViolations = scalarLong(connection, """
+                        WITH ordered_events AS (
+                            SELECT id, event_type, actor_user_id, subject_user_id, detail_json,
+                                   occurred_at, chain_position, previous_hash, event_hash,
+                                   row_number() OVER (ORDER BY chain_position) AS expected_position,
+                                   lag(event_hash) OVER (ORDER BY chain_position) AS prior_hash
+                              FROM public.duno_security_event
+                        )
+                        SELECT count(*)
+                          FROM ordered_events
+                         WHERE chain_position <> expected_position
+                            OR previous_hash <> COALESCE(prior_hash, repeat('0', 64)::CHAR(64))
+                            OR event_hash <> duno_audit_event_digest(
+                                id, event_type, actor_user_id, subject_user_id,
+                                detail_json, occurred_at, previous_hash)
+                        """);
+                if (auditChainViolations != 0) {
+                    return VerificationResult.failed("恢复目标存在 " + auditChainViolations
+                            + " 条安全审计哈希链完整性异常");
+                }
+
                 List<String> counts = new ArrayList<>();
                 for (String table : REQUIRED_TABLES) {
                     counts.add(table + "=" + scalarLong(connection, "SELECT count(*) FROM public.\"" + table + "\""));
                 }
                 return new VerificationResult("PASSED", REQUIRED_TABLES.size(), expectedVersion,
-                        "结构、迁移版本、外键约束检查通过；关键表记录数：" + String.join(", ", counts));
+                        "迁移版本、必要表、外键约束、业务关系及安全审计哈希链检查通过；"
+                                + "业务关系异常=0，审计链异常=0；关键表记录数：" + String.join(", ", counts));
             }
         } catch (SQLException | RuntimeException failure) {
             return VerificationResult.failed("恢复后数据库验证失败，连接或结构检查未通过");
