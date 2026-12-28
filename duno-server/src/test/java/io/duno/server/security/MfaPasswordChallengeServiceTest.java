@@ -146,6 +146,23 @@ class MfaPasswordChallengeServiceTest {
     }
 
     @Test
+    void firstFailureAfterExpiredLockResetsCounterBeforeCountingAgain() throws Exception {
+        stubAccount(91L, "alice", "encoded", "ACTIVE", true, new Timestamp(1L),
+                Timestamp.from(java.time.Instant.now().minusSeconds(60)));
+        when(passwords.matches("wrong", "encoded")).thenReturn(false);
+
+        assertThrows(MfaAuthenticationException.class,
+                () -> service.begin("alice", "wrong", mock(jakarta.servlet.http.HttpServletRequest.class),
+                        mock(jakarta.servlet.http.HttpServletResponse.class)));
+
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), eq("alice"));
+        assertTrue(sql.getValue().contains("WHEN locked_until IS NOT NULL AND locked_until <= CURRENT_TIMESTAMP THEN 1"));
+        assertTrue(sql.getValue().contains("WHEN locked_until IS NOT NULL AND locked_until <= CURRENT_TIMESTAMP THEN NULL"));
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
     void validMfaPasswordCreatesOnlyRestrictedChallengeSession() throws Exception {
         stubAccount(91L, "alice", "encoded", "ACTIVE", true, new Timestamp(1L), null);
         when(passwords.matches("correct", "encoded")).thenReturn(true);
