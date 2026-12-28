@@ -18,7 +18,20 @@ We will acknowledge reports as soon as practical and coordinate remediation and 
 
 The default development profile uses a 30-minute idle session timeout, cookie-only session tracking, HttpOnly cookies, and SameSite=Lax. The production profile tightens the idle timeout to 15 minutes and marks the session cookie Secure; production deployments must terminate TLS and use the production profile. Spring Security rotates the session ID after authentication to mitigate session fixation.
 
-These settings are defense-in-depth, not a claim that the full authentication or compliance plan is complete. MFA is not yet implemented; do not treat this project as a complete production security boundary.
+These settings are defense-in-depth, not a claim that the full authentication or compliance plan is complete.
+
+## Multi-factor authentication status
+
+MFA is partially implemented and is not ready for production use:
+
+- TOTP generation and verification primitives are implemented.
+- Pending enrollment endpoints can generate an encrypted seed and confirm possession with a TOTP code.
+- Confirmed enrollment deliberately does **not** set `mfa_enabled`; a complete login challenge, recovery flow integration, attempt throttling, and session lifecycle controls are still required.
+- Accounts with `mfa_enabled = true` remain blocked by the current password-login user-details service. Do not manually enable this flag; doing so will prevent normal password login until the MFA challenge flow is deployed.
+- Recovery-code generation and one-time consumption primitives exist, but are not yet exposed as a complete user recovery workflow.
+- MFA encryption requires an externally managed `DUNO_MFA_ENCRYPTION_KEY` containing Base64-encoded 32-byte key material. No default key is provided.
+
+Do not treat enrollment confirmation as activation or as evidence that the account is protected by an end-to-end MFA login flow.
 
 ## Secure development rules
 
