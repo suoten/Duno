@@ -3,12 +3,19 @@ ALTER TABLE duno_backup_restore_execution
     ADD COLUMN last_heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     ADD COLUMN duration_ms BIGINT;
 
--- Backfill terminal rows created before progress tracking was introduced.
+-- The existing append-only guard rejects changes to terminal rows. Temporarily
+-- remove it while backfilling the newly introduced progress fields, then restore it.
+DROP TRIGGER trg_duno_backup_restore_execution_guard ON duno_backup_restore_execution;
+
 UPDATE duno_backup_restore_execution
    SET progress_stage = CASE WHEN status = 'SUCCEEDED' THEN 'COMPLETED' ELSE 'FAILED' END,
        last_heartbeat_at = COALESCE(completed_at, started_at),
        duration_ms = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (completed_at - started_at)) * 1000)::BIGINT)
  WHERE status <> 'RUNNING';
+
+CREATE TRIGGER trg_duno_backup_restore_execution_guard
+    BEFORE UPDATE OR DELETE ON duno_backup_restore_execution
+    FOR EACH ROW EXECUTE FUNCTION duno_guard_backup_restore_execution_mutation();
 
 ALTER TABLE duno_backup_restore_execution
     ADD CONSTRAINT ck_duno_backup_restore_progress_stage
