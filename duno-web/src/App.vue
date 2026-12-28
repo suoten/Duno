@@ -1165,7 +1165,6 @@ async function decideModelMigration(recordId: number, decision: 'approve' | 'rej
   dataModelError.value = ''
   try {
     const headers = await csrfHeaders()
-    headers.set('Content-Type', 'application/json')
     const response = await fetch('/api/v1/developer/models/migration-records/' + recordId + '/' + decision, {
       method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ note }),
     })
