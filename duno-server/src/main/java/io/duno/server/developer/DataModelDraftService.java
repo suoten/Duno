@@ -363,6 +363,24 @@ public class DataModelDraftService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
         long actor = actorId();
+        MigrationTask existing = jdbc.query("""
+                SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256, t.status,
+                       t.execution_enabled, r.plan_sha256 AS record_plan_sha256
+                  FROM duno_data_model_migration_task t
+                  JOIN duno_data_model_migration_record r ON r.id = t.migration_record_id
+                 WHERE t.migration_record_id = ?
+                 FOR UPDATE OF t
+                """, rs -> {
+                    if (!rs.next()) return null;
+                    String taskDigest = rs.getString("plan_sha256");
+                    if (!taskDigest.equals(rs.getString("record_plan_sha256"))) {
+                        throw new IllegalStateException("已有迁移任务与不可变计划记录不一致");
+                    }
+                    return new MigrationTask(rs.getLong("id"), rs.getLong("migration_record_id"),
+                            rs.getLong("model_id"), taskDigest, rs.getString("status"),
+                            rs.getBoolean("execution_enabled"), false);
+                }, recordId);
+        if (existing != null) return existing;
         MigrationTaskCandidate candidate = jdbc.query("""
                 SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release,
