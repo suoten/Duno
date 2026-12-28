@@ -24,7 +24,7 @@ class PostgresBackupExecutionServiceTest {
   Path executable = root.resolve("fake-pg-dump");
   Files.writeString(executable, "#!/bin/sh\nfor arg do case \"$arg\" in --file=*) output=\"${arg#--file=}\";; esac; done\nprintf 'dump-content' > \"$output\"\n");
   assertTrue(executable.toFile().setExecutable(true));
-  SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("operator", "n/a"));
+  SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("operator", "n/a", java.util.List.of()));
   when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator"))).thenReturn(7L);
   when(jdbc.queryForObject(contains("INSERT INTO duno_backup_execution"), eq(Long.class), eq(7L))).thenReturn(11L);
   BackupArtifactService.BackupArtifact artifact = new BackupArtifactService.BackupArtifact(
