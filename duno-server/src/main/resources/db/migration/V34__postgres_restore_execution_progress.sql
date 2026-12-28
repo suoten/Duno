@@ -17,6 +17,28 @@ CREATE TRIGGER trg_duno_backup_restore_execution_guard
     BEFORE UPDATE OR DELETE ON duno_backup_restore_execution
     FOR EACH ROW EXECUTE FUNCTION duno_guard_backup_restore_execution_mutation();
 
+-- Also complete progress metadata when an older application instance finishes a
+-- restore during a rolling deployment after this migration has been applied.
+CREATE FUNCTION duno_set_backup_restore_execution_progress() RETURNS trigger AS $
+BEGIN
+    IF OLD.status = 'RUNNING' AND NEW.status <> 'RUNNING' THEN
+        IF NEW.progress_stage = OLD.progress_stage THEN
+            NEW.progress_stage := CASE WHEN NEW.status = 'SUCCEEDED' THEN 'COMPLETED' ELSE 'FAILED' END;
+        END IF;
+        NEW.last_heartbeat_at := COALESCE(NEW.completed_at, CURRENT_TIMESTAMP);
+        NEW.duration_ms := COALESCE(
+            NEW.duration_ms,
+            GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (COALESCE(NEW.completed_at, CURRENT_TIMESTAMP) - NEW.started_at)) * 1000)::BIGINT)
+        );
+    END IF;
+    RETURN NEW;
+END;
+$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_duno_backup_restore_execution_progress
+    BEFORE UPDATE ON duno_backup_restore_execution
+    FOR EACH ROW EXECUTE FUNCTION duno_set_backup_restore_execution_progress();
+
 ALTER TABLE duno_backup_restore_execution
     ADD CONSTRAINT ck_duno_backup_restore_progress_stage
         CHECK (progress_stage IN ('PREPARING', 'RESTORING', 'VERIFYING', 'COMPLETED', 'FAILED')),

@@ -206,7 +206,9 @@ public class PostgresRestoreExecutionService {
             if (!active) {
                 recovered += jdbc.update("""
                     UPDATE duno_backup_restore_execution
-                       SET status='FAILED', completed_at=CURRENT_TIMESTAMP,
+                       SET status='FAILED', progress_stage='FAILED', completed_at=CURRENT_TIMESTAMP,
+                           last_heartbeat_at=CURRENT_TIMESTAMP,
+                           duration_ms=GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - started_at)) * 1000)::BIGINT),
                            detail='恢复任务超过超时与宽限期限，且未发现对应 PostgreSQL 活动连接；已回收遗留执行状态'
                      WHERE id=? AND status='RUNNING'
                     """, executionId);
