@@ -14,7 +14,6 @@ import java.util.List;
 @Service
 public class AuditEventQueryService {
     private static final int MAX_PAGE_SIZE = 100;
-
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
 
@@ -24,24 +23,27 @@ public class AuditEventQueryService {
     }
 
     @Transactional(readOnly = true)
-    public AuditPage search(String eventType, int page, int size) {
+    public AuditPage search(String eventType, String actorUsername, String subjectUsername, int page, int size) {
         authorization.requireCurrentUserPermission(PermissionCodes.Audit.EVENT_READ);
-        if (page < 0) {
-            throw new IllegalArgumentException("页码不能小于0");
-        }
-        if (size < 1 || size > MAX_PAGE_SIZE) {
-            throw new IllegalArgumentException("每页数量必须在1到100之间");
-        }
-        String normalizedType = eventType == null || eventType.isBlank() ? null : eventType.trim();
-        if (normalizedType != null && normalizedType.length() > 80) {
-            throw new IllegalArgumentException("事件类型长度不能超过80");
-        }
+        if (page < 0) throw new IllegalArgumentException("页码不能小于0");
+        if (size < 1 || size > MAX_PAGE_SIZE) throw new IllegalArgumentException("每页数量必须在1到100之间");
+        String normalizedType = normalize(eventType);
+        String normalizedActor = normalize(actorUsername);
+        String normalizedSubject = normalize(subjectUsername);
+        if (normalizedType != null && normalizedType.length() > 80) throw new IllegalArgumentException("事件类型长度不能超过80");
+        if (normalizedActor != null && normalizedActor.length() > 64) throw new IllegalArgumentException("操作者用户名长度不能超过64");
+        if (normalizedSubject != null && normalizedSubject.length() > 64) throw new IllegalArgumentException("关联用户用户名长度不能超过64");
 
         Long total = jdbc.queryForObject("""
                 SELECT COUNT(*)
-                  FROM duno_security_event
-                 WHERE (? IS NULL OR event_type = ?)
-                """, Long.class, normalizedType, normalizedType);
+                  FROM duno_security_event e
+                  LEFT JOIN duno_user actor ON actor.id = e.actor_user_id
+                  LEFT JOIN duno_user subject ON subject.id = e.subject_user_id
+                 WHERE (? IS NULL OR e.event_type = ?)
+                   AND (? IS NULL OR LOWER(actor.username) = LOWER(?))
+                   AND (? IS NULL OR LOWER(subject.username) = LOWER(?))
+                """, Long.class, normalizedType, normalizedType, normalizedActor, normalizedActor,
+                normalizedSubject, normalizedSubject);
         List<AuditEvent> events = jdbc.query("""
                 SELECT e.id, e.event_type, e.actor_user_id, e.subject_user_id,
                        actor.username AS actor_username, actor.display_name AS actor_display_name,
@@ -51,6 +53,8 @@ public class AuditEventQueryService {
                   LEFT JOIN duno_user actor ON actor.id = e.actor_user_id
                   LEFT JOIN duno_user subject ON subject.id = e.subject_user_id
                  WHERE (? IS NULL OR e.event_type = ?)
+                   AND (? IS NULL OR LOWER(actor.username) = LOWER(?))
+                   AND (? IS NULL OR LOWER(subject.username) = LOWER(?))
                  ORDER BY e.occurred_at DESC, e.id DESC
                  LIMIT ? OFFSET ?
                 """, (rs, rowNum) -> {
@@ -63,16 +67,18 @@ public class AuditEventQueryService {
                     actor, rs.getString("actor_username"), rs.getString("actor_display_name"),
                     subject, rs.getString("subject_username"), rs.getString("subject_display_name"),
                     rs.getString("detail_json"), occurredAt == null ? null : occurredAt.toInstant());
-        }, normalizedType, normalizedType, size, Math.multiplyExact((long) page, size));
+        }, normalizedType, normalizedType, normalizedActor, normalizedActor,
+                normalizedSubject, normalizedSubject, size, Math.multiplyExact((long) page, size));
         return new AuditPage(events, total == null ? 0 : total, page, size);
+    }
+
+    private static String normalize(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     public record AuditEvent(long id, String eventType, Long actorUserId,
                              String actorUsername, String actorDisplayName,
                              Long subjectUserId, String subjectUsername, String subjectDisplayName,
-                             String detailJson, Instant occurredAt) {
-    }
-
-    public record AuditPage(List<AuditEvent> items, long total, int page, int size) {
-    }
+                             String detailJson, Instant occurredAt) { }
+    public record AuditPage(List<AuditEvent> items, long total, int page, int size) { }
 }

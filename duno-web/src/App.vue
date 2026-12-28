@@ -624,6 +624,8 @@ const auditTotal = ref(0)
 const auditPage = ref(0)
 const auditPageSize = 20
 const auditEventType = ref('')
+const auditActorUsername = ref('')
+const auditSubjectUsername = ref('')
 const auditLoading = ref(false)
 const auditLoaded = ref(false)
 const auditError = ref('')
@@ -654,6 +656,8 @@ async function loadAuditEvents(resetPage = false) {
   auditError.value = ''
   const params = new URLSearchParams({ page: String(auditPage.value), size: String(auditPageSize) })
   if (auditEventType.value.trim()) params.set('eventType', auditEventType.value.trim())
+  if (auditActorUsername.value.trim()) params.set('actorUsername', auditActorUsername.value.trim())
+  if (auditSubjectUsername.value.trim()) params.set('subjectUsername', auditSubjectUsername.value.trim())
   try {
     const response = await fetch(`/api/v1/audit/events?${params.toString()}`, {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
@@ -927,7 +931,7 @@ watch(activeSection, (section) => {
 
         <template v-else-if="activeSection === 'audit'">
           <div class="page-toolbar">
-            <div><h2>安全审计事件</h2><p>按事件类型检索安全操作记录。审计详情仅向具备审计读取权限的账号开放。</p></div>
+            <div><h2>安全审计事件</h2><p>按事件类型、操作者和关联用户精确检索安全操作记录。审计详情仅向具备审计读取权限的账号开放。</p></div>
             <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents()">{{ auditLoading ? '正在加载…' : '刷新事件' }}</button><button class="back-button" type="button" :disabled="chainVerifyLoading" @click="verifyAuditChain">{{ chainVerifyLoading ? '正在核验…' : '核验审计链' }}</button>
           </div>
           <div v-if="chainVerification || chainVerifyError" class="chain-verification" :class="{ 'chain-valid': chainVerification?.valid, 'chain-invalid': chainVerification && !chainVerification.valid }" role="status">
@@ -935,9 +939,11 @@ watch(activeSection, (section) => {
             <div v-if="chainVerifyError" class="detail-error">{{ chainVerifyError }}</div>
           </div>
           <div class="filter-toolbar">
-            <label>事件类型<input v-model="auditEventType" maxlength="80" placeholder="例如 USER_CREATED、USER_LOGIN_LOCK_RELEASED" @keydown.enter="loadAuditEvents(true)"></label>
+            <label>事件类型<input v-model="auditEventType" maxlength="80" placeholder="例如 USER_CREATED" @keydown.enter="loadAuditEvents(true)"></label>
+            <label>操作者用户名<input v-model="auditActorUsername" maxlength="64" placeholder="精确匹配用户名" @keydown.enter="loadAuditEvents(true)"></label>
+            <label>关联用户用户名<input v-model="auditSubjectUsername" maxlength="64" placeholder="精确匹配用户名" @keydown.enter="loadAuditEvents(true)"></label>
             <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents(true)">筛选</button>
-            <button class="text-button" type="button" :disabled="auditLoading && !auditEventType" @click="auditEventType = ''; loadAuditEvents(true)">清除</button>
+            <button class="text-button" type="button" :disabled="auditLoading" @click="auditEventType = ''; auditActorUsername = ''; auditSubjectUsername = ''; loadAuditEvents(true)">清除</button>
           </div>
           <div v-if="auditError" class="feedback error-feedback" role="alert"><strong>审计事件暂不可用</strong><p>{{ auditError }}</p><button class="text-button" type="button" @click="loadAuditEvents()">重试</button></div>
           <div v-else class="table-panel">
