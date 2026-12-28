@@ -2,8 +2,12 @@ package io.duno.server.api;
 
 import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.UserQueryService;
+import io.duno.server.identity.UserStatusManagementService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -11,15 +15,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/identity/users")
 public class UserController {
-    private final UserQueryService queries;
+    private final UserQueryService queries;\n    private final UserStatusManagementService statusManagement;
 
     public UserController(UserQueryService queries) {
         this.queries = queries;
     }
 
-    @GetMapping("/{userId}")
+    @PatchMapping("/{userId}/status")\n    public ApiResponse<Boolean> changeStatus(\n            @PathVariable long userId, @RequestBody StatusChangeRequest body,\n            HttpServletRequest request) {\n        Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);\n        String traceId = value instanceof String id ? id : "unknown";\n        return ApiResponse.ok(statusManagement.changeStatus(userId, body.status()), traceId);\n    }\n\n    public record StatusChangeRequest(String status) {\n    }\n\n    @GetMapping("/{userId}")
     public ApiResponse<UserQueryService.UserSummary> get(
-            @org.springframework.web.bind.annotation.PathVariable long userId,
+            @PathVariable long userId,
             HttpServletRequest request) {
         Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
         String traceId = value instanceof String id ? id : "unknown";
