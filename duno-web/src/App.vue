@@ -369,7 +369,7 @@ async function reissueSetupLink() {
     })
     const body = await response.json() as ApiEnvelope<{ userId: number; setupToken: string; expiresInHours: number }>
     if (!response.ok || !body.success || !body.data) throw new Error(body.message || '重新签发初始化链接失败。')
-    setupLink.value = `${window.location.origin}/?setup=${encodeURIComponent(body.data.setupToken)}`
+    setupLink.value = `${window.location.origin}/#setup=${encodeURIComponent(body.data.setupToken)}`
     setupTokenCopied.value = false
     actionMessage.value = '新的初始化链接已签发，旧链接立即失效。请通过受控渠道交付。'
   } catch (cause) {
