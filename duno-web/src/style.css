@@ -366,3 +366,9 @@ td small.muted { display: block; margin-top: 3px; }
 .model-migration-change strong { color: var(--ink, #26364b); font-size: 12px; }
 .model-migration-change span, .model-migration-change small { color: var(--muted, #718096); font-size: 11px; line-height: 1.5; }
 .model-migration-subtitle { margin: 16px 0 8px; color: var(--ink, #26364b); font-size: 13px; }
+
+
+.model-release-integrity { display: grid; justify-items: end; gap: 4px; }
+.model-release-integrity span { font-size: 10px; font-weight: 650; }
+.model-release-integrity .integrity-valid { color: #28734a; }
+.model-release-integrity .integrity-invalid { color: #a52f2f; }

@@ -39,7 +39,7 @@ The preview maps the supported metadata types to PostgreSQL types and generates 
 
 ## Versioned releases
 
-Publishing locks the draft row, verifies the editor's expected version, and stores an immutable JSONB snapshot containing the field contract and generated DDL. Each release records the source draft version, deterministic physical table name, SHA-256 digest and actor. Release rows reject UPDATE and DELETE at the database layer. Publishing increments the model version and published release number atomically. This is a metadata release only: it does not execute DDL or provision a physical table.
+Publishing locks the draft row, verifies the editor's expected version, and stores an immutable JSONB snapshot containing the field contract and generated DDL. Each release records the source draft version, deterministic physical table name, SHA-256 digest and actor. Release rows reject UPDATE and DELETE at the database layer. Release-history reads verify that each snapshot's embedded table name matches its indexed table name and that the SHA-256 digest matches the embedded SQL. Migration planning refuses to proceed if the latest release fails this integrity check. Publishing increments the model version and published release number atomically. This is a metadata release only: it does not execute DDL or provision a physical table.
 
 ## Migration planning
 

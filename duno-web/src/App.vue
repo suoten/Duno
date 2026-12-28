@@ -941,7 +941,7 @@ type ModelMigrationPlan = {
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
   safeSqlSuggestions: string[]; manualReviewRequired: boolean; notes: string[]
 }
-type ModelRelease = { releaseNumber: number; sourceModelVersion: number; tableName: string; sqlSha256: string; snapshot: string; releasedAt: string }
+type ModelRelease = { releaseNumber: number; sourceModelVersion: number; tableName: string; sqlSha256: string; snapshot: string; releasedAt: string; integrityVerified: boolean }
 const dataModels = ref<DataModelSummary[]>([])
 const dataModelLoading = ref(false)
 const dataModelLoaded = ref(false)
@@ -1753,7 +1753,7 @@ watch(securityTab, (tab) => {
                 <div class="model-fields-heading"><div><strong>已发布版本</strong><span>{{ modelReleases.length }} 个不可变快照</span></div></div>
                 <div v-for="release in modelReleases" :key="release.releaseNumber" class="model-release-row">
                   <div><strong>版本 v{{ release.releaseNumber }}</strong><small>源草稿 v{{ release.sourceModelVersion }} · {{ new Date(release.releasedAt).toLocaleString() }}</small></div>
-                  <code :title="release.sqlSha256">{{ release.sqlSha256.slice(0, 16) }}…</code>
+                  <div class="model-release-integrity"><span :class="release.integrityVerified ? 'integrity-valid' : 'integrity-invalid'">{{ release.integrityVerified ? '摘要校验通过' : '完整性异常' }}</span><code :title="release.sqlSha256">{{ release.sqlSha256.slice(0, 16) }}…</code></div>
                 </div>
                 <p class="security-note">发布记录保存完整字段定义与 SQL 摘要，可用于后续迁移审查；发布不会直接创建物理业务表。</p>
               </div>

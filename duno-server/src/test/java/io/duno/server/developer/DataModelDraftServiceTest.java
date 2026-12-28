@@ -158,7 +158,7 @@ class DataModelDraftServiceTest {
     }
 
     @Test
-    void releaseSnapshotIntegrityRequiresMatchingTableAndSqlDigest() {
+    void releaseSnapshotIntegrityRequiresMatchingTableAndSqlDigest() throws Exception {
         String snapshot = """
                 {"tableName":"duno_biz_customer_profile_12345678","sql":"CREATE TABLE test (id BIGINT);"}
                 """;
