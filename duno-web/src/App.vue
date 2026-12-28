@@ -296,6 +296,20 @@ async function disablePosition(position: Position) {
 }
 
 
+type MfaStatus = { enabled: boolean; confirmed: boolean; pending: boolean; pendingExpiresAt: string | null }
+const securityTab = ref<'roles' | 'mfa'>('roles')
+const mfaStatus = ref<MfaStatus | null>(null)
+const mfaStatusLoading = ref(false)
+const mfaBusy = ref(false)
+const mfaError = ref('')
+const mfaMessage = ref('')
+const mfaSecret = ref('')
+const mfaProvisioningUri = ref('')
+const mfaConfirmCode = ref('')
+const mfaActivateCode = ref('')
+const recoveryCodes = ref<string[]>([])
+const mfaActivationPendingLogout = ref(false)
+
 type Role = { roleCode: string; roleName: string; privileged: boolean; status: 'ACTIVE' | 'DISABLED'; permissionCount: number }
 type Permission = { permissionCode: string; permissionName: string; resourceCode: string; actionCode: string; description: string }
 type RoleDetail = { role: Role; permissions: Permission[] }
@@ -422,6 +436,118 @@ const permissionGroups = computed(() => {
   return [...groups.entries()]
 })
 
+async function loadMfaStatus() {
+  mfaStatusLoading.value = true
+  mfaError.value = ''
+  try {
+    const response = await fetch('/api/v1/security/mfa/status', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<MfaStatus>
+    if (!response.ok || !body.success) throw new Error(body.message || '无法读取多因素认证状态。')
+    mfaStatus.value = body.data
+  } catch (cause) {
+    mfaError.value = cause instanceof Error ? cause.message : '暂时无法读取多因素认证状态。'
+  } finally {
+    mfaStatusLoading.value = false
+  }
+}
+
+async function beginMfaEnrollment() {
+  if (mfaBusy.value) return
+  mfaBusy.value = true
+  mfaError.value = ''
+  mfaMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/security/mfa/enrollment', {
+      method: 'POST', credentials: 'same-origin', headers, body: '{}',
+    })
+    const body = await response.json() as ApiEnvelope<{ secret: string; provisioningUri: string; expiresAt: string }>
+    if (!response.ok || !body.success || !body.data) throw new Error(body.message || '无法开始多因素认证绑定。')
+    mfaSecret.value = body.data.secret
+    mfaProvisioningUri.value = body.data.provisioningUri
+    mfaConfirmCode.value = ''
+    mfaMessage.value = '绑定密钥已生成，请在认证器中添加 Duno 账户，并在有效期内完成验证。'
+    await loadMfaStatus()
+  } catch (cause) {
+    mfaError.value = cause instanceof Error ? cause.message : '开始绑定失败，请稍后重试。'
+  } finally {
+    mfaBusy.value = false
+  }
+}
+
+async function confirmMfaEnrollment() {
+  if (mfaBusy.value) return
+  const code = mfaConfirmCode.value.trim()
+  if (!/^\\d{6}$/.test(code)) {
+    mfaError.value = '请输入认证器当前显示的6位数字。'
+    return
+  }
+  mfaBusy.value = true
+  mfaError.value = ''
+  mfaMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/security/mfa/enrollment/confirm', {
+      method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ code }),
+    })
+    const body = await response.json() as ApiEnvelope<null>
+    if (!response.ok || !body.success) throw new Error(body.message || '绑定验证失败，请检查验证码。')
+    mfaSecret.value = ''
+    mfaProvisioningUri.value = ''
+    mfaConfirmCode.value = ''
+    mfaMessage.value = '绑定验证成功。多因素认证尚未启用，请继续完成启用验证。'
+    await loadMfaStatus()
+  } catch (cause) {
+    mfaError.value = cause instanceof Error ? cause.message : '绑定验证失败，请稍后重试。'
+  } finally {
+    mfaBusy.value = false
+  }
+}
+
+async function activateMfa() {
+  if (mfaBusy.value) return
+  const code = mfaActivateCode.value.trim()
+  if (!/^\\d{6}$/.test(code)) {
+    mfaError.value = '请输入认证器当前显示的6位数字。'
+    return
+  }
+  mfaBusy.value = true
+  mfaError.value = ''
+  mfaMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/security/mfa/activate', {
+      method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ code }),
+    })
+    const body = await response.json() as ApiEnvelope<{ recoveryCodes: string[] }>
+    if (!response.ok || !body.success || !body.data) throw new Error(body.message || '启用多因素认证失败。')
+    recoveryCodes.value = body.data.recoveryCodes
+    mfaStatus.value = { enabled: true, confirmed: true, pending: false, pendingExpiresAt: null }
+    mfaActivationPendingLogout.value = true
+    mfaActivateCode.value = ''
+    mfaMessage.value = '多因素认证已启用。请立即保存以下一次性恢复码；离开此页面后将无法再次查看。'
+  } catch (cause) {
+    mfaError.value = cause instanceof Error ? cause.message : '启用多因素认证失败，请稍后重试。'
+  } finally {
+    mfaBusy.value = false
+  }
+}
+
+async function copyRecoveryCodes() {
+  if (!recoveryCodes.value.length) return
+  try {
+    await navigator.clipboard.writeText(recoveryCodes.value.join('\\n'))
+    mfaMessage.value = '恢复码已复制。请将其保存在安全位置。'
+  } catch {
+    mfaError.value = '复制失败，请检查浏览器剪贴板权限。'
+  }
+}
+
+function finishMfaActivation() {
+  window.location.reload()
+}
 
 async function loadUsers() {
   loading.value = true
@@ -809,8 +935,14 @@ onMounted(() => { if (!setupTokenFromUrl.value) void checkSession() })
 
 watch(activeSection, (section) => {
   if (section === 'identity') { if (!loaded.value) void loadUsers(); if (!organizationLoaded.value) void loadOrganization() }
-  if (section === 'security' && !roleCatalogLoaded.value) void loadRoles()
+  if (section === 'security') {
+    if (securityTab.value === 'roles' && !roleCatalogLoaded.value) void loadRoles()
+    if (securityTab.value === 'mfa' && !mfaStatus.value) void loadMfaStatus()
+  }
   if (section === 'audit' && !auditLoaded.value) void loadAuditEvents()
+})
+watch(securityTab, (tab) => {
+  if (activeSection.value === 'security' && tab === 'mfa') void loadMfaStatus()
 })
 </script>
 
@@ -1031,44 +1163,103 @@ watch(activeSection, (section) => {
         </template>
 
         <template v-else-if="activeSection === 'security'">
-          <div class="page-toolbar">
-            <div><h2>角色与权限</h2><p>按角色查看授权关系，变更实时生效并写入安全审计。三员角色受到额外保护。</p></div>
-            <button class="primary-button" type="button" :disabled="roleLoading" @click="loadRoles">{{ roleLoading ? '正在加载…' : '刷新目录' }}</button>
+          <div class="security-tabs" role="tablist" aria-label="安全中心功能">
+            <button type="button" role="tab" :aria-selected="securityTab === 'roles'" :class="{ active: securityTab === 'roles' }" @click="securityTab = 'roles'">角色与权限</button>
+            <button type="button" role="tab" :aria-selected="securityTab === 'mfa'" :class="{ active: securityTab === 'mfa' }" @click="securityTab = 'mfa'">多因素认证</button>
           </div>
-          <div v-if="roleError" class="feedback error-feedback" role="alert"><strong>角色工作台暂不可用</strong><p>{{ roleError }}</p><button class="text-button" type="button" @click="loadRoles">重试</button></div>
-          <div v-else class="role-workspace">
-            <section class="role-list-panel">
-              <div class="table-meta"><span>角色目录</span><span>{{ roles.length }} 个角色</span></div>
-              <button v-for="role in roles" :key="role.roleCode" class="role-item" :class="{ selected: selectedRole?.role.roleCode === role.roleCode }" type="button" @click="loadRoleDetail(role.roleCode)">
-                <span class="role-symbol">{{ role.privileged ? '盾' : '职' }}</span>
-                <span class="role-copy"><strong>{{ role.roleName }}</strong><small>{{ role.roleCode }}</small></span>
-                <span class="role-count">{{ role.permissionCount }} 项 · {{ role.status === 'ACTIVE' ? '已启用' : '已停用' }}</span>
-              </button>
-              <div v-if="!roleLoading && roles.length === 0" class="role-empty">暂无可查看角色</div>
-            </section>
-            <section class="permission-panel">
-              <template v-if="selectedRole">
-                <div class="permission-heading">
-                  <div><span class="detail-kicker">ROLE PERMISSIONS</span><h2>{{ selectedRole.role.roleName }}</h2><p>{{ selectedRole.role.roleCode }} · {{ selectedRole.permissions.length }} 项已授权</p></div>
-                  <span v-if="selectedRole.role.privileged" class="protected-label">三员保护角色</span>
-                  <span v-else class="editable-label">{{ selectedRole.role.status === 'ACTIVE' ? '普通角色 · 已启用' : '普通角色 · 已停用' }}</span>
-                  <button v-if="!selectedRole.role.privileged" class="permission-action" type="button" :disabled="roleSaving" @click="changeRoleStatus(selectedRole.role)">{{ roleSaving ? '处理中…' : selectedRole.role.status === 'ACTIVE' ? '停用角色' : '启用角色' }}</button>
-                </div>
-                <div v-if="roleMessage" class="action-success" role="status">{{ roleMessage }}</div>
-                <div v-if="selectedRole.role.privileged" class="protected-note">该角色属于三员分立体系。为避免职责冲突，不能在普通角色工作台中修改其权限。</div>
-                <div v-for="[group, items] in permissionGroups" :key="group" class="permission-group">
-                  <div class="permission-group-title"><strong>{{ group }}</strong><span>{{ items.filter(item => assignedPermissionCodes.has(item.permissionCode)).length }} / {{ items.length }} 已授权</span></div>
-                  <div v-for="permission in items" :key="permission.permissionCode" class="permission-row">
-                    <div class="permission-description"><strong>{{ permission.permissionName }}</strong><small>{{ permission.permissionCode }}</small><span>{{ permission.description }}</span></div>
-                    <button v-if="assignedPermissionCodes.has(permission.permissionCode)" class="permission-action revoke" type="button" :disabled="selectedRole.role.privileged || roleSaving" @click="changeRolePermission(permission, false)">{{ roleSaving ? '处理中…' : '撤销' }}</button>
-                    <button v-else class="permission-action grant" type="button" :disabled="selectedRole.role.privileged || roleSaving" @click="changeRolePermission(permission, true)">{{ roleSaving ? '处理中…' : '授予' }}</button>
+          <template v-if="securityTab === 'roles'">
+            <div class="page-toolbar">
+              <div><h2>角色与权限</h2><p>按角色查看授权关系，变更实时生效并写入安全审计。三员角色受到额外保护。</p></div>
+              <button class="primary-button" type="button" :disabled="roleLoading" @click="loadRoles">{{ roleLoading ? '正在加载…' : '刷新目录' }}</button>
+            </div>
+            <div v-if="roleError" class="feedback error-feedback" role="alert"><strong>角色工作台暂不可用</strong><p>{{ roleError }}</p><button class="text-button" type="button" @click="loadRoles">重试</button></div>
+            <div v-else class="role-workspace">
+              <section class="role-list-panel">
+                <div class="table-meta"><span>角色目录</span><span>{{ roles.length }} 个角色</span></div>
+                <button v-for="role in roles" :key="role.roleCode" class="role-item" :class="{ selected: selectedRole?.role.roleCode === role.roleCode }" type="button" @click="loadRoleDetail(role.roleCode)">
+                  <span class="role-symbol">{{ role.privileged ? '盾' : '职' }}</span>
+                  <span class="role-copy"><strong>{{ role.roleName }}</strong><small>{{ role.roleCode }}</small></span>
+                  <span class="role-count">{{ role.permissionCount }} 项 · {{ role.status === 'ACTIVE' ? '已启用' : '已停用' }}</span>
+                </button>
+                <div v-if="!roleLoading && roles.length === 0" class="role-empty">暂无可查看角色</div>
+              </section>
+              <section class="permission-panel">
+                <template v-if="selectedRole">
+                  <div class="permission-heading">
+                    <div><span class="detail-kicker">ROLE PERMISSIONS</span><h2>{{ selectedRole.role.roleName }}</h2><p>{{ selectedRole.role.roleCode }} · {{ selectedRole.permissions.length }} 项已授权</p></div>
+                    <span v-if="selectedRole.role.privileged" class="protected-label">三员保护角色</span>
+                    <span v-else class="editable-label">{{ selectedRole.role.status === 'ACTIVE' ? '普通角色 · 已启用' : '普通角色 · 已停用' }}</span>
+                    <button v-if="!selectedRole.role.privileged" class="permission-action" type="button" :disabled="roleSaving" @click="changeRoleStatus(selectedRole.role)">{{ roleSaving ? '处理中…' : selectedRole.role.status === 'ACTIVE' ? '停用角色' : '启用角色' }}</button>
                   </div>
+                  <div v-if="roleMessage" class="action-success" role="status">{{ roleMessage }}</div>
+                  <div v-if="selectedRole.role.privileged" class="protected-note">该角色属于三员分立体系。为避免职责冲突，不能在普通角色工作台中修改其权限。</div>
+                  <div v-for="[group, items] in permissionGroups" :key="group" class="permission-group">
+                    <div class="permission-group-title"><strong>{{ group }}</strong><span>{{ items.filter(item => assignedPermissionCodes.has(item.permissionCode)).length }} / {{ items.length }} 已授权</span></div>
+                    <div v-for="permission in items" :key="permission.permissionCode" class="permission-row">
+                      <div class="permission-description"><strong>{{ permission.permissionName }}</strong><small>{{ permission.permissionCode }}</small><span>{{ permission.description }}</span></div>
+                      <button v-if="assignedPermissionCodes.has(permission.permissionCode)" class="permission-action revoke" type="button" :disabled="selectedRole.role.privileged || roleSaving" @click="changeRolePermission(permission, false)">{{ roleSaving ? '处理中…' : '撤销' }}</button>
+                      <button v-else class="permission-action grant" type="button" :disabled="selectedRole.role.privileged || roleSaving" @click="changeRolePermission(permission, true)">{{ roleSaving ? '处理中…' : '授予' }}</button>
+                    </div>
+                  </div>
+                  <p class="security-note">权限变更由服务端实时校验操作者权限，并与审计事件在同一事务中提交。重复授权或撤销不会产生重复审计记录。</p>
+                </template>
+                <div v-else class="role-detail-empty"><span class="placeholder-icon">◇</span><strong>选择一个角色</strong><p>从左侧角色目录选择角色，查看权限并进行授权管理。</p></div>
+              </section>
+            </div>
+          </template>
+          <template v-else>
+            <div class="page-toolbar">
+              <div><h2>账号多因素认证</h2><p>先绑定并验证认证器，再单独启用。启用后将结束当前会话，后续登录必须完成二次验证。</p></div>
+              <button class="primary-button" type="button" :disabled="mfaStatusLoading || mfaBusy" @click="loadMfaStatus">{{ mfaStatusLoading ? '正在刷新…' : '刷新状态' }}</button>
+            </div>
+            <div v-if="mfaError" class="feedback error-feedback" role="alert"><strong>多因素认证操作失败</strong><p>{{ mfaError }}</p></div>
+            <div v-if="mfaMessage" class="action-success" role="status">{{ mfaMessage }}</div>
+            <div v-if="mfaStatusLoading && !mfaStatus" class="login-loading">正在读取账号安全状态…</div>
+            <section v-else-if="mfaStatus" class="mfa-status-card">
+              <div class="mfa-status-heading">
+                <div><span class="detail-kicker">ACCOUNT SECURITY</span><h3>登录保护</h3><p>绑定确认与正式启用是两个独立步骤，避免未验证的密钥改变登录方式。</p></div>
+                <span class="mfa-state-pill" :class="mfaStatus.enabled ? 'enabled' : 'inactive'">{{ mfaStatus.enabled ? '已启用' : mfaStatus.confirmed ? '待启用' : mfaStatus.pending ? '待验证' : '未绑定' }}</span>
+              </div>
+              <template v-if="mfaActivationPendingLogout">
+                <p class="mfa-guidance">多因素认证已经启用。恢复码仅展示这一次，请逐条保存到安全位置，不要发送给他人。</p>
+                <div class="recovery-code-grid"><code v-for="code in recoveryCodes" :key="code">{{ code }}</code></div>
+                <div class="mfa-actions">
+                  <button class="secondary-button" type="button" @click="copyRecoveryCodes">复制全部恢复码</button>
+                  <button class="primary-button" type="button" @click="finishMfaActivation">我已保存，前往重新登录</button>
                 </div>
-                <p class="security-note">权限变更由服务端实时校验操作者权限，并与审计事件在同一事务中提交。重复授权或撤销不会产生重复审计记录。</p>
               </template>
-              <div v-else class="role-detail-empty"><span class="placeholder-icon">◇</span><strong>选择一个角色</strong><p>从左侧角色目录选择角色，查看权限并进行授权管理。</p></div>
+              <template v-else-if="mfaStatus.enabled">
+                <p class="mfa-guidance">此账号已启用多因素认证。登录时需要密码和认证器动态验证码；恢复码只能使用一次。</p>
+              </template>
+              <template v-else-if="mfaStatus.confirmed">
+                <p class="mfa-guidance">认证器已绑定并验证，但尚未启用。输入当前6位动态验证码，系统将启用 MFA 并签发一次性恢复码。</p>
+                <form class="mfa-inline-form" @submit.prevent="activateMfa">
+                  <label>认证器动态验证码<input v-model="mfaActivateCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required></label>
+                  <button class="primary-button" type="submit" :disabled="mfaBusy">{{ mfaBusy ? '正在启用…' : '启用多因素认证' }}</button>
+                </form>
+              </template>
+              <template v-else-if="mfaStatus.pending">
+                <p class="mfa-guidance">绑定密钥已生成，需在有效期内通过认证器验证码确认。若原密钥已丢失，可重新生成并替换旧密钥。</p>
+                <button class="secondary-button" type="button" :disabled="mfaBusy" @click="beginMfaEnrollment">重新生成绑定密钥</button>
+              </template>
+              <template v-else>
+                <p class="mfa-guidance">当前账号尚未绑定认证器。建议使用支持 TOTP 的认证器应用完成绑定。</p>
+                <button class="primary-button" type="button" :disabled="mfaBusy" @click="beginMfaEnrollment">{{ mfaBusy ? '正在生成…' : '开始绑定认证器' }}</button>
+              </template>
             </section>
-          </div>
+            <section v-if="mfaSecret" class="mfa-enrollment-card">
+              <span class="detail-kicker">AUTHENTICATOR SETUP</span>
+              <h3>添加 Duno 认证器</h3>
+              <p>在认证器应用中新增账户，手动输入以下密钥；随后输入应用生成的当前6位验证码完成绑定。</p>
+              <div class="mfa-secret-value">{{ mfaSecret }}</div>
+              <details class="mfa-uri-details"><summary>查看完整配置 URI</summary><code>{{ mfaProvisioningUri }}</code></details>
+              <form class="mfa-inline-form" @submit.prevent="confirmMfaEnrollment">
+                <label>认证器动态验证码<input v-model="mfaConfirmCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required></label>
+                <button class="primary-button" type="submit" :disabled="mfaBusy">{{ mfaBusy ? '正在验证…' : '确认绑定' }}</button>
+              </form>
+              <p class="form-hint">绑定密钥有效期为10分钟。确认绑定后仍需完成独立的启用步骤。</p>
+            </section>
+          </template>
         </template>
 
         <template v-else-if="activeSection === 'audit'">
