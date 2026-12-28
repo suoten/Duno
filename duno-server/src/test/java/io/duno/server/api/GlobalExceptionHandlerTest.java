@@ -3,6 +3,7 @@ package io.duno.server.api;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import io.duno.server.security.MfaEnrollmentRateLimitException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 
@@ -40,6 +41,18 @@ class GlobalExceptionHandlerTest {
         assertEquals("INVALID_ARGUMENT", response.getBody().code());
         assertEquals("页码不能小于0", response.getBody().message());
         assertEquals("trace-invalid", response.getBody().traceId());
+    }
+
+
+    @Test
+    void mfaEnrollmentLockoutReturnsTooManyRequests() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE, "trace-mfa");
+        var response = handler.handleMfaEnrollmentRateLimit(new MfaEnrollmentRateLimitException(), request);
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("MFA_ENROLLMENT_RATE_LIMITED", response.getBody().code());
+        assertEquals("trace-mfa", response.getBody().traceId());
     }
 
     @Test

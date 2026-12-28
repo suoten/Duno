@@ -4,6 +4,7 @@ import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.UserNotFoundException;
 import io.duno.server.identity.UsernameAlreadyExistsException;
+import io.duno.server.security.MfaEnrollmentRateLimitException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,6 +51,14 @@ public class GlobalExceptionHandler {
             IdentityAccessDeniedException exception, HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.failure(
                 "ACCESS_DENIED", exception.getMessage(), traceId(request)));
+    }
+
+
+    @ExceptionHandler(MfaEnrollmentRateLimitException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMfaEnrollmentRateLimit(
+            MfaEnrollmentRateLimitException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(ApiResponse.failure(
+                "MFA_ENROLLMENT_RATE_LIMITED", "验证码尝试次数过多，请稍后再试", traceId(request)));
     }
 
     @ExceptionHandler(Exception.class)

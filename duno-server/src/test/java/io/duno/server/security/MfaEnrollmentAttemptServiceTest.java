@@ -22,7 +22,7 @@ class MfaEnrollmentAttemptServiceTest {
     void blocksConfirmationWhileAccountIsLocked() {
         when(jdbc.queryForObject(contains("locked_until > CURRENT_TIMESTAMP"), eq(Boolean.class), eq(7L)))
                 .thenReturn(true);
-        assertThrows(IllegalStateException.class, () -> service.assertAllowed(7L));
+        assertThrows(MfaEnrollmentRateLimitException.class, () -> service.assertAllowed(7L));
     }
 
     @Test

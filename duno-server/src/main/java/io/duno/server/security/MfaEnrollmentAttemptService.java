@@ -28,7 +28,7 @@ public class MfaEnrollmentAttemptService {
                 )
                 """, Boolean.class, userId);
         if (Boolean.TRUE.equals(locked)) {
-            throw new IllegalStateException("Too many invalid MFA codes; try again later");
+            throw new MfaEnrollmentRateLimitException();
         }
     }
 
