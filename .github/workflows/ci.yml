@@ -46,6 +46,47 @@ jobs:
             echo "Applying $migration"
             psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --file "$migration"
           done
+      - name: Verify append-only audit chain protections
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO duno_security_event (event_type, detail_json)
+          VALUES ('CI_AUDIT_CHAIN_PROBE', '{"probe":true}'::jsonb);
+          DO $audit$
+          DECLARE
+            chain_row RECORD;
+          BEGIN
+            SELECT chain_position, previous_hash, event_hash,
+                   duno_audit_event_digest(id, event_type, actor_user_id, subject_user_id,
+                                           detail_json, occurred_at, previous_hash) AS calculated_hash
+              INTO chain_row
+              FROM duno_security_event
+             WHERE event_type = 'CI_AUDIT_CHAIN_PROBE'
+             ORDER BY chain_position DESC LIMIT 1;
+            IF chain_row.chain_position < 1
+               OR chain_row.event_hash <> chain_row.calculated_hash THEN
+              RAISE EXCEPTION 'Audit event digest verification failed';
+            END IF;
+            BEGIN
+              UPDATE duno_security_event SET detail_json = '{"tampered":true}'::jsonb
+               WHERE event_type = 'CI_AUDIT_CHAIN_PROBE';
+              RAISE EXCEPTION 'Expected audit UPDATE to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+            BEGIN
+              DELETE FROM duno_security_event WHERE event_type = 'CI_AUDIT_CHAIN_PROBE';
+              RAISE EXCEPTION 'Expected audit DELETE to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+            BEGIN
+              TRUNCATE duno_security_event;
+              RAISE EXCEPTION 'Expected audit TRUNCATE to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+          END $audit$;
+          SQL
       - name: Verify RBAC migration baseline
         env:
           PGPASSWORD: duno_ci_only
