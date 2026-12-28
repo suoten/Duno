@@ -84,6 +84,23 @@ class UserRoleAssignmentServiceTest {
     }
 
     @Test
+    void disabledOrdinaryRoleCannotBeAssigned() {
+        authenticate();
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("security-operator")))
+                .thenReturn(2L);
+        when(jdbc.queryForObject(contains("SELECT status FROM duno_user"), eq(String.class), eq(7L)))
+                .thenReturn("ACTIVE");
+        when(jdbc.queryForObject(contains("privileged_sod = FALSE"), eq(Long.class), eq("archived")))
+                .thenThrow(new org.springframework.dao.EmptyResultDataAccessException(1));
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.assign(7L, "archived"));
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(), eq(Long.class), eq("archived"));
+        assertTrue(sql.getValue().contains("status = 'ACTIVE'"));
+        verify(jdbc, never()).update(contains("INSERT INTO duno_user_role"), any(), any(), any());
+    }
+
+    @Test
     void disabledOrdinaryRoleCanStillBeRevoked() {
         authenticate();
         when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("security-operator")))
