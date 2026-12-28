@@ -145,6 +145,25 @@ class MfaEnrollmentServiceTest {
     }
 
     @Test
+    void activationCannotReuseTheTotpStepAlreadyConsumedDuringEnrollmentConfirmation() {
+        String secret = totp.generateSecret();
+        String ciphertext = "v1.active";
+        String sameStepCode = totp.codeAt(secret, clock.instant(), 6);
+        when(jdbc.queryForObject(contains("WHERE username = ?"), any(RowMapper.class), eq("alice")))
+                .thenReturn(new MfaEnrollmentService.Account(
+                        12L, "ACTIVE", false, clock.instant(), ciphertext, null, null));
+        when(encryption.decrypt(ciphertext)).thenReturn(secret);
+        when(jdbc.update(contains("SET mfa_enabled = TRUE"), anyLong(), eq(12L), eq(ciphertext), anyLong()))
+                .thenReturn(0);
+
+        assertThrows(IllegalArgumentException.class, () -> service.activate("alice", sameStepCode));
+
+        verify(attempts).reserveAttempt(12L);
+        verify(attempts).recordFailure(12L);
+        verifyNoInteractions(recoveryCodes);
+    }
+
+    @Test
     void cannotStartANewEnrollmentAfterSecretHasBeenConfirmed() {
         when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq("alice")))
                 .thenReturn(account(12L, false, clock.instant(), "v1.pending", clock.instant().plusSeconds(600)));

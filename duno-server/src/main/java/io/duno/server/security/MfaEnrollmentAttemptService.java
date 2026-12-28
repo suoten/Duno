@@ -75,7 +75,7 @@ public class MfaEnrollmentAttemptService {
     }
 
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void recordSuccess(long userId) {
         jdbc.update("""
                 UPDATE duno_mfa_enrollment_attempt

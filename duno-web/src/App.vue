@@ -1232,7 +1232,7 @@ watch(securityTab, (tab) => {
                 <p class="mfa-guidance">此账号已启用多因素认证。登录时需要密码和认证器动态验证码；恢复码只能使用一次。</p>
               </template>
               <template v-else-if="mfaStatus.confirmed">
-                <p class="mfa-guidance">认证器已绑定并验证，但尚未启用。输入当前6位动态验证码，系统将启用 MFA 并签发一次性恢复码。</p>
+                <p class="mfa-guidance">认证器已绑定并验证，但尚未启用。绑定确认时使用的验证码已被标记为已使用；请等待认证器刷新到下一组6位动态验证码，再启用 MFA。</p>
                 <form class="mfa-inline-form" @submit.prevent="activateMfa">
                   <label>认证器动态验证码<input v-model="mfaActivateCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required></label>
                   <button class="primary-button" type="submit" :disabled="mfaBusy">{{ mfaBusy ? '正在启用…' : '启用多因素认证' }}</button>

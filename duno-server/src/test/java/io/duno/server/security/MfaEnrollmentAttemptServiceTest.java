@@ -2,6 +2,8 @@ package io.duno.server.security;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
@@ -31,6 +33,23 @@ class MfaEnrollmentAttemptServiceTest {
         service.recordFailure(7L);
         verify(jdbc).update(contains("failed_attempts >= ?"), eq(5), eq(7L));
         verify(jdbc).update(contains("MFA_ENROLLMENT_FAILED"), eq(7L), eq(7L));
+    }
+
+    @Test
+    void onlyFailureReservationAndFailureRecordingUseIndependentTransactions() throws Exception {
+        Transactional reserve = MfaEnrollmentAttemptService.class
+                .getMethod("reserveAttempt", long.class).getAnnotation(Transactional.class);
+        Transactional failure = MfaEnrollmentAttemptService.class
+                .getMethod("recordFailure", long.class).getAnnotation(Transactional.class);
+        Transactional success = MfaEnrollmentAttemptService.class
+                .getMethod("recordSuccess", long.class).getAnnotation(Transactional.class);
+
+        assertNotNull(reserve);
+        assertNotNull(failure);
+        assertNotNull(success);
+        assertEquals(Propagation.REQUIRES_NEW, reserve.propagation());
+        assertEquals(Propagation.REQUIRES_NEW, failure.propagation());
+        assertEquals(Propagation.REQUIRED, success.propagation());
     }
 
     @Test
