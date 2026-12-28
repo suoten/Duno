@@ -2,6 +2,7 @@ package io.duno.server.security;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -9,6 +10,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class MfaLoginCompletionServiceTest {
@@ -28,7 +30,10 @@ class MfaLoginCompletionServiceTest {
     void rejectedFactorDoesNotLoadRolesOrPromoteAuthentication() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpServletResponse response = mock(HttpServletResponse.class);
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
         when(sessions.requireChallengeUserId(request)).thenReturn(73L);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(73L))).thenReturn(1);
         when(challenges.verify(73L, "123456")).thenReturn(false);
 
         assertFalse(service.complete(request, response, "123456"));
