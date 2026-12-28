@@ -1,0 +1,89 @@
+package io.duno.server.security;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+import java.sql.ResultSet;
+import java.sql.Timestamp;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class MfaPasswordChallengeServiceTest {
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final PasswordEncoder passwords = mock(PasswordEncoder.class);
+    private final MfaChallengeSessionService sessions = mock(MfaChallengeSessionService.class);
+    private final MfaPasswordChallengeService service =
+            new MfaPasswordChallengeService(jdbc, passwords, sessions);
+
+    @Test
+    void wrongPasswordRecordsFailureAndNeverCreatesChallenge() throws Exception {
+        stubAccount(91L, "alice", "encoded", "ACTIVE", true, new Timestamp(1L), null);
+        when(passwords.matches("wrong", "encoded")).thenReturn(false);
+
+        assertThrows(MfaAuthenticationException.class,
+                () -> service.begin("alice", "wrong", mock(jakarta.servlet.http.HttpServletRequest.class),
+                        mock(jakarta.servlet.http.HttpServletResponse.class)));
+
+        verify(jdbc).update(contains("failed_login_count"), eq("alice"));
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
+    void nonMfaAccountCannotEnterMfaChallengeFlow() throws Exception {
+        stubAccount(91L, "alice", "encoded", "ACTIVE", false, null, null);
+        when(passwords.matches("correct", "encoded")).thenReturn(true);
+
+        assertThrows(MfaAuthenticationException.class,
+                () -> service.begin("alice", "correct", mock(jakarta.servlet.http.HttpServletRequest.class),
+                        mock(jakarta.servlet.http.HttpServletResponse.class)));
+
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
+    void lockedAccountCannotEnterMfaChallengeFlow() throws Exception {
+        stubAccount(91L, "alice", "encoded", "ACTIVE", true, new Timestamp(1L),
+                Timestamp.from(java.time.Instant.now().plusSeconds(600)));
+        when(passwords.matches("correct", "encoded")).thenReturn(true);
+
+        assertThrows(MfaAuthenticationException.class,
+                () -> service.begin("alice", "correct", mock(jakarta.servlet.http.HttpServletRequest.class),
+                        mock(jakarta.servlet.http.HttpServletResponse.class)));
+
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
+    void validMfaPasswordCreatesOnlyRestrictedChallengeSession() throws Exception {
+        stubAccount(91L, "alice", "encoded", "ACTIVE", true, new Timestamp(1L), null);
+        when(passwords.matches("correct", "encoded")).thenReturn(true);
+        var request = mock(jakarta.servlet.http.HttpServletRequest.class);
+        var response = mock(jakarta.servlet.http.HttpServletResponse.class);
+
+        assertDoesNotThrow(() -> service.begin("alice", "correct", request, response));
+
+        verify(sessions).begin(request, response, 91L, "alice");
+        verify(jdbc, never()).update(anyString(), any());
+    }
+
+    private void stubAccount(long id, String username, String hash, String status,
+                             boolean mfaEnabled, Timestamp confirmedAt, Timestamp lockedUntil) throws Exception {
+        ResultSet rs = mock(ResultSet.class);
+        when(rs.getLong("id")).thenReturn(id);
+        when(rs.getString("username")).thenReturn(username);
+        when(rs.getString("password_hash")).thenReturn(hash);
+        when(rs.getString("status")).thenReturn(status);
+        when(rs.getBoolean("mfa_enabled")).thenReturn(mfaEnabled);
+        when(rs.getTimestamp("mfa_confirmed_at")).thenReturn(confirmedAt);
+        when(rs.getTimestamp("locked_until")).thenReturn(lockedUntil);
+        when(jdbc.queryForObject(anyString(), any(RowMapper.class), eq(username)))
+                .thenAnswer(invocation -> {
+                    RowMapper<?> mapper = invocation.getArgument(1);
+                    return mapper.mapRow(rs, 0);
+                });
+    }
+}
