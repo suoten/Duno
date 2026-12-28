@@ -112,6 +112,40 @@ jobs:
           test "$model_read" -eq 1
           test "$model_manage" -eq 1
 
+      - name: Verify developer model draft constraints and initial grants
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          admin_model_grants=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_role r JOIN duno_role_permission rp ON rp.role_id = r.id JOIN duno_permission p ON p.id = rp.permission_id WHERE r.role_code = 'sys_admin' AND p.permission_code IN ('developer.model.read', 'developer.model.manage')")
+          test "$admin_model_grants" -eq 2
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $model$
+          DECLARE
+            model_id BIGINT;
+          BEGIN
+            BEGIN
+              INSERT INTO duno_data_model (model_code, model_name) VALUES ('Bad-Code', 'Invalid');
+              RAISE EXCEPTION 'Expected unsafe model code to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            INSERT INTO duno_data_model (model_code, model_name) VALUES ('ci_model', 'CI model')
+            RETURNING id INTO model_id;
+            BEGIN
+              INSERT INTO duno_data_model_field (model_id, field_code, field_name, field_type)
+              VALUES (model_id, 'BadField', 'Invalid field', 'STRING');
+              RAISE EXCEPTION 'Expected unsafe field code to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              INSERT INTO duno_data_model_field (model_id, field_code, field_name, field_type, length_limit)
+              VALUES (model_id, 'age', 'Age', 'INTEGER', 12);
+              RAISE EXCEPTION 'Expected invalid field length/type to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+          END $model$;
+          SQL
+
       - name: Verify single-use MFA login challenge schema
         env:
           PGPASSWORD: duno_ci_only
