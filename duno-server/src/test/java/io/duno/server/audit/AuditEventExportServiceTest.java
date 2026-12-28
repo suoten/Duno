@@ -99,6 +99,6 @@ class AuditEventExportServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> service.exportCsv(null, null, null, null, null));
         verify(jdbc).query(anyString(), any(RowMapper.class),
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(10001));
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(10001));
     }
 }
