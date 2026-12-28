@@ -2,6 +2,7 @@ package io.duno.server.api;
 
 import io.duno.core.api.ApiResponse;
 import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.UserNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,6 +28,13 @@ public class GlobalExceptionHandler {
             IllegalArgumentException exception, HttpServletRequest request) {
         return ResponseEntity.badRequest().body(ApiResponse.failure(
                 "INVALID_ARGUMENT", exception.getMessage(), traceId(request)));
+    }
+
+    @ExceptionHandler(UserNotFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNotFound(
+            UserNotFoundException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.failure(
+                "USER_NOT_FOUND", exception.getMessage(), traceId(request)));
     }
 
     @ExceptionHandler(IdentityAccessDeniedException.class)
