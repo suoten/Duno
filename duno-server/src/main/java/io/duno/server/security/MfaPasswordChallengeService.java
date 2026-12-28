@@ -50,7 +50,11 @@ public class MfaPasswordChallengeService {
         }
 
         if (!passwords.matches(password, account.passwordHash())) {
-            recordPasswordFailure(account.username());
+            // Ordinary accounts are throttled by Spring Security's authentication
+            // provider; only MFA accounts use this dedicated password-stage counter.
+            if (account.mfaEnabled()) {
+                recordPasswordFailure(account.username());
+            }
             throw new MfaAuthenticationException();
         }
 

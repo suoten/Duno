@@ -45,6 +45,19 @@ class MfaPasswordChallengeServiceTest {
     }
 
     @Test
+    void wrongPasswordForNonMfaAccountDoesNotDoubleCountDedicatedMfaFailures() throws Exception {
+        stubAccount(91L, "alice", "encoded", "ACTIVE", false, null, null);
+        when(passwords.matches("wrong", "encoded")).thenReturn(false);
+
+        assertThrows(MfaAuthenticationException.class,
+                () -> service.begin("alice", "wrong", mock(jakarta.servlet.http.HttpServletRequest.class),
+                        mock(jakarta.servlet.http.HttpServletResponse.class)));
+
+        verify(jdbc, never()).update(anyString(), (Object[]) any());
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
     void lockedAccountCannotEnterMfaChallengeFlow() throws Exception {
         stubAccount(91L, "alice", "encoded", "ACTIVE", true, new Timestamp(1L),
                 Timestamp.from(java.time.Instant.now().plusSeconds(600)));

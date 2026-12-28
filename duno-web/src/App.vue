@@ -132,6 +132,23 @@ async function signIn() {
   }
   loginLoading.value = true
   try {
+    // Let Spring Security authenticate ordinary accounts first. MFA accounts remain
+    // disabled in the password-only provider and continue to the restricted challenge.
+    const formHeaders = await csrfHeaders()
+    const form = new URLSearchParams()
+    form.set('username', loginUsername.value.trim())
+    form.set('password', loginPassword.value)
+    const formResponse = await fetch('/login', {
+      method: 'POST', credentials: 'same-origin', redirect: 'follow',
+      headers: { ...formHeaders, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    })
+    if (formResponse.redirected && !new URL(formResponse.url).pathname.endsWith('/login')) {
+      window.location.reload()
+      return
+    }
+
+    // Only accounts that failed password-only authentication reach the MFA challenge.
     const headers = await csrfHeaders()
     const response = await fetch('/api/v1/security/mfa/login/challenge', {
       method: 'POST', credentials: 'same-origin', headers,
@@ -145,21 +162,6 @@ async function signIn() {
         loginMessage.value = '密码验证通过。请输入动态验证码，或使用一次性恢复码。'
         return
       }
-    }
-
-    // Non-MFA accounts continue through Spring Security's standard form-login provider.
-    const formHeaders = await csrfHeaders()
-    const form = new URLSearchParams()
-    form.set('username', loginUsername.value.trim())
-    form.set('password', loginPassword.value)
-    const formResponse = await fetch('/login', {
-      method: 'POST', credentials: 'same-origin', redirect: 'follow',
-      headers: { ...formHeaders, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: form.toString(),
-    })
-    if (formResponse.redirected && !new URL(formResponse.url).pathname.endsWith('/login')) {
-      window.location.reload()
-      return
     }
     throw new Error('用户名或密码错误，或账户暂时不可用。')
   } catch (cause) {
