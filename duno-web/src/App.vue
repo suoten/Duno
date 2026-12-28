@@ -480,7 +480,7 @@ async function beginMfaEnrollment() {
 async function confirmMfaEnrollment() {
   if (mfaBusy.value) return
   const code = mfaConfirmCode.value.trim()
-  if (!/^\\d{6}$/.test(code)) {
+  if (!/^\d{6}$/.test(code)) {
     mfaError.value = '请输入认证器当前显示的6位数字。'
     return
   }
@@ -509,7 +509,7 @@ async function confirmMfaEnrollment() {
 async function activateMfa() {
   if (mfaBusy.value) return
   const code = mfaActivateCode.value.trim()
-  if (!/^\\d{6}$/.test(code)) {
+  if (!/^\d{6}$/.test(code)) {
     mfaError.value = '请输入认证器当前显示的6位数字。'
     return
   }
@@ -538,7 +538,7 @@ async function activateMfa() {
 async function copyRecoveryCodes() {
   if (!recoveryCodes.value.length) return
   try {
-    await navigator.clipboard.writeText(recoveryCodes.value.join('\\n'))
+    await navigator.clipboard.writeText(recoveryCodes.value.join('\n'))
     mfaMessage.value = '恢复码已复制。请将其保存在安全位置。'
   } catch {
     mfaError.value = '复制失败，请检查浏览器剪贴板权限。'
