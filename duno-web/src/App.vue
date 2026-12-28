@@ -274,6 +274,10 @@ async function openUser(user: User) {
   selectedUser.value = null
   detailError.value = ''
   actionMessage.value = ''
+  roleToAssign.value = ''
+  positionToAssign.value = ''
+  if (!roleCatalogLoaded.value) void loadRoles()
+  if (!organizationLoaded.value) void loadOrganization()
   detailLoading.value = true
   try {
     const response = await fetch(`/api/v1/identity/users/${user.id}`, {
@@ -287,6 +291,46 @@ async function openUser(user: User) {
     detailError.value = cause instanceof Error ? cause.message : '暂时无法读取用户详情。'
   } finally {
     detailLoading.value = false
+  }
+}
+
+
+const roleToAssign = ref('')
+const positionToAssign = ref('')
+const assignmentLoading = ref(false)
+async function refreshSelectedUser() {
+  if (!selectedUser.value) return
+  const id = selectedUser.value.id
+  const response = await fetch(`/api/v1/identity/users/${id}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+  const body = await response.json() as ApiEnvelope<User>
+  if (!response.ok || !body.success) throw new Error(body.message || '刷新用户详情失败。')
+  selectedUser.value = body.data
+}
+async function changeUserAssignment(kind: 'roles' | 'positions', assign: boolean) {
+  const user = selectedUser.value
+  if (!user || assignmentLoading.value) return
+  const code = kind === 'roles' ? roleToAssign.value : positionToAssign.value
+  if (!code) return
+  const label = kind === 'roles' ? '角色' : '岗位'
+  if (!assign && !window.confirm(`确定从用户“${user.username}”撤销${label}“${code}”吗？`)) return
+  assignmentLoading.value = true
+  actionMessage.value = ''
+  detailError.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const url = `/api/v1/identity/users/${user.id}/${kind}/${encodeURIComponent(code)}`
+    const response = await fetch(url, { method: assign ? 'PUT' : 'DELETE', credentials: 'same-origin', headers })
+    const body = await response.json() as ApiEnvelope<boolean>
+    if (!response.ok || !body.success) throw new Error(body.message || `${label}${assign ? '分配' : '撤销'}失败（HTTP ${response.status}）`)
+    actionMessage.value = body.data ? `${label}已${assign ? '分配' : '撤销'}，操作已记录安全审计。` : '关联关系没有变化，无需重复操作。'
+    await refreshSelectedUser()
+    await loadUsers()
+    if (kind === 'roles') roleToAssign.value = ''
+    else positionToAssign.value = ''
+  } catch (cause) {
+    detailError.value = cause instanceof Error ? cause.message : `${label}操作失败，请稍后重试。`
+  } finally {
+    assignmentLoading.value = false
   }
 }
 
@@ -441,6 +485,30 @@ watch(activeSection, (section) => {
               <template v-else-if="selectedUser">
                 <div class="detail-identity"><span class="detail-avatar">{{ (selectedUser.displayName || selectedUser.username).slice(0, 1).toUpperCase() }}</span><div><strong>{{ selectedUser.displayName || '未设置姓名' }}</strong><small>{{ selectedUser.username }} · #{{ selectedUser.id }}</small></div><span class="user-status" :class="selectedUser.status.toLowerCase()">{{ statusLabel(selectedUser.status) }}</span></div>
                 <div class="detail-grid"><div><span>所属部门</span><strong>{{ selectedUser.departmentName || '未分配部门' }}</strong></div><div><span>最近登录</span><strong>{{ formatDate(selectedUser.lastLoginAt) }}</strong></div><div><span>角色</span><strong>{{ selectedUser.roleCodes.join('、') || '未分配' }}</strong></div><div><span>岗位</span><strong>{{ selectedUser.positionCodes.join('、') || '未分配' }}</strong></div></div>
+
+                <div class="assignment-section">
+                  <div class="assignment-title"><strong>角色分配</strong><span>普通角色可多选，三员角色由服务端禁止分配</span></div>
+                  <div class="assignment-controls">
+                    <select v-model="roleToAssign" aria-label="选择要分配的角色">
+                      <option value="">选择角色…</option>
+                      <option v-for="role in roles.filter(item => !item.privileged && !selectedUser.roleCodes.includes(item.roleCode))" :key="role.roleCode" :value="role.roleCode">{{ role.roleName }}（{{ role.roleCode }}）</option>
+                    </select>
+                    <button class="permission-action grant" type="button" :disabled="!roleToAssign || assignmentLoading" @click="changeUserAssignment('roles', true)">分配</button>
+                  </div>
+                  <div class="assignment-chips"><span v-for="code in selectedUser.roleCodes" :key="code" class="assignment-chip">{{ code }} <button type="button" :disabled="assignmentLoading" :aria-label="`撤销角色 ${code}`" @click="roleToAssign = code; changeUserAssignment('roles', false)">×</button></span><span v-if="!selectedUser.roleCodes.length" class="muted">尚未分配普通角色</span></div>
+                </div>
+                <div class="assignment-section">
+                  <div class="assignment-title"><strong>岗位分配</strong><span>岗位必须属于用户当前部门</span></div>
+                  <div class="assignment-controls">
+                    <select v-model="positionToAssign" aria-label="选择要分配的岗位">
+                      <option value="">选择岗位…</option>
+                      <option v-for="position in positions.filter(item => item.status === 'ACTIVE' && item.departmentId === selectedUser.departmentId && !selectedUser.positionCodes.includes(item.positionCode))" :key="position.positionCode" :value="position.positionCode">{{ position.positionName }}（{{ position.positionCode }}）</option>
+                    </select>
+                    <button class="permission-action grant" type="button" :disabled="!positionToAssign || assignmentLoading" @click="changeUserAssignment('positions', true)">分配</button>
+                  </div>
+                  <div class="assignment-chips"><span v-for="code in selectedUser.positionCodes" :key="code" class="assignment-chip">{{ code }} <button type="button" :disabled="assignmentLoading" :aria-label="`撤销岗位 ${code}`" @click="positionToAssign = code; changeUserAssignment('positions', false)">×</button></span><span v-if="!selectedUser.positionCodes.length" class="muted">尚未分配岗位</span></div>
+                </div>
+
                 <div v-if="actionMessage" class="action-success" role="status">{{ actionMessage }}</div>
                 <div class="detail-footer"><span>状态变更将由服务端校验并记录审计</span><button v-if="selectedUser.status === 'ACTIVE' || selectedUser.status === 'DISABLED'" class="danger-button" :class="{ enable: selectedUser.status === 'DISABLED' }" type="button" :disabled="mutationLoading" @click="changeUserStatus">{{ mutationLoading ? '处理中…' : selectedUser.status === 'ACTIVE' ? '停用账号' : '启用账号' }}</button><span v-else class="muted">该状态暂不支持在此处直接切换</span></div>
               </template>
