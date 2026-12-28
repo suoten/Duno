@@ -57,6 +57,37 @@ jobs:
           test "$permission_count" -eq 12
           test "$grant_count" -eq 12
           test "$position_table" = "t"
+      - name: Verify security-admin permission guard
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO duno_role (role_code, role_name) VALUES ('ci_ordinary', 'CI ordinary role');
+          DO $
+          DECLARE
+            ordinary_role_id BIGINT;
+            protected_permission_id BIGINT;
+            sec_admin_role_id BIGINT;
+          BEGIN
+            SELECT id INTO ordinary_role_id FROM duno_role WHERE role_code = 'ci_ordinary';
+            SELECT id INTO protected_permission_id FROM duno_permission WHERE permission_code = 'security.permission.manage';
+            SELECT id INTO sec_admin_role_id FROM duno_role WHERE role_code = 'sec_admin';
+            BEGIN
+              INSERT INTO duno_role_permission (role_id, permission_id) VALUES (ordinary_role_id, protected_permission_id);
+              RAISE EXCEPTION 'Expected protected permission grant to be rejected';
+            EXCEPTION WHEN check_violation THEN
+              NULL;
+            END;
+            BEGIN
+              DELETE FROM duno_role_permission
+               WHERE role_id = sec_admin_role_id AND permission_id = protected_permission_id;
+              RAISE EXCEPTION 'Expected mandatory sec_admin grant deletion to be rejected';
+            EXCEPTION WHEN check_violation THEN
+              NULL;
+            END;
+          END $;
+          SQL
       - name: Verify
         run: mvn --batch-mode --no-transfer-progress clean verify
 
