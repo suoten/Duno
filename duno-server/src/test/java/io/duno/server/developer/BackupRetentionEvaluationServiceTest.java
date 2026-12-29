@@ -43,7 +43,7 @@ class BackupRetentionEvaluationServiceTest {
                     return List.of(mapper.mapRow(rs, 0));
                 });
         when(jdbc.queryForObject(contains("INSERT INTO duno_backup_retention_evaluation"), any(RowMapper.class),
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new BackupRetentionEvaluationService.EvaluationRun(5, "SUCCEEDED", 7, 3,
                         200, 300, 6, 120, 3, "[]", "[12]", "[]", "[13]", null,
                         java.time.Instant.now(), 1, "[]"));
