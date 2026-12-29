@@ -78,6 +78,11 @@ for _ in $(seq 1 100); do
   fi
   sleep 0.1
 done
+backend_pid=$("${PSQL[@]}" --command "SELECT pid FROM pg_stat_activity WHERE application_name='$crash_app' AND state='active' AND query LIKE '%pg_sleep(3)%' LIMIT 1")
+if [ -z "$backend_pid" ]; then
+  echo "Could not locate the PostgreSQL backend for the crash-test client" >&2
+  exit 1
+fi
 if [ "$lock_ready" -ne 1 ]; then
   kill -9 "$crash_pid" 2>/dev/null || true
   wait "$crash_pid" 2>/dev/null || true
@@ -91,6 +96,9 @@ kill -9 "$crash_pid"
 wait "$crash_pid" 2>/dev/null || true
 echo "Crash injection: PostgreSQL client process reaped"
 crash_pid=""
+echo "Crash injection: terminating PostgreSQL backend pid=$backend_pid"
+terminated=$("${PSQL[@]}" --command "SELECT pg_terminate_backend($backend_pid)")
+test "$terminated" = "t"
 rm -f "$crash_log"
 released="f"
 for _ in $(seq 1 100); do
@@ -99,7 +107,7 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 test "$released" = "t"
-echo "Crash injection: PostgreSQL advisory lock released"
+echo "Crash injection: PostgreSQL backend terminated; advisory lock released"
 rolled_back="1"
 for _ in $(seq 1 100); do
   rolled_back=$("${PSQL[@]}" --command "SELECT COUNT(*) FROM public.$probe WHERE request_id=9001")
