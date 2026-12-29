@@ -37,6 +37,21 @@ class BackupQuarantineFileStagerTest {
     }
 
     @Test
+    void stagedFileCanBeDiscoveredAfterSimulatedProcessRestart() throws Exception {
+        Path source = root.resolve(".duno-quarantine").resolve("backup.dump");
+        Files.writeString(source, "recoverable after crash");
+        BackupQuarantineFileStager worker = stager();
+        Path staged = worker.stage(source, 77);
+
+        // A new stager instance represents a fresh process after the DB transaction was interrupted.
+        BackupQuarantineFileStager restartedWorker = new BackupQuarantineFileStager(root);
+        Path recovered = restartedWorker.stagedPath(77);
+        assertEquals(staged, recovered);
+        assertEquals("recoverable after crash", Files.readString(recovered));
+        assertFalse(Files.exists(source));
+    }
+
+    @Test
     void refusesToOverwriteAnExistingStagedExecutionFile() throws Exception {
         Path source = root.resolve(".duno-quarantine").resolve("backup.dump");
         Files.writeString(source, "approved backup content");
