@@ -347,3 +347,25 @@ serializes the unlink window against retention policy version changes.
 Historical request and execution rows are backfilled where their quarantine
 records have evaluation provenance; legacy rows without that provenance
 remain readable but cannot be used to create a new physical deletion request.
+
+
+### Interruption recovery file evidence
+
+When a stale deletion attempt is recovered after its execution advisory lock
+has been acquired, Duno inspects the quarantined path before committing the
+interrupted state. Execution history now records one immutable assessment:
+- `PRESENT_MATCH`: a safe regular file exists and both SHA-256 and size match
+  the execution's immutable expected manifest.
+- `PRESENT_MISMATCH`: a safe regular file exists but its digest or size differs.
+- `MISSING`: the quarantined file or its directory is absent.
+- `UNSAFE_PATH`: the path resolves through a symlink, escapes the controlled
+  quarantine directory, or is not a regular file.
+- `UNAVAILABLE`: storage or digest inspection could not be completed.
+
+The observed digest and size are recorded only when a safe regular file was
+successfully read. These fields are protected by database constraints and
+become immutable with the failed execution record. The result is exposed in
+the deletion execution history API. It is evidence for an operator, not an
+automatic retry or a success signal: even `PRESENT_MATCH` remains
+`FAILED / EXECUTION_INTERRUPTED`, and a missing file is never treated as
+proof that deletion completed.

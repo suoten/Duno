@@ -78,6 +78,34 @@ class BackupQuarantineDeletionExecutionServiceTest {
     }
 
     @Test
+    void interruptedFileEvidenceDistinguishesExactMatchFromChangedContent() {
+        var match = BackupQuarantineDeletionExecutionService.classifyRecoveryEvidence(
+                "a".repeat(64), 10, "a".repeat(64), 10);
+        assertEquals("PRESENT_MATCH", match.assessment());
+        assertEquals("a".repeat(64), match.observedSha256());
+        assertEquals(10L, match.observedSizeBytes());
+
+        var digestMismatch = BackupQuarantineDeletionExecutionService.classifyRecoveryEvidence(
+                "a".repeat(64), 10, "b".repeat(64), 10);
+        assertEquals("PRESENT_MISMATCH", digestMismatch.assessment());
+
+        var sizeMismatch = BackupQuarantineDeletionExecutionService.classifyRecoveryEvidence(
+                "a".repeat(64), 10, "a".repeat(64), 11);
+        assertEquals("PRESENT_MISMATCH", sizeMismatch.assessment());
+    }
+
+    @Test
+    void executionHistoryExposesInterruptionRecoveryEvidence() {
+        BackupQuarantineDeletionExecutionService.Execution execution =
+                new BackupQuarantineDeletionExecutionService.Execution(1, 2, 3, 4, 44L,
+                        "FAILED", "a".repeat(64), 10, Instant.EPOCH, Instant.EPOCH,
+                        Instant.EPOCH.plusSeconds(1), 5, "EXECUTION_INTERRUPTED",
+                        "PRESENT_MATCH", Instant.EPOCH.plusSeconds(2), "a".repeat(64), 10L);
+        assertEquals("PRESENT_MATCH", execution.recoveryAssessment());
+        assertEquals(Instant.EPOCH.plusSeconds(2), execution.recoveryCheckedAt());
+    }
+
+    @Test
     void staleTimeoutIncludesFiveMinuteGracePeriod() {
         assertEquals(Duration.ofHours(2).plusMinutes(5).toMillis(),
                 BackupQuarantineDeletionExecutionService.staleAfterMillis(Duration.ofHours(2)));

@@ -82,7 +82,8 @@ public class BackupQuarantineDeletionExecutionService {
         return jdbc.query("""
             SELECT id, deletion_request_id, quarantine_id, backup_artifact_id, evaluation_id, status,
                    verified_sha256, verified_size_bytes, started_at, last_heartbeat_at, completed_at,
-                   executed_by, error_code
+                   executed_by, error_code, recovery_assessment, recovery_checked_at,
+                   recovery_observed_sha256, recovery_observed_size_bytes
               FROM duno_backup_quarantine_deletion_execution
              ORDER BY id DESC LIMIT ?
             """, MAPPER, limit);
@@ -205,14 +206,18 @@ public class BackupQuarantineDeletionExecutionService {
             Boolean recoveredOne = jdbc.execute((ConnectionCallback<Boolean>) connection -> {
                 if (!tryAcquireExecutionLock(connection, executionId)) return false;
                 try {
+                    RecoveryEvidence evidence = inspectInterruptedFile(executionId);
                     Boolean result = transactions.execute(status -> {
                         int execution = jdbc.update("""
                             UPDATE duno_backup_quarantine_deletion_execution
                                SET status = 'FAILED', completed_at = CURRENT_TIMESTAMP,
-                                   last_heartbeat_at = CURRENT_TIMESTAMP, error_code = 'EXECUTION_INTERRUPTED'
+                                   last_heartbeat_at = CURRENT_TIMESTAMP, error_code = 'EXECUTION_INTERRUPTED',
+                                   recovery_assessment = ?, recovery_checked_at = CURRENT_TIMESTAMP,
+                                   recovery_observed_sha256 = ?, recovery_observed_size_bytes = ?
                              WHERE id = ? AND status = 'PREPARING'
                                AND last_heartbeat_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
-                            """, executionId, staleAfterMillis);
+                            """, evidence.assessment(), evidence.observedSha256(), evidence.observedSizeBytes(),
+                            executionId, staleAfterMillis);
                         if (execution != 1) return false;
                         int quarantine = jdbc.update("""
                             UPDATE duno_backup_quarantine
@@ -234,6 +239,71 @@ public class BackupQuarantineDeletionExecutionService {
             if (Boolean.TRUE.equals(recoveredOne)) recovered++;
         }
         return recovered;
+    }
+
+    private RecoveryEvidence inspectInterruptedFile(long executionId) {
+        RecoveryCandidate candidate = jdbc.queryForObject("""
+            SELECT q.quarantine_relative_path, e.verified_sha256, e.verified_size_bytes
+              FROM duno_backup_quarantine_deletion_execution e
+              JOIN duno_backup_quarantine q ON q.id = e.quarantine_id
+             WHERE e.id = ? AND e.status = 'PREPARING'
+            """, (rs, row) -> new RecoveryCandidate(
+                rs.getString("quarantine_relative_path"), rs.getString("verified_sha256"),
+                rs.getLong("verified_size_bytes")), executionId);
+        if (storageRoot == null || storageRoot.isBlank()) {
+            return new RecoveryEvidence("UNAVAILABLE", null, null);
+        }
+        try {
+            Path root = Path.of(storageRoot).toRealPath();
+            Path directory = root.resolve(QUARANTINE_DIRECTORY);
+            if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+                return new RecoveryEvidence("MISSING", null, null);
+            }
+            if (Files.isSymbolicLink(directory)
+                    || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
+                    || !directory.toRealPath().equals(directory)) {
+                return new RecoveryEvidence("UNSAFE_PATH", null, null);
+            }
+            Path relative = Path.of(candidate.relativePath());
+            if (relative.isAbsolute() || relative.getNameCount() != 2
+                    || !QUARANTINE_DIRECTORY.equals(relative.getName(0).toString())
+                    || candidate.relativePath().indexOf('\\') >= 0) {
+                return new RecoveryEvidence("UNSAFE_PATH", null, null);
+            }
+            Path file = root.resolve(relative).normalize();
+            if (!file.startsWith(directory)) {
+                return new RecoveryEvidence("UNSAFE_PATH", null, null);
+            }
+            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                return Files.notExists(file, LinkOption.NOFOLLOW_LINKS)
+                        ? new RecoveryEvidence("MISSING", null, null)
+                        : new RecoveryEvidence("UNAVAILABLE", null, null);
+            }
+            if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                return new RecoveryEvidence("UNSAFE_PATH", null, null);
+            }
+            long observedSize = Files.size(file);
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream input = Files.newInputStream(file)) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+            }
+            String observedSha = HexFormat.of().formatHex(digest.digest());
+            return classifyRecoveryEvidence(candidate.sha256(), candidate.sizeBytes(), observedSha, observedSize);
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException unavailable) {
+            System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                    "Could not inspect quarantined file after interrupted deletion; executionId={0}", executionId);
+            return new RecoveryEvidence("UNAVAILABLE", null, null);
+        }
+    }
+
+    static RecoveryEvidence classifyRecoveryEvidence(
+            String expectedSha256, long expectedSizeBytes, String observedSha256, long observedSizeBytes) {
+        boolean matches = expectedSha256 != null && expectedSha256.equalsIgnoreCase(observedSha256)
+                && expectedSizeBytes == observedSizeBytes;
+        return new RecoveryEvidence(matches ? "PRESENT_MATCH" : "PRESENT_MISMATCH",
+                observedSha256, observedSizeBytes);
     }
 
     private boolean tryAcquireExecutionLock(Connection connection, long executionId) throws SQLException {
@@ -391,7 +461,8 @@ public class BackupQuarantineDeletionExecutionService {
         return jdbc.queryForObject("""
             SELECT id, deletion_request_id, quarantine_id, backup_artifact_id, evaluation_id, status,
                    verified_sha256, verified_size_bytes, started_at, last_heartbeat_at, completed_at,
-                   executed_by, error_code
+                   executed_by, error_code, recovery_assessment, recovery_checked_at,
+                   recovery_observed_sha256, recovery_observed_size_bytes
               FROM duno_backup_quarantine_deletion_execution WHERE id = ?
             """, MAPPER, prepared.executionId());
     }
@@ -461,7 +532,12 @@ public class BackupQuarantineDeletionExecutionService {
         rs.getLong("backup_artifact_id"), nullableLong(rs, "evaluation_id"), rs.getString("status"), rs.getString("verified_sha256"),
         rs.getLong("verified_size_bytes"), rs.getTimestamp("started_at").toInstant(),
         instant(rs.getTimestamp("last_heartbeat_at")), instant(rs.getTimestamp("completed_at")),
-        rs.getLong("executed_by"), rs.getString("error_code"));
+        rs.getLong("executed_by"), rs.getString("error_code"),
+        rs.getString("recovery_assessment"), instant(rs.getTimestamp("recovery_checked_at")),
+        rs.getString("recovery_observed_sha256"), nullableLong(rs, "recovery_observed_size_bytes"));
+
+    private record RecoveryCandidate(String relativePath, String sha256, long sizeBytes) { }
+    record RecoveryEvidence(String assessment, String observedSha256, Long observedSizeBytes) { }
 
     private record Request(long id, long quarantineId, long artifactId, String requestStatus,
             String quarantineStatus, String relativePath, String sha256, long sizeBytes,
@@ -471,5 +547,7 @@ public class BackupQuarantineDeletionExecutionService {
             String relativePath, String sha256, long sizeBytes, long reservationId, long evaluationId) { }
     public record Execution(long id, long deletionRequestId, long quarantineId, long artifactId, Long evaluationId,
             String status, String verifiedSha256, long verifiedSizeBytes, Instant startedAt,
-            Instant lastHeartbeatAt, Instant completedAt, long executedBy, String errorCode) { }
+            Instant lastHeartbeatAt, Instant completedAt, long executedBy, String errorCode,
+            String recoveryAssessment, Instant recoveryCheckedAt, String recoveryObservedSha256,
+            Long recoveryObservedSizeBytes) { }
 }
