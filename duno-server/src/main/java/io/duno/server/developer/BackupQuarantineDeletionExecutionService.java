@@ -105,13 +105,22 @@ public class BackupQuarantineDeletionExecutionService {
                 policyLockAcquired = true;
                 Path file = verifiedQuarantineFile(prepared);
                 assertCurrentEvaluation(prepared);
-                Files.delete(file);
-                return transactions.execute(status -> finish(prepared, actor));
+                BackupQuarantineFileStager stager = new BackupQuarantineFileStager(Path.of(storageRoot));
+                Path stagedFile = stager.stage(file, prepared.executionId());
+                Execution completed = transactions.execute(status -> finish(prepared, actor));
+                try {
+                    Files.deleteIfExists(stagedFile);
+                } catch (IOException cleanupFailure) {
+                    System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                            "Deletion committed but staged file cleanup is pending; executionId={0}",
+                            prepared.executionId());
+                }
+                return completed;
             } catch (IOException | NoSuchAlgorithmException | RuntimeException failure) {
                 String errorCode = safeError(failure);
                 RecoveryEvidence evidence = inspectInterruptedFile(prepared.executionId());
                 markFailed(prepared, errorCode, evidence);
-                throw new IllegalStateException("物理删除未能确认完成；隔离记录已保留为待人工核查状态", failure);
+                throw new IllegalStateException("物理删除未能确认完成；文件已保留在隔离或暂存区，记录进入人工核查状态", failure);
             } finally {
                 heartbeat.shutdownNow();
                 if (policyLockAcquired) releasePolicyMutationLock(connection);
@@ -256,6 +265,15 @@ public class BackupQuarantineDeletionExecutionService {
             return new RecoveryEvidence("UNAVAILABLE", null, null);
         }
         try {
+            BackupQuarantineFileStager stager =
+                    new BackupQuarantineFileStager(Path.of(storageRoot));
+            Path staged = stager.stagedPath(executionId);
+            if (Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) {
+                RecoveryEvidence stagedEvidence = inspectEvidenceFile(staged, candidate);
+                return new RecoveryEvidence(
+                        stagedEvidence.assessment().equals("PRESENT_MATCH") ? "STAGED_MATCH" : "STAGED_MISMATCH",
+                        stagedEvidence.observedSha256(), stagedEvidence.observedSizeBytes());
+            }
             Path root = Path.of(storageRoot).toRealPath();
             Path directory = root.resolve(QUARANTINE_DIRECTORY);
             if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
@@ -281,23 +299,28 @@ public class BackupQuarantineDeletionExecutionService {
                         ? new RecoveryEvidence("MISSING", null, null)
                         : new RecoveryEvidence("UNAVAILABLE", null, null);
             }
-            if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-                return new RecoveryEvidence("UNSAFE_PATH", null, null);
-            }
-            long observedSize = Files.size(file);
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (InputStream input = Files.newInputStream(file)) {
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
-            }
-            String observedSha = HexFormat.of().formatHex(digest.digest());
-            return classifyRecoveryEvidence(candidate.sha256(), candidate.sizeBytes(), observedSha, observedSize);
+            return inspectEvidenceFile(file, candidate);
         } catch (IOException | NoSuchAlgorithmException | RuntimeException unavailable) {
             System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
-                    "Could not inspect quarantined file after interrupted deletion; executionId={0}", executionId);
+                    "Could not inspect quarantined or staged file after interrupted deletion; executionId={0}", executionId);
             return new RecoveryEvidence("UNAVAILABLE", null, null);
         }
+    }
+
+    private RecoveryEvidence inspectEvidenceFile(Path file, RecoveryCandidate candidate)
+            throws IOException, NoSuchAlgorithmException {
+        if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            return new RecoveryEvidence("UNSAFE_PATH", null, null);
+        }
+        long observedSize = Files.size(file);
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = Files.newInputStream(file)) {
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+        }
+        String observedSha = HexFormat.of().formatHex(digest.digest());
+        return classifyRecoveryEvidence(candidate.sha256(), candidate.sizeBytes(), observedSha, observedSize);
     }
 
     static RecoveryEvidence classifyRecoveryEvidence(

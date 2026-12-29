@@ -475,3 +475,24 @@ updates. It is deferred until commit so the service can perform the required
 multi-row transition in one transaction. A partial transition cannot commit.
 Failure handling also checks affected-row counts and audit insertion before
 allowing its transaction to commit.
+
+
+## Quarantine physical deletion staging protocol
+
+Approved physical deletion no longer unlinks the quarantine file directly. After
+re-validating its immutable SHA-256 and size, Duno atomically moves it (without a
+copy/delete fallback) into the same-filesystem `.duno-quarantine-pending`
+directory using the deletion execution ID as the deterministic filename.
+
+Only after the atomic move does Duno commit the successful execution, quarantine
+terminal state, retention reservation release, deletion request terminal state,
+and security audit together. The staged file is then unlinked. If that final
+unlink fails, the database lifecycle remains committed and the deterministic
+staged file is left for operational cleanup.
+
+If the process stops after the move but before the database transaction commits,
+reconciliation inspects the deterministic staged path and records
+`STAGED_MATCH` or `STAGED_MISMATCH` evidence. Such a file is not eligible for
+automatic retry approval: it remains preserved for independent escalation.
+This avoids treating a missing original path as proof that the file was lost.
+Atomic move is mandatory; filesystems that cannot provide it fail closed.

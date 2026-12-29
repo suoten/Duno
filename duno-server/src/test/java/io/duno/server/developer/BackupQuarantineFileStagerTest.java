@@ -1,0 +1,63 @@
+package io.duno.server.developer;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class BackupQuarantineFileStagerTest {
+    @TempDir
+    Path root;
+
+    private BackupQuarantineFileStager stager() throws IOException {
+        Files.createDirectories(root.resolve(".duno-quarantine"));
+        return new BackupQuarantineFileStager(root);
+    }
+
+    @Test
+    void atomicallyMovesQuarantineFileToDeterministicExecutionPath() throws Exception {
+        Path source = root.resolve(".duno-quarantine").resolve("backup.dump");
+        Files.writeString(source, "approved backup content");
+
+        Path staged = stager().stage(source, 42);
+
+        assertEquals(root.resolve(".duno-quarantine-pending/42.pending"), staged);
+        assertFalse(Files.exists(source));
+        assertEquals("approved backup content", Files.readString(staged));
+    }
+
+    @Test
+    void refusesToOverwriteAnExistingStagedExecutionFile() throws Exception {
+        Path source = root.resolve(".duno-quarantine").resolve("backup.dump");
+        Files.writeString(source, "approved backup content");
+        BackupQuarantineFileStager stager = stager();
+        Path target = root.resolve(".duno-quarantine-pending/42.pending");
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, "pre-existing content");
+
+        assertThrows(IOException.class, () -> stager.stage(source, 42));
+        assertTrue(Files.exists(source));
+        assertEquals("pre-existing content", Files.readString(target));
+    }
+
+    @Test
+    void refusesFilesOutsideManagedQuarantineDirectory() throws Exception {
+        Path outside = root.resolve("outside.dump");
+        Files.writeString(outside, "content");
+
+        assertThrows(IOException.class, () -> stager().stage(outside, 42));
+        assertTrue(Files.exists(outside));
+    }
+
+    @Test
+    void rejectsNonPositiveExecutionIds() throws Exception {
+        Path source = root.resolve(".duno-quarantine").resolve("backup.dump");
+        Files.writeString(source, "content");
+        assertThrows(IllegalArgumentException.class, () -> stager().stage(source, 0));
+        assertTrue(Files.exists(source));
+    }
+}
