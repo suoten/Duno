@@ -531,6 +531,12 @@ The PostgreSQL 16 CI probe exercises the deletion concurrency indexes and adviso
 These tests cover the filesystem move boundary and the database transaction boundary independently. They do not yet simulate a complete Spring service process crash with a live production deletion request and a real mounted backup volume.
 
 
+### Cross-JVM deletion crash integration test
+
+The PostgreSQL-backed Maven integration test `BackupQuarantineDeletionProcessCrashIntegrationTest` starts a separate Java process that acquires the same namespaced PostgreSQL session advisory-lock key used by the deletion execution service, then invokes the production `BackupQuarantineFileStager` to atomically move a quarantine file. A second Java process verifies that the lock cannot be acquired while the holder is alive. The test forcibly terminates the holder JVM, verifies PostgreSQL releases the session lock, and restores the staged file through the production stager only after SHA-256 and size verification.
+
+This is a real cross-JVM PostgreSQL/filesystem crash-boundary test. It deliberately does not claim to start two complete Spring Boot application contexts or to execute the full approval/retention workflow; those remain separate end-to-end coverage.
+
 ### Concurrent staged-file cleanup
 
 The committed-file cleanup is intentionally idempotent across scheduler instances. Each cleaner checks the durable execution status before unlinking, then uses `Files.deleteIfExists`; when two independent cleaner instances observe the same committed file concurrently, at most one reports a deletion and the other records that the file is already absent. This protects the filesystem cleanup step from duplicate scheduler work. It does not replace the execution session advisory lock used to protect the actual deletion workflow.
