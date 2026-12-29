@@ -110,7 +110,7 @@ public class BackupQuarantineDeletionExecutionService {
                 Execution completed = transactions.execute(status -> finish(prepared, actor));
                 try {
                     Files.deleteIfExists(stagedFile);
-                } catch (IOException cleanupFailure) {
+                } catch (IOException | RuntimeException cleanupFailure) {
                     System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
                             "Deletion committed but staged file cleanup is pending; executionId={0}",
                             prepared.executionId());
@@ -249,7 +249,36 @@ public class BackupQuarantineDeletionExecutionService {
             });
             if (Boolean.TRUE.equals(recoveredOne)) recovered++;
         }
+        cleanupCommittedStagedFiles();
         return recovered;
+    }
+
+    private void cleanupCommittedStagedFiles() {
+        if (storageRoot == null || storageRoot.isBlank()) return;
+        List<Long> completedIds = jdbc.query("""
+            SELECT id FROM duno_backup_quarantine_deletion_execution
+             WHERE status = 'SUCCEEDED'
+               AND completed_at >= CURRENT_TIMESTAMP - INTERVAL '30 days'
+             ORDER BY id DESC LIMIT 1000
+            """, (rs, row) -> rs.getLong(1));
+        BackupQuarantineFileStager stager =
+                new BackupQuarantineFileStager(Path.of(storageRoot));
+        for (Long executionId : completedIds) {
+            try {
+                Path staged = stager.stagedPath(executionId);
+                if (!Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) continue;
+                if (Files.isSymbolicLink(staged)
+                        || !Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS)) {
+                    System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                            "Committed deletion staging entry is not a regular file; executionId={0}", executionId);
+                    continue;
+                }
+                Files.deleteIfExists(staged);
+            } catch (IOException | RuntimeException unavailable) {
+                System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                        "Could not clean committed quarantine deletion staging file; executionId={0}", executionId);
+            }
+        }
     }
 
     private RecoveryEvidence inspectInterruptedFile(long executionId) {
