@@ -69,8 +69,12 @@ jobs:
           CREATE TABLE public.duno_snapshot_probe (id BIGINT PRIMARY KEY, payload TEXT NOT NULL);
           INSERT INTO public.duno_snapshot_probe VALUES (1, 'value-at-exported-snapshot');
           SQL
-          coproc SNAPSHOT_HOLDER { stdbuf -oL psql --host localhost --username duno --dbname duno_migration_test --no-psqlrc --tuples-only --no-align --quiet --set ON_ERROR_STOP=1; }
-          holder_pid=$SNAPSHOT_HOLDER_PID
+          stdbuf -oL psql --host localhost --username duno --dbname duno_migration_test --no-psqlrc --tuples-only --no-align --quiet --set ON_ERROR_STOP=1 > "$holder_output" 2>&1 <<'SQL' &
+          BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+          SELECT pg_export_snapshot();
+          SELECT pg_sleep(120);
+          SQL
+          holder_pid=$!
           cleanup() {
             kill "$holder_pid" 2>/dev/null || true
             wait "$holder_pid" 2>/dev/null || true
@@ -78,11 +82,13 @@ jobs:
             rm -f "$archive" "$holder_output"
           }
           trap cleanup EXIT
-          printf 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\\n' >&"${SNAPSHOT_HOLDER[1]}"
-          printf 'SELECT pg_export_snapshot();\\n' >&"${SNAPSHOT_HOLDER[1]}"
-          IFS= read -r -t 30 snapshot_id <&"${SNAPSHOT_HOLDER[0]}"
+          snapshot_id=""
+          for attempt in $(seq 1 30); do
+            snapshot_id=$(grep -Eo '^[0-9A-Fa-f-]+$' "$holder_output" | head -n 1 || true)
+            if [ -n "$snapshot_id" ]; then break; fi
+            sleep 1
+          done
           test -n "$snapshot_id"
-          printf 'SELECT pg_sleep(120);\\n' >&"${SNAPSHOT_HOLDER[1]}"
           psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "UPDATE public.duno_snapshot_probe SET payload = 'value-after-exported-snapshot' WHERE id = 1"
           docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" -v "$RUNNER_TEMP:/tmp" postgres:16 pg_dump --host localhost --username duno --dbname duno_migration_test --format=custom --snapshot="$snapshot_id" --table=public.duno_snapshot_probe --no-owner --no-privileges --file /tmp/duno-exported-snapshot.dump
           createdb --host localhost --username duno "$restore_db"
