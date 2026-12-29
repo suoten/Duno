@@ -1,6 +1,7 @@
 package io.duno.server.developer;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -30,9 +31,17 @@ class PostgresBackupSnapshotServiceTest {
         when(countRows.next()).thenReturn(true);
         when(countRows.getLong(1)).thenReturn(4L);
 
-        var session = new PostgresBackupSnapshotService(dataSource).capture();
+        PostgresTableDigestService tableDigests = mock(PostgresTableDigestService.class);
+        when(tableDigests.digest(eq(connection), anyString())).thenAnswer(call ->
+                new PostgresTableDigestService.TableDigest(4L, "a".repeat(64)));
+        var session = new PostgresBackupSnapshotService(dataSource, tableDigests).capture();
         assertEquals("00000003-0000001B-1", session.snapshotId());
+        assertTrue(session.manifestJson().contains("\"formatVersion\":2"));
         assertTrue(session.manifestJson().contains("\"migrationVersion\":\"35\""));
+        assertTrue(session.manifestJson().contains("\"tableRowSha256\""));
+        verify(tableDigests).normalizeSession(connection);
+        verify(tableDigests, times(PostgresRestoreValidationService.REQUIRED_TABLES.size()))
+                .digest(eq(connection), anyString());
         assertTrue(session.manifestJson().contains("\"duno_user\":4"));
         assertTrue(session.manifestJson().contains("\"duno_restore_rehearsal\":4"));
         verify(connection).setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
@@ -43,7 +52,6 @@ class PostgresBackupSnapshotServiceTest {
         session.close();
         verify(connection).rollback();
         verify(connection).close();
-        verify(statement, times(PostgresRestoreValidationService.REQUIRED_TABLES.size() + 1))
-                .executeQuery(anyString());
+        verify(statement).executeQuery(contains("pg_export_snapshot"));
     }
 }

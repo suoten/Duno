@@ -17,8 +17,12 @@ public class PostgresBackupSnapshotService {
     private static final Pattern SNAPSHOT_ID = Pattern.compile("[0-9A-Fa-f-]+");
     private static final ObjectMapper JSON = new ObjectMapper();
     private final DataSource dataSource;
+    private final PostgresTableDigestService tableDigests;
 
-    public PostgresBackupSnapshotService(DataSource dataSource) { this.dataSource = dataSource; }
+    public PostgresBackupSnapshotService(DataSource dataSource, PostgresTableDigestService tableDigests) {
+        this.dataSource = dataSource;
+        this.tableDigests = tableDigests;
+    }
 
     public SnapshotSession capture() throws SQLException {
         Connection connection = dataSource.getConnection();
@@ -45,22 +49,22 @@ public class PostgresBackupSnapshotService {
                 throw new SQLException("PostgreSQL returned an invalid exported snapshot identifier");
             if (migrationVersion == null || migrationVersion.isBlank())
                 throw new SQLException("No successful Flyway migration version is available for backup baseline");
+            tableDigests.normalizeSession(connection);
             Map<String, Long> counts = new LinkedHashMap<>();
-            try (Statement statement = connection.createStatement()) {
-                for (String table : PostgresRestoreValidationService.REQUIRED_TABLES) {
-                    try (ResultSet rows = statement.executeQuery(
-                            "SELECT count(*) FROM public.\"" + table + "\"")) {
-                        if (!rows.next()) throw new SQLException("Could not count required business table " + table);
-                        counts.put(table, rows.getLong(1));
-                    }
-                }
+            Map<String, String> hashes = new LinkedHashMap<>();
+            for (String table : PostgresRestoreValidationService.REQUIRED_TABLES) {
+                PostgresTableDigestService.TableDigest tableDigest = tableDigests.digest(connection, table);
+                counts.put(table, tableDigest.rowCount());
+                hashes.put(table, tableDigest.sha256());
             }
             var manifest = JSON.createObjectNode();
-            manifest.put("formatVersion", 1);
+            manifest.put("formatVersion", 2);
             manifest.put("capturedAt", capturedAt.toString());
             manifest.put("migrationVersion", migrationVersion);
             var tableCounts = manifest.putObject("tableRowCounts");
             counts.forEach(tableCounts::put);
+            var tableHashes = manifest.putObject("tableRowSha256");
+            hashes.forEach(tableHashes::put);
             return new SnapshotSession(connection, snapshotId, JSON.writeValueAsString(manifest));
         } catch (Exception failure) {
             try { connection.rollback(); } catch (SQLException cleanup) { failure.addSuppressed(cleanup); }
