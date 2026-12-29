@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export PGPASSWORD="${PGPASSWORD:-duno_ci_only}"
-PSQL=(psql --host "${PGHOST:-localhost}" --username "${PGUSER:-duno}" --dbname "${PGDATABASE:-duno_migration_test}" --no-psqlrc --set ON_ERROR_STOP=1 --tuples-only --no-align)
+PSQL=(psql --host "${PGHOST:-localhost}" --username "${PGUSER:-duno}" --dbname "${PGDATABASE:-duno_migration_test}" --no-psqlrc --quiet --set ON_ERROR_STOP=1 --tuples-only --no-align)
 probe="ci_quarantine_deletion_concurrency_probe"
 reconcile_probe="ci_quarantine_deletion_reconcile_probe"
 holder_log="$(mktemp)"
