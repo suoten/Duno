@@ -155,7 +155,7 @@ public class PostgresBackupExecutionService {
                     "local://" + filename, digest.sha256(), digest.sizeBytes(), "FULL",
                     snapshotSession.manifestJson());
             artifactRegistered = true;
-            jdbc.update("""
+            int completed = jdbc.update("""
                     UPDATE duno_backup_execution SET status = 'SUCCEEDED', progress_stage = 'COMPLETED',
                         backup_artifact_id = ?, completed_at = CURRENT_TIMESTAMP,
                         last_heartbeat_at = CURRENT_TIMESTAMP,
@@ -163,6 +163,9 @@ public class PostgresBackupExecutionService {
                         detail = 'pg_dump completed successfully'
                     WHERE id = ? AND status = 'RUNNING'
                     """, artifact.id(), executionId);
+            if (completed != 1) {
+                throw new IllegalStateException("备份执行记录已被其他流程终结，拒绝报告成功");
+            }
             return new ExecutionResult(executionId, "SUCCEEDED", artifact, Instant.now());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();

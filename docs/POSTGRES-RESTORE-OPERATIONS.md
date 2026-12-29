@@ -27,12 +27,12 @@ The snapshot idle setting remains bounded to PT1M–PT24H. With the default `PT2
 
 A full backup holds the exported PostgreSQL snapshot transaction open while `pg_dump --snapshot` consumes it. This preserves one consistent data view, but long-lived transactions can delay vacuum cleanup.
 
-- The exporter connection is tagged with PostgreSQL `application_name=duno-backup-snapshot`, so operators can identify it in `pg_stat_activity`.
+- The exporter connection is tagged with the execution-scoped PostgreSQL `application_name=duno-backup-{executionId}`, so operators can identify it alongside the matching `pg_dump` session in `pg_stat_activity`.
 - `idle_in_transaction_session_timeout` bounds the exporter connection's idle lifetime. Configure `DUNO_BACKUP_SNAPSHOT_MAX_IDLE`; the default is `PT2H5M`, and accepted values are PT1M through PT24H.
 - The backup execution logs the exported snapshot age every 60 seconds while `pg_dump` is running.
 - The setting is transaction-local and is applied only after the baseline digest has been captured. The connection is still explicitly rolled back and closed when the backup finishes or fails.
 
-For operational inspection, query PostgreSQL `pg_stat_activity` for `application_name = 'duno-backup-snapshot'` and review `xact_start`, `state`, and `backend_xmin`. A long-running exported snapshot should be investigated alongside backup execution duration and vacuum progress. Do not terminate the backend manually unless the corresponding backup is known to have been stopped; ending the exporter invalidates the snapshot required by `pg_dump`.
+For operational inspection, query PostgreSQL `pg_stat_activity` for the execution-specific `application_name = 'duno-backup-{executionId}'` and review `xact_start`, `state`, and `backend_xmin`. A long-running exported snapshot should be investigated alongside backup execution duration and vacuum progress. Do not terminate the backend manually unless the corresponding backup is known to have been stopped; ending the exporter invalidates the snapshot required by `pg_dump`.
 
 ## Backup execution progress and history
 

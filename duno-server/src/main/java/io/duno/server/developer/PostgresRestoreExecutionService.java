@@ -139,7 +139,7 @@ public class PostgresRestoreExecutionService {
             detail=safeDetail(failure);
         } finally { if(process!=null && process.isAlive()) terminate(process); deleteQuietly(errorLog); deleteQuietly(snapshot); }
         String terminalStage = terminalStage(status);
-        jdbc.update("""
+        int terminalUpdated = jdbc.update("""
             UPDATE duno_backup_restore_execution
                SET status=?, progress_stage=?, completed_at=CURRENT_TIMESTAMP,
                    last_heartbeat_at=CURRENT_TIMESTAMP,
@@ -155,6 +155,9 @@ public class PostgresRestoreExecutionService {
                 verification == null ? null : verification.migrationVersion(),
                 verification == null ? "恢复执行阶段未到达验证步骤" : verification.detail(),
                 verification == null ? "[]" : verification.checksJson(), executionId);
+        if (terminalUpdated != 1) {
+            throw new IllegalStateException("恢复执行记录已被其他流程终结，拒绝报告本次恢复结果");
+        }
         jdbc.update("""
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES (?, ?, ?, jsonb_build_object('backupArtifactId', ?, 'restoreExecutionId', ?, 'targetDatabase', ?, 'status', ?))
