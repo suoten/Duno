@@ -371,7 +371,7 @@ public class PostgresBackupExecutionService {
                             rs.getLong("started_by"), rs.getTimestamp("started_at").toInstant(),
                             completed == null ? null : completed.toInstant(), rs.getString("detail"),
                             rs.getString("progress_stage"), rs.getTimestamp("last_heartbeat_at").toInstant(),
-                            (Long) rs.getObject("duration_ms"));
+                            (Long) rs.getObject("duration_ms"), (Long) rs.getObject("heartbeat_age_ms"));
                 }, limit);
     }
 
