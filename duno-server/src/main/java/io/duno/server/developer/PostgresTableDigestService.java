@@ -1,5 +1,6 @@
 package io.duno.server.developer;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.nio.ByteBuffer;
@@ -23,9 +24,13 @@ import java.util.regex.Pattern;
 @Component
 public class PostgresTableDigestService {
     private static final Pattern IDENTIFIER = Pattern.compile("[a-z][a-z0-9_]{0,62}");
-    private static final int FETCH_SIZE = 1000;
+    @Value("${duno.backup.digest-fetch-size:1000}")
+    private int fetchSize;
+    @Value("${duno.backup.digest-timeout-seconds:1800}")
+    private int timeoutSeconds;
 
     public void normalizeSession(Connection connection) throws SQLException {
+        validateConfiguration();
         try (var statement = connection.createStatement()) {
             statement.execute("SET LOCAL TIME ZONE 'UTC'");
             statement.execute("SET LOCAL DateStyle TO 'ISO, YMD'");
@@ -33,11 +38,17 @@ public class PostgresTableDigestService {
             statement.execute("SET LOCAL IntervalStyle = 'postgres'");
             statement.execute("SET LOCAL extra_float_digits = 3");
         }
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT set_config('statement_timeout', ?, true)")) {
+            statement.setString(1, timeoutSeconds * 1000L + "ms");
+            statement.execute();
+        }
     }
 
     public TableDigest digest(Connection connection, String table) throws SQLException {
         if (table == null || !IDENTIFIER.matcher(table).matches())
             throw new IllegalArgumentException("Invalid Duno table identifier");
+        validateConfiguration();
         List<String> primaryKey = primaryKeyColumns(connection, table);
         String orderBy = primaryKey.isEmpty() ? "to_jsonb(t)::text"
                 : primaryKey.stream().map(column -> "t.\"" + column.replace("\"", "\"\"") + "\"")
@@ -53,7 +64,8 @@ public class PostgresTableDigestService {
         update(digest, table);
         long rowCount = 0;
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setFetchSize(FETCH_SIZE);
+            statement.setFetchSize(fetchSize);
+            statement.setQueryTimeout(timeoutSeconds);
             try (ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
                     String json = rows.getString(1);
@@ -65,6 +77,14 @@ public class PostgresTableDigestService {
         }
         digest.update(ByteBuffer.allocate(Long.BYTES).putLong(rowCount).array());
         return new TableDigest(rowCount, HexFormat.of().formatHex(digest.digest()));
+    }
+
+
+    private void validateConfiguration() {
+        if (fetchSize < 1 || fetchSize > 10_000)
+            throw new IllegalStateException("DUNO_BACKUP_DIGEST_FETCH_SIZE must be between 1 and 10000");
+        if (timeoutSeconds < 1 || timeoutSeconds > 86_400)
+            throw new IllegalStateException("DUNO_BACKUP_DIGEST_TIMEOUT_SECONDS must be between 1 and 86400");
     }
 
     private static List<String> primaryKeyColumns(Connection connection, String table) throws SQLException {
