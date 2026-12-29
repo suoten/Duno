@@ -55,6 +55,395 @@ jobs:
           test "$restored" -eq 2
           dropdb --host localhost --username duno duno_restore_ci
           rm -f "$archive"
+      - name: Verify exported snapshot consistency with pg_dump
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/duno-exported-snapshot.dump"
+          holder_output="$RUNNER_TEMP/duno-snapshot-holder.log"
+          restore_db="duno_restore_snapshot_ci"
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DROP TABLE IF EXISTS public.duno_snapshot_probe;
+          CREATE TABLE public.duno_snapshot_probe (id BIGINT PRIMARY KEY, payload TEXT NOT NULL);
+          INSERT INTO public.duno_snapshot_probe VALUES (1, 'value-at-exported-snapshot');
+          SQL
+          stdbuf -oL psql --host localhost --username duno --dbname duno_migration_test --no-psqlrc --tuples-only --no-align --quiet --set ON_ERROR_STOP=1 --command "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT pg_export_snapshot(); SELECT pg_sleep(120);" > "$holder_output" 2>&1 &
+          holder_pid=$!
+          cleanup() {
+            kill "$holder_pid" 2>/dev/null || true
+            wait "$holder_pid" 2>/dev/null || true
+            dropdb --if-exists --host localhost --username duno "$restore_db" || true
+            rm -f "$archive" "$holder_output"
+          }
+          trap cleanup EXIT
+          snapshot_id=""
+          for attempt in $(seq 1 30); do
+            snapshot_id=$(grep -Eo '^[0-9A-Fa-f-]+
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          while IFS= read -r migration; do
+            echo "Applying $migration"
+            psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --file "$migration"
+          done < <(find duno-server/src/main/resources/db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
+      - name: Verify PostgreSQL restore verification report schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          verification_columns=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='duno_backup_restore_execution' AND column_name IN ('verification_status', 'verification_completed_at', 'verified_table_count', 'verified_migration_version', 'verification_detail')")
+          verification_constraints=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_constraint WHERE conrelid='duno_backup_restore_execution'::regclass AND conname IN ('ck_duno_backup_restore_verification_status', 'ck_duno_backup_restore_verification_result', 'ck_duno_backup_restore_verified_table_count')")
+          test "$verification_columns" -eq 5
+          test "$verification_constraints" -eq 3
+      - name: Verify PostgreSQL restore execution progress schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          progress_columns=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='duno_backup_restore_execution' AND column_name IN ('progress_stage', 'last_heartbeat_at', 'duration_ms')")
+          progress_constraints=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_constraint WHERE conrelid='duno_backup_restore_execution'::regclass AND conname IN ('ck_duno_backup_restore_progress_stage', 'ck_duno_backup_restore_duration', 'ck_duno_backup_restore_terminal_stage')")
+          heartbeat_index=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_indexes WHERE schemaname='public' AND tablename='duno_backup_restore_execution' AND indexname='idx_duno_backup_restore_running_heartbeat'")
+          test "$progress_columns" -eq 3
+          test "$progress_constraints" -eq 3
+          test "$heartbeat_index" -eq 1
+      - name: Verify append-only audit chain protections
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO duno_security_event (event_type, detail_json)
+          VALUES ('CI_AUDIT_CHAIN_PROBE', '{"probe":true}'::jsonb);
+          DO $audit$
+          DECLARE
+            chain_row RECORD;
+          BEGIN
+            SELECT chain_position, previous_hash, event_hash,
+                   duno_audit_event_digest(id, event_type, actor_user_id, subject_user_id,
+                                           detail_json, occurred_at, previous_hash) AS calculated_hash
+              INTO chain_row
+              FROM duno_security_event
+             WHERE event_type = 'CI_AUDIT_CHAIN_PROBE'
+             ORDER BY chain_position DESC LIMIT 1;
+            IF chain_row.chain_position < 1
+               OR chain_row.event_hash <> chain_row.calculated_hash THEN
+              RAISE EXCEPTION 'Audit event digest verification failed';
+            END IF;
+            BEGIN
+              UPDATE duno_security_event SET detail_json = '{"tampered":true}'::jsonb
+               WHERE event_type = 'CI_AUDIT_CHAIN_PROBE';
+              RAISE EXCEPTION 'Expected audit UPDATE to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+            BEGIN
+              DELETE FROM duno_security_event WHERE event_type = 'CI_AUDIT_CHAIN_PROBE';
+              RAISE EXCEPTION 'Expected audit DELETE to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+            BEGIN
+              TRUNCATE duno_security_event;
+              RAISE EXCEPTION 'Expected audit TRUNCATE to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+          END $audit$;
+          SQL
+      - name: Verify RBAC migration baseline
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          permission_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_permission")
+          grant_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_role_permission")
+          position_table=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT to_regclass('public.duno_position') IS NOT NULL AND to_regclass('public.duno_user_position') IS NOT NULL")
+          test "$permission_count" -eq 15
+          test "$grant_count" -eq 15
+          test "$position_table" = "t"
+      - name: Verify developer model draft schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          model_table=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT to_regclass('public.duno_data_model') IS NOT NULL")
+          field_table=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT to_regclass('public.duno_data_model_field') IS NOT NULL")
+          model_read=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_permission WHERE permission_code = 'developer.model.read'")
+          model_manage=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_permission WHERE permission_code = 'developer.model.manage'")
+          test "$model_table" = "t"
+          test "$field_table" = "t"
+          test "$model_read" -eq 1
+          test "$model_manage" -eq 1
+
+      - name: Verify developer model draft constraints and initial grants
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          admin_model_grants=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_role r JOIN duno_role_permission rp ON rp.role_id = r.id JOIN duno_permission p ON p.id = rp.permission_id WHERE r.role_code = 'sys_admin' AND p.permission_code IN ('developer.model.read', 'developer.model.manage')")
+          test "$admin_model_grants" -eq 2
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $model$
+          DECLARE
+            model_id BIGINT;
+          BEGIN
+            BEGIN
+              INSERT INTO duno_data_model (model_code, model_name) VALUES ('Bad-Code', 'Invalid');
+              RAISE EXCEPTION 'Expected unsafe model code to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            INSERT INTO duno_data_model (model_code, model_name) VALUES ('ci_model', 'CI model')
+            RETURNING id INTO model_id;
+            BEGIN
+              INSERT INTO duno_data_model_field (model_id, field_code, field_name, field_type)
+              VALUES (model_id, 'BadField', 'Invalid field', 'STRING');
+              RAISE EXCEPTION 'Expected unsafe field code to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              INSERT INTO duno_data_model_field (model_id, field_code, field_name, field_type, length_limit)
+              VALUES (model_id, 'age', 'Age', 'INTEGER', 12);
+              RAISE EXCEPTION 'Expected invalid field length/type to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+          END $model$;
+          SQL
+
+      - name: Verify hardened developer model metadata constraints
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $model_constraints$
+          DECLARE
+            model_id BIGINT;
+          BEGIN
+            INSERT INTO duno_data_model (model_code, model_name)
+            VALUES ('ci_constraints', 'CI constraints')
+            RETURNING id INTO model_id;
+            BEGIN
+              INSERT INTO duno_data_model_field (model_id, field_code, field_name, field_type)
+              VALUES (model_id, 'tenant_id', 'Tenant', 'STRING');
+              RAISE EXCEPTION 'Expected reserved field code to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              INSERT INTO duno_data_model_field (model_id, field_code, field_name, field_type)
+              VALUES (model_id, 'display_name', '   ', 'STRING');
+              RAISE EXCEPTION 'Expected blank field name to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              INSERT INTO duno_data_model_field (model_id, field_code, field_name, field_type, sort_order)
+              VALUES (model_id, 'display_name', 'Display name', 'STRING', -1);
+              RAISE EXCEPTION 'Expected negative field sort order to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              INSERT INTO duno_data_model (model_code, model_name)
+              VALUES ('ci_blank_name', '   ');
+              RAISE EXCEPTION 'Expected blank model name to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+          END $model_constraints$;
+          SQL
+
+      - name: Verify immutable developer model release schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $model_release$
+          DECLARE
+            model_id BIGINT;
+            release_id BIGINT;
+            actor_id BIGINT;
+          BEGIN
+            INSERT INTO duno_user (username, password_hash, display_name, status)
+            VALUES ('ci_release_actor', 'unused', 'CI release actor', 'ACTIVE')
+            RETURNING id INTO actor_id;
+            INSERT INTO duno_data_model (model_code, model_name, published_version)
+            VALUES ('ci_release', 'CI release', 1)
+            RETURNING id INTO model_id;
+            INSERT INTO duno_data_model_release
+                (model_id, release_number, source_model_version, table_name,
+                 sql_sha256, snapshot, released_by)
+            VALUES (model_id, 1, 1, 'duno_biz_ci_release_12345678',
+                    repeat('a', 64), '{"sql":"CREATE TABLE"}'::jsonb, actor_id)
+            RETURNING id INTO release_id;
+            IF release_id IS NULL THEN
+              RAISE EXCEPTION 'Expected model release row';
+            END IF;
+            BEGIN
+              UPDATE duno_data_model_release SET snapshot = '{}'::jsonb WHERE id = release_id;
+              RAISE EXCEPTION 'Expected release UPDATE to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+            BEGIN
+              DELETE FROM duno_data_model_release WHERE id = release_id;
+              RAISE EXCEPTION 'Expected release DELETE to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+          END $model_release$;
+          SQL
+
+      - name: Verify single-use MFA login challenge schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          challenge_table=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT to_regclass('public.duno_mfa_login_challenge') IS NOT NULL")
+          completed_column=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'duno_mfa_login_challenge' AND column_name = 'completed_at')")
+          expiry_index=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'duno_mfa_login_challenge' AND indexname = 'idx_duno_mfa_login_challenge_expiry')")
+          test "$challenge_table" = "t"
+          test "$completed_column" = "t"
+          test "$expiry_index" = "t"
+
+      - name: Verify security-admin permission guard
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO duno_role (role_code, role_name) VALUES ('ci_ordinary', 'CI ordinary role');
+          DO $guard$
+          DECLARE
+            ordinary_role_id BIGINT;
+            protected_permission_id BIGINT;
+            sec_admin_role_id BIGINT;
+          BEGIN
+            SELECT id INTO ordinary_role_id FROM duno_role WHERE role_code = 'ci_ordinary';
+            SELECT id INTO protected_permission_id FROM duno_permission WHERE permission_code = 'security.permission.manage';
+            SELECT id INTO sec_admin_role_id FROM duno_role WHERE role_code = 'sec_admin';
+            BEGIN
+              INSERT INTO duno_role_permission (role_id, permission_id) VALUES (ordinary_role_id, protected_permission_id);
+              RAISE EXCEPTION 'Expected protected permission grant to be rejected';
+            EXCEPTION WHEN check_violation THEN
+              NULL;
+            END;
+            BEGIN
+              DELETE FROM duno_role_permission
+               WHERE role_id = sec_admin_role_id AND permission_id = protected_permission_id;
+              RAISE EXCEPTION 'Expected mandatory sec_admin grant deletion to be rejected';
+            EXCEPTION WHEN check_violation THEN
+              NULL;
+            END;
+          END $guard$;
+          SQL
+      - name: Verify privileged role and permission catalog integrity
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $identity$
+          DECLARE
+            sec_admin_role_id BIGINT;
+            protected_permission_id BIGINT;
+          BEGIN
+            SELECT id INTO sec_admin_role_id FROM duno_role WHERE role_code = 'sec_admin';
+            SELECT id INTO protected_permission_id FROM duno_permission WHERE permission_code = 'security.permission.manage';
+            BEGIN
+              UPDATE duno_role SET role_code = 'ordinary_admin' WHERE id = sec_admin_role_id;
+              RAISE EXCEPTION 'Expected privileged role identity mutation to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              UPDATE duno_role SET privileged_sod = FALSE WHERE id = sec_admin_role_id;
+              RAISE EXCEPTION 'Expected privileged role SOD mutation to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              UPDATE duno_permission SET permission_code = 'security.permission.rename' WHERE id = protected_permission_id;
+              RAISE EXCEPTION 'Expected protected permission code mutation to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+          END $identity$;
+          SQL
+      - name: Verify role lifecycle status baseline
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          role_status_column=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'duno_role' AND column_name = 'status')")
+          active_privileged_roles=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_role WHERE privileged_sod = TRUE AND status = 'ACTIVE'")
+          test "$role_status_column" = "t"
+          test "$active_privileged_roles" -eq 3
+      - name: Verify
+        env:
+          DUNO_TEST_POSTGRES_URL: jdbc:postgresql://localhost:5432/duno_migration_test
+          DUNO_TEST_POSTGRES_USER: duno
+          DUNO_TEST_POSTGRES_PASSWORD: duno_ci_only
+        run: mvn --batch-mode --no-transfer-progress clean verify
+      - name: Smoke test standalone audit verifier
+        run: java -jar duno-verify-cli/target/duno-verify-cli-0.1.0.jar --help
+      - name: Verify external audit checkpoint workflow
+        env:
+          DUNO_DB_USER: duno
+          DUNO_DB_PASSWORD: duno_ci_only
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          verifier="duno-verify-cli/target/duno-verify-cli-0.1.0.jar"
+          jdbc_url="jdbc:postgresql://localhost:5432/duno_migration_test"
+          checkpoint="$RUNNER_TEMP/duno-audit.checkpoint"
+          java -jar "$verifier" --url "$jdbc_url" --checkpoint-out "$checkpoint"
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "INSERT INTO duno_security_event (event_type, detail_json) VALUES ('CI_AUDIT_CHECKPOINT_APPEND', '{\"after\":\"checkpoint\"}'::jsonb)"
+          java -jar "$verifier" --url "$jdbc_url" --checkpoint "$checkpoint"
+          if java -jar "$verifier" --url "$jdbc_url" --checkpoint-out "$checkpoint"; then
+            echo "Expected checkpoint export to refuse overwriting an existing file"
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 3
+          fi
+          cp "$checkpoint" "$RUNNER_TEMP/duno-audit-tampered.checkpoint"
+          sed -i "s/^head_hash=.*/head_hash=$(printf 'f%.0s' {1..64})/" "$RUNNER_TEMP/duno-audit-tampered.checkpoint"
+          if java -jar "$verifier" --url "$jdbc_url" --checkpoint "$RUNNER_TEMP/duno-audit-tampered.checkpoint"; then
+            echo "Expected tampered checkpoint to fail"
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+
+  frontend:
+    name: Frontend typecheck and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: duno-web
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build
+        run: npm run build
+ "$holder_output" | head -n 1 || true)
+            if [ -n "$snapshot_id" ]; then break; fi
+            sleep 1
+          done
+          test -n "$snapshot_id"
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "UPDATE public.duno_snapshot_probe SET payload = 'value-after-exported-snapshot' WHERE id = 1"
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" postgres:16 pg_dump --host localhost --username duno --dbname duno_migration_test --format=custom --snapshot="$snapshot_id" --table=public.duno_snapshot_probe --no-owner --no-privileges --file /tmp/duno-exported-snapshot.dump
+          createdb --host localhost --username duno "$restore_db"
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" -v "$RUNNER_TEMP:/tmp" postgres:16 pg_restore --no-password --exit-on-error --single-transaction --clean --if-exists --no-owner --no-privileges --host localhost --username duno --dbname "$restore_db" /tmp/duno-exported-snapshot.dump
+          restored=$(psql --host localhost --username duno --dbname "$restore_db" --tuples-only --no-align --command "SELECT payload FROM public.duno_snapshot_probe WHERE id = 1")
+          current=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT payload FROM public.duno_snapshot_probe WHERE id = 1")
+          test "$restored" = "value-at-exported-snapshot"
+          test "$current" = "value-after-exported-snapshot"
+          kill "$holder_pid" 2>/dev/null || true
+          wait "$holder_pid" 2>/dev/null || true
+          dropdb --host localhost --username duno "$restore_db"
+          trap - EXIT
+          rm -f "$archive" "$holder_output"
       - name: Validate PostgreSQL migrations
         env:
           PGPASSWORD: duno_ci_only
