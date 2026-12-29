@@ -83,3 +83,10 @@ Retention reservations are exposed through the developer backup API:
 - `POST /api/v1/developer/backup-artifacts/retention-reservations/{reservationId}/release`.
 
 The selected policy values are persisted with each reservation and included in the security audit event. The database trigger independently enforces the minimum age and per-kind keep count at insert time, in addition to the attestation, latest verification, archive inspection, and no-restore-history checks. This prevents direct SQL callers from bypassing the policy enforced by the service. The policy values are stored with each new reservation and independently enforced by PostgreSQL. Historical reservations created before policy recording was introduced are labeled `LEGACY_UNRECORDED`; the API does not misrepresent their original policy as a known 30-day/three-artifact rule. An advisory transaction lock shared with new artifact registration serializes per-kind retention decisions, preventing a concurrent backup registration from racing the keep-count check.
+
+
+## Backup quarantine lifecycle
+
+The retention reservation workflow now has an explicit reversible quarantine stage. `POST /api/v1/developer/backup-artifacts/{artifactId}/quarantine` moves an eligible local backup into the storage root's `.duno-quarantine` directory. `GET /api/v1/developer/backup-artifacts/quarantines?limit=100` lists lifecycle records, and `POST /api/v1/developer/backup-artifacts/quarantines/{quarantineId}/restore-file` returns the file to its original path.
+
+The workflow persists PENDING before moving bytes, requires a same-filesystem atomic move, verifies SHA-256 and size at the destination, and only then marks QUARANTINED. Interrupted moves can be retried idempotently. File restoration uses RESTORING and can also finish after interruption. PostgreSQL restore execution is blocked while a file is PENDING, QUARANTINED, or RESTORING. Restoring the file releases its retention reservation and records the operator. Manifests, verification evidence, archive inspections, and audit history remain intact. Physical deletion remains unavailable.

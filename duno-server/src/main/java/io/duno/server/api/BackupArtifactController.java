@@ -10,6 +10,7 @@ import io.duno.server.developer.PostgresRestoreExecutionService;
 import io.duno.server.developer.RestoreReportService;
 import io.duno.server.developer.BackupRetentionService;
 import io.duno.server.developer.BackupRetentionReservationService;
+import io.duno.server.developer.BackupQuarantineService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -35,12 +36,14 @@ public class BackupArtifactController {
     private final BackupArtifactVerificationService verification;
     private final BackupRetentionService retention;
     private final BackupRetentionReservationService retentionReservations;
+    private final BackupQuarantineService quarantine;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
                                     BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
                                     BackupArchiveInspectionService archiveInspection, PostgresRestoreExecutionService restoreExecution,
                                     RestoreReportService restoreReports, BackupRetentionService retention,
-                                    BackupRetentionReservationService retentionReservations) {
+                                    BackupRetentionReservationService retentionReservations,
+                                    BackupQuarantineService quarantine) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
@@ -50,6 +53,7 @@ public class BackupArtifactController {
         this.restoreReports = restoreReports;
         this.retention = retention;
         this.retentionReservations = retentionReservations;
+        this.quarantine = quarantine;
     }
 
     @GetMapping
@@ -91,6 +95,24 @@ public class BackupArtifactController {
     public ApiResponse<BackupRetentionReservationService.Reservation> releaseRetentionReservation(
             @PathVariable long reservationId, HttpServletRequest request) {
         return ApiResponse.ok(retentionReservations.release(reservationId), traceId(request));
+    }
+
+    @PostMapping("/{artifactId}/quarantine")
+    public ApiResponse<BackupQuarantineService.QuarantineRecord> quarantine(
+            @PathVariable long artifactId, HttpServletRequest request) {
+        return ApiResponse.ok(quarantine.quarantine(artifactId), traceId(request));
+    }
+
+    @GetMapping("/quarantines")
+    public ApiResponse<List<BackupQuarantineService.QuarantineRecord>> quarantines(
+            @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(quarantine.list(limit), traceId(request));
+    }
+
+    @PostMapping("/quarantines/{quarantineId}/restore-file")
+    public ApiResponse<BackupQuarantineService.QuarantineRecord> restoreQuarantinedFile(
+            @PathVariable long quarantineId, HttpServletRequest request) {
+        return ApiResponse.ok(quarantine.restore(quarantineId), traceId(request));
     }
 
     @GetMapping("/executions")
