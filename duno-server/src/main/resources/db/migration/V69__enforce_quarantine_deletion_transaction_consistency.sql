@@ -40,13 +40,14 @@ BEGIN
            request_status, executed_execution_id
       FROM duno_backup_quarantine q
       JOIN duno_backup_retention_reservation r ON r.id = q.retention_reservation_id
-      JOIN duno_backup_quarantine_deletion_request dr ON dr.id = e.deletion_request_id AND dr.quarantine_id = q.id
       JOIN LATERAL (
           SELECT x.id, x.status, x.deletion_request_id
             FROM duno_backup_quarantine_deletion_execution x
            WHERE x.quarantine_id = q.id
            ORDER BY x.id DESC LIMIT 1
       ) e ON TRUE
+      JOIN duno_backup_quarantine_deletion_request dr
+        ON dr.id = e.deletion_request_id AND dr.quarantine_id = q.id
      WHERE q.id = target_quarantine_id;
 
     IF NOT FOUND THEN
