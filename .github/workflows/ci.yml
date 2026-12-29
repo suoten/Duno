@@ -135,6 +135,15 @@ jobs:
           quarantine_index=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_indexes WHERE schemaname='public' AND tablename='duno_backup_quarantine_deletion_execution' AND indexname='uq_duno_quarantine_delete_execution_preparing_quarantine' AND indexdef LIKE '%UNIQUE%' AND indexdef LIKE '%PREPARING%'")
           test "$request_index" -eq 1
           test "$quarantine_index" -eq 1
+      - name: Verify deferred quarantine deletion transaction invariants
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          invariant_function=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT position('PREPARING' in pg_get_functiondef('duno_assert_backup_quarantine_deletion_consistency()'::regprocedure)) > 0 AND position('FAILED' in pg_get_functiondef('duno_assert_backup_quarantine_deletion_consistency()'::regprocedure)) > 0 AND position('SUCCEEDED' in pg_get_functiondef('duno_assert_backup_quarantine_deletion_consistency()'::regprocedure)) > 0")
+          deferred_triggers=$(psql --host localhost --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_trigger WHERE NOT tgisinternal AND tgdeferrable AND tginitdeferred AND tgname IN ('trg_duno_delete_consistency_execution','trg_duno_delete_consistency_quarantine','trg_duno_delete_consistency_reservation','trg_duno_delete_consistency_request')")
+          test "$invariant_function" = "t"
+          test "$deferred_triggers" -eq 4
       - name: Verify quarantine deletion heartbeat and review recovery guards
         env:
           PGPASSWORD: duno_ci_only

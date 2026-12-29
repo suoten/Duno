@@ -460,3 +460,18 @@ immutable manifest and the failure was either process interruption or a
 filesystem delete failure. Validation, digest, size and unsafe-path failures
 can be escalated but cannot authorize retry. The executor independently
 rechecks the file and current retention policy before any retry.
+
+
+### Cross-table deletion transaction consistency
+
+A deferred PostgreSQL constraint trigger now checks the latest physical deletion
+attempt against its deletion request, quarantine row and retention reservation
+at transaction commit. PREPARING must commit with DELETING/RESERVED/APPROVED;
+FAILED must commit with DELETE_FAILED/RESERVED/APPROVED; SUCCEEDED must commit
+with DELETED/RELEASED/EXECUTED and the exact matching execution ID.
+
+The invariant is checked from execution, quarantine, reservation and request
+updates. It is deferred until commit so the service can perform the required
+multi-row transition in one transaction. A partial transition cannot commit.
+Failure handling also checks affected-row counts and audit insertion before
+allowing its transaction to commit.

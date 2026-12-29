@@ -498,7 +498,7 @@ public class BackupQuarantineDeletionExecutionService {
 
     private void markFailed(Prepared prepared, String errorCode, RecoveryEvidence evidence) {
         transactions.executeWithoutResult(status -> {
-            jdbc.update("""
+            int execution = jdbc.update("""
                 UPDATE duno_backup_quarantine_deletion_execution
                    SET status = 'FAILED', completed_at = CURRENT_TIMESTAMP,
                        last_heartbeat_at = CURRENT_TIMESTAMP, error_code = ?,
@@ -507,16 +507,25 @@ public class BackupQuarantineDeletionExecutionService {
                  WHERE id = ? AND status = 'PREPARING'
                 """, errorCode, evidence.assessment(), evidence.observedSha256(),
                     evidence.observedSizeBytes(), prepared.executionId());
-            jdbc.update("""
+            if (execution != 1) {
+                throw new IllegalStateException("删除执行记录状态已变化，失败处置事务已回滚");
+            }
+            int quarantine = jdbc.update("""
                 UPDATE duno_backup_quarantine SET status = 'DELETE_FAILED', last_error = ?
                  WHERE id = ? AND status = 'DELETING'
                 """, errorCode, prepared.quarantineId());
-            jdbc.update("""
+            if (quarantine != 1) {
+                throw new IllegalStateException("隔离记录状态与删除执行不一致，失败处置事务已回滚");
+            }
+            int audit = jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('BACKUP_QUARANTINE_FILE_DELETE_FAILED', ?, ?, jsonb_build_object(
                     'deletionRequestId', ?, 'deletionExecutionId', ?, 'quarantineId', ?, 'evaluationId', ?, 'reason', ?))
                 """, actorId(), actorId(), prepared.requestId(), prepared.executionId(),
                     prepared.quarantineId(), prepared.evaluationId(), errorCode);
+            if (audit != 1) {
+                throw new IllegalStateException("删除失败安全审计写入失败，失败处置事务已回滚");
+            }
         });
     }
 
