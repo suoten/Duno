@@ -144,6 +144,108 @@ jobs:
           deferred_triggers=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_trigger WHERE NOT tgisinternal AND tgdeferrable AND tginitdeferred AND tgname IN ('trg_duno_delete_consistency_execution','trg_duno_delete_consistency_quarantine','trg_duno_delete_consistency_reservation','trg_duno_delete_consistency_request')")
           test "$invariant_function" = "t"
           test "$deferred_triggers" -eq 4
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE TEMP TABLE duno_backup_quarantine (
+              id BIGINT PRIMARY KEY, status VARCHAR(16), retention_reservation_id BIGINT
+          );
+          CREATE TEMP TABLE duno_backup_retention_reservation (
+              id BIGINT PRIMARY KEY, status VARCHAR(16)
+          );
+          CREATE TEMP TABLE duno_backup_quarantine_deletion_request (
+              id BIGINT PRIMARY KEY, quarantine_id BIGINT, status VARCHAR(16),
+              executed_execution_id BIGINT
+          );
+          CREATE TEMP TABLE duno_backup_quarantine_deletion_execution (
+              id BIGINT PRIMARY KEY, quarantine_id BIGINT, deletion_request_id BIGINT,
+              status VARCHAR(16)
+          );
+          INSERT INTO duno_backup_quarantine VALUES (1, 'DELETING', 10);
+          INSERT INTO duno_backup_retention_reservation VALUES (10, 'RESERVED');
+          INSERT INTO duno_backup_quarantine_deletion_request VALUES (20, 1, 'APPROVED', NULL);
+          INSERT INTO duno_backup_quarantine_deletion_execution VALUES (30, 1, 20, 'PREPARING');
+          CREATE CONSTRAINT TRIGGER ci_delete_consistency_execution
+              AFTER INSERT OR UPDATE ON duno_backup_quarantine_deletion_execution
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+              EXECUTE FUNCTION duno_assert_backup_quarantine_deletion_consistency();
+          CREATE CONSTRAINT TRIGGER ci_delete_consistency_quarantine
+              AFTER UPDATE ON duno_backup_quarantine
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+              WHEN (NEW.status IN ('DELETING', 'DELETE_FAILED', 'DELETED'))
+              EXECUTE FUNCTION duno_assert_backup_quarantine_deletion_consistency();
+          CREATE CONSTRAINT TRIGGER ci_delete_consistency_reservation
+              AFTER UPDATE ON duno_backup_retention_reservation
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+              WHEN (NEW.status = 'RELEASED')
+              EXECUTE FUNCTION duno_assert_backup_quarantine_deletion_consistency();
+          CREATE CONSTRAINT TRIGGER ci_delete_consistency_request
+              AFTER UPDATE ON duno_backup_quarantine_deletion_request
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+              WHEN (NEW.status = 'EXECUTED')
+              EXECUTE FUNCTION duno_assert_backup_quarantine_deletion_consistency();
+          DO $test$
+          BEGIN
+              BEGIN
+                  UPDATE duno_backup_quarantine_deletion_execution SET status = 'FAILED' WHERE id = 30;
+                  SET CONSTRAINTS ALL IMMEDIATE;
+                  RAISE EXCEPTION 'partial failure transition unexpectedly committed';
+              EXCEPTION WHEN check_violation THEN
+                  NULL;
+              END;
+          END
+          $test$;
+          BEGIN;
+          UPDATE duno_backup_quarantine_deletion_execution SET status = 'FAILED' WHERE id = 30;
+          UPDATE duno_backup_quarantine SET status = 'DELETE_FAILED' WHERE id = 1;
+          COMMIT;
+          DO $test$
+          BEGIN
+              BEGIN
+                  UPDATE duno_backup_quarantine SET status = 'DELETING' WHERE id = 1;
+                  INSERT INTO duno_backup_quarantine_deletion_execution VALUES (31, 1, 20, 'PREPARING');
+                  SET CONSTRAINTS ALL IMMEDIATE;
+                  RAISE EXCEPTION 'retry transition unexpectedly failed to remain deferred';
+              EXCEPTION WHEN check_violation THEN
+                  NULL;
+              END;
+          END
+          $test$;
+          BEGIN;
+          UPDATE duno_backup_quarantine SET status = 'DELETING' WHERE id = 1;
+          INSERT INTO duno_backup_quarantine_deletion_execution VALUES (31, 1, 20, 'PREPARING');
+          COMMIT;
+          DO $test$
+          BEGIN
+              BEGIN
+                  UPDATE duno_backup_quarantine_deletion_execution SET status = 'SUCCEEDED' WHERE id = 31;
+                  SET CONSTRAINTS ALL IMMEDIATE;
+                  RAISE EXCEPTION 'partial success transition unexpectedly committed';
+              EXCEPTION WHEN check_violation THEN
+                  NULL;
+              END;
+          END
+          $test$;
+          BEGIN;
+          UPDATE duno_backup_quarantine_deletion_execution SET status = 'SUCCEEDED' WHERE id = 31;
+          UPDATE duno_backup_quarantine SET status = 'DELETED' WHERE id = 1;
+          UPDATE duno_backup_retention_reservation SET status = 'RELEASED' WHERE id = 10;
+          UPDATE duno_backup_quarantine_deletion_request
+             SET status = 'EXECUTED', executed_execution_id = 31 WHERE id = 20;
+          COMMIT;
+          DO $test$
+          BEGIN
+              IF NOT EXISTS (
+                  SELECT 1 FROM duno_backup_quarantine q
+                  JOIN duno_backup_retention_reservation r ON r.id = q.retention_reservation_id
+                  JOIN duno_backup_quarantine_deletion_request dr ON dr.quarantine_id = q.id
+                  JOIN duno_backup_quarantine_deletion_execution e ON e.id = dr.executed_execution_id
+                  WHERE q.id = 1 AND q.status = 'DELETED' AND r.status = 'RELEASED'
+                    AND dr.status = 'EXECUTED' AND e.status = 'SUCCEEDED'
+              ) THEN
+                  RAISE EXCEPTION 'complete deletion lifecycle was not committed consistently';
+              END IF;
+          END
+          $test$;
+          SQL
       - name: Verify quarantine deletion heartbeat and review recovery guards
         env:
           PGPASSWORD: duno_ci_only
