@@ -83,13 +83,12 @@ public class RestoreReportService {
                 rs.getLong("id"), rs.getString("status"), rs.getLong("started_by"),
                 rs.getTimestamp("started_at").toInstant(), instant(rs.getTimestamp("completed_at")),
                 rs.getString("target_database"), rs.getString("detail"), rs.getString("progress_stage"),
-                rs.getTimestamp("last_heartbeat_at").toInstant(), nullableLong(rs, "duration_ms"),
+                instant(rs.getTimestamp("last_heartbeat_at")), nullableLong(rs, "duration_ms"),
                 rs.getString("verification_status"), instant(rs.getTimestamp("verification_completed_at")),
                 nullableInteger(rs, "verified_table_count"), rs.getString("verified_migration_version"),
-                rs.getString("verification_detail"), checks,
+                rs.getString("verification_detail"), readVerificationChecks(rs),
                 failureDiagnosis(rs.getString("status"), rs.getString("progress_stage"),
-                        rs.getString("verification_status"), checks));
-                }, artifactId, limit);
+                        rs.getString("verification_status"), readVerificationChecks(rs))), artifactId, limit);
 
         List<OperatorRehearsalEvidence> rehearsals = jdbc.query("""
                 SELECT id, environment_name, reported_result, evidence_reference, notes,
@@ -167,9 +166,13 @@ public class RestoreReportService {
                 if (name.startsWith("business_snapshot_"))
                     return new FailureDiagnosis("BACKUP_SNAPSHOT_MISMATCH",
                             "确认使用了正确的备份对象和快照基线；重新执行文件校验及隔离恢复。");
-                if (name.startsWith("required_table_"))
+                if (java.util.Set.of("department_parent", "user_department", "user_role_assignments",
+                        "role_permission_grants", "position_department", "user_position_assignments",
+                        "security_event_actors", "backup_artifact_owners", "backup_verification_owners",
+                        "archive_inspection_owners", "restore_execution_owners", "operator_rehearsal_owners")
+                        .contains(name))
                     return new FailureDiagnosis("BUSINESS_INTEGRITY_FAILED",
-                            "检查报告中的失败检查项，并从可信备份重新恢复到新的隔离目标后复验。");
+                            "检查报告中的业务关系失败项及其引用完整性；先追溯数据来源并从可信备份恢复，不要直接删除孤立记录。");
             }
             return new FailureDiagnosis("POST_RESTORE_VALIDATION_FAILED",
                     "查看逐项验证证据，修复数据库结构或数据完整性问题后，在新的隔离目标重新恢复验证。");
