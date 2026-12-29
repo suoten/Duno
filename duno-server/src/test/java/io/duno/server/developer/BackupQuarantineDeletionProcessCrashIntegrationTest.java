@@ -66,8 +66,8 @@ class BackupQuarantineDeletionProcessCrashIntegrationTest {
             // broken TCP session. Explicitly terminate that backend, as the CI shell crash
             // harness does, so the test covers deterministic server-side session cleanup.
             try (Connection connection = DriverManager.getConnection(jdbcUrl, username, password);
-                 var statement = connection.prepareStatement("SELECT pg_terminate_backend(?)")) {
-                statement.setLong(1, backendPid);
+                 var statement = connection.prepareStatement("SELECT pg_terminate_backend(?::integer)")) {
+                statement.setInt(1, Math.toIntExact(backendPid));
                 try (var rows = statement.executeQuery()) {
                     assertTrue(rows.next(), "backend termination probe must return a result");
                 }
