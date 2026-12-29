@@ -13,34 +13,57 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Service
 public class BackupRetentionEvaluationService {
-    private static final int MINIMUM_AGE_DAYS = 30;
-    private static final int RETAIN_LATEST_PER_KIND = 3;
     private static final int CANDIDATE_PAGE_LIMIT = 200;
-
     private final JdbcTemplate jdbc;
     private final BackupRetentionService retention;
+    private final BackupRetentionPolicyService policies;
     private final PermissionAuthorizationService authorization;
     private final ObjectMapper objectMapper;
 
     public BackupRetentionEvaluationService(JdbcTemplate jdbc, BackupRetentionService retention,
-            PermissionAuthorizationService authorization, ObjectMapper objectMapper) {
+            BackupRetentionPolicyService policies, PermissionAuthorizationService authorization,
+            ObjectMapper objectMapper) {
         this.jdbc = jdbc;
         this.retention = retention;
+        this.policies = policies;
         this.authorization = authorization;
         this.objectMapper = objectMapper;
     }
 
     @Transactional
     public EvaluationRun evaluate() {
-        BackupRetentionService.RetentionPlan plan = retention.previewForSystem(
-                MINIMUM_AGE_DAYS, RETAIN_LATEST_PER_KIND, CANDIDATE_PAGE_LIMIT);
-        Set<Long> current = plan.candidates().stream().filter(BackupRetentionService.RetentionCandidate::eligible)
+        BackupRetentionPolicyService.PolicyVersion policy = policies.currentForSystem();
+        List<BackupRetentionService.RetentionCandidate> candidates = new ArrayList<>();
+        Map<String, long[]> reasons = new LinkedHashMap<>();
+        long totalArtifacts = 0;
+        long databaseEligibleCount = 0;
+        long databaseEligibleBytes = 0;
+        int[] limits = {67, 67, 66};
+        for (int i = 0; i < policy.rules().size(); i++) {
+            BackupRetentionPolicyService.PolicyRule rule = policy.rules().get(i);
+            BackupRetentionService.RetentionPlan plan = retention.previewForSystem(rule.backupKind(),
+                    rule.minimumAgeDays(), rule.retainLatestPerKind(), limits[i]);
+            totalArtifacts += plan.totalArtifacts();
+            databaseEligibleCount += plan.databaseEligibleCandidateCount();
+            databaseEligibleBytes += plan.databaseEligibleBytes();
+            candidates.addAll(plan.candidates());
+            for (BackupRetentionService.RetentionReasonCount reason : plan.reasonBreakdown()) {
+                long[] aggregate = reasons.computeIfAbsent(reason.reason(), ignored -> new long[2]);
+                aggregate[0] += reason.artifactCount();
+                aggregate[1] += reason.totalSizeBytes();
+            }
+        }
+        candidates.sort(java.util.Comparator.comparing(BackupRetentionService.RetentionCandidate::createdAt)
+                .reversed().thenComparing(BackupRetentionService.RetentionCandidate::artifactId).reversed());
+        Set<Long> current = candidates.stream().filter(BackupRetentionService.RetentionCandidate::eligible)
                 .map(BackupRetentionService.RetentionCandidate::artifactId)
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         PreviousSnapshot previous = jdbc.query("""
@@ -50,7 +73,6 @@ public class BackupRetentionEvaluationService {
              ORDER BY evaluated_at DESC, id DESC LIMIT 1
             """, (rs, rowNum) -> new PreviousSnapshot(rs.getLong("id"),
                 parseIds(rs.getString("candidate_snapshot")))).stream().findFirst().orElse(null);
-
         Set<Long> added = new LinkedHashSet<>(current);
         Set<Long> removed = new LinkedHashSet<>();
         if (previous != null) {
@@ -58,8 +80,13 @@ public class BackupRetentionEvaluationService {
             removed.addAll(previous.candidateIds());
             removed.removeAll(current);
         }
-
-        String reasonJson = writeJson(plan.reasonBreakdown());
+        List<BackupRetentionService.RetentionReasonCount> reasonList = reasons.entrySet().stream()
+                .map(e -> new BackupRetentionService.RetentionReasonCount(e.getKey(), e.getValue()[0], e.getValue()[1]))
+                .toList();
+        int minimumAge = policy.rules().stream().mapToInt(BackupRetentionPolicyService.PolicyRule::minimumAgeDays).min().orElseThrow();
+        int retainLatest = policy.rules().stream().mapToInt(BackupRetentionPolicyService.PolicyRule::retainLatestPerKind).min().orElseThrow();
+        String policyJson = writeJson(policy.rules());
+        String reasonJson = writeJson(reasonList);
         String candidateJson = writeJson(new ArrayList<>(current));
         String addedJson = writeJson(new ArrayList<>(added));
         String removedJson = writeJson(new ArrayList<>(removed));
@@ -68,16 +95,17 @@ public class BackupRetentionEvaluationService {
                 (status, minimum_age_days, retain_latest_per_kind, candidate_page_limit,
                  total_artifacts, database_eligible_candidate_count, database_eligible_bytes,
                  file_verified_candidate_count, reason_breakdown, candidate_snapshot,
-                 added_candidate_ids, removed_candidate_ids)
-            VALUES ('SUCCEEDED', ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb)
+                 added_candidate_ids, removed_candidate_ids, policy_version, policy_snapshot)
+            VALUES ('SUCCEEDED', ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?::jsonb)
             RETURNING id, status, minimum_age_days, retain_latest_per_kind, candidate_page_limit,
                       total_artifacts, database_eligible_candidate_count, database_eligible_bytes,
                       file_verified_candidate_count, reason_breakdown::text,
                       candidate_snapshot::text, added_candidate_ids::text, removed_candidate_ids::text,
-                      error_code, evaluated_at
-            """, this::mapRun, MINIMUM_AGE_DAYS, RETAIN_LATEST_PER_KIND, CANDIDATE_PAGE_LIMIT,
-                plan.totalArtifacts(), plan.databaseEligibleCandidateCount(), plan.databaseEligibleBytes(),
-                plan.eligibleCandidateCount(), reasonJson, candidateJson, addedJson, removedJson);
+                      error_code, evaluated_at, policy_version, policy_snapshot::text
+            """, this::mapRun, minimumAge, retainLatest, CANDIDATE_PAGE_LIMIT,
+                totalArtifacts, databaseEligibleCount, databaseEligibleBytes,
+                candidates.stream().filter(BackupRetentionService.RetentionCandidate::eligible).count(),
+                reasonJson, candidateJson, addedJson, removedJson, policy.version(), policyJson);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -87,8 +115,8 @@ public class BackupRetentionEvaluationService {
         jdbc.update("""
             INSERT INTO duno_backup_retention_evaluation
                 (status, minimum_age_days, retain_latest_per_kind, candidate_page_limit, error_code)
-            VALUES ('FAILED', ?, ?, ?, ?)
-            """, MINIMUM_AGE_DAYS, RETAIN_LATEST_PER_KIND, CANDIDATE_PAGE_LIMIT, code);
+            VALUES ('FAILED', 30, 3, 200, ?)
+            """, code);
     }
 
     @Transactional(readOnly = true)
@@ -100,7 +128,7 @@ public class BackupRetentionEvaluationService {
                    total_artifacts, database_eligible_candidate_count, database_eligible_bytes,
                    file_verified_candidate_count, reason_breakdown::text,
                    candidate_snapshot::text, added_candidate_ids::text, removed_candidate_ids::text,
-                   error_code, evaluated_at
+                   error_code, evaluated_at, policy_version, policy_snapshot::text
               FROM duno_backup_retention_evaluation
              ORDER BY evaluated_at DESC, id DESC LIMIT ?
             """, this::mapRun, limit);
@@ -115,7 +143,8 @@ public class BackupRetentionEvaluationService {
                 rs.getLong("file_verified_candidate_count"), rs.getString("reason_breakdown"),
                 rs.getString("candidate_snapshot"), rs.getString("added_candidate_ids"),
                 rs.getString("removed_candidate_ids"), rs.getString("error_code"),
-                measured == null ? null : measured.toInstant());
+                measured == null ? null : measured.toInstant(), rs.getLong("policy_version"),
+                rs.getString("policy_snapshot"));
     }
 
     private Set<Long> parseIds(String json) {
@@ -140,10 +169,9 @@ public class BackupRetentionEvaluationService {
     }
 
     private record PreviousSnapshot(long id, Set<Long> candidateIds) { }
-
     public record EvaluationRun(long id, String status, int minimumAgeDays, int retainLatestPerKind,
             int candidatePageLimit, long totalArtifacts, long databaseEligibleCandidateCount,
             long databaseEligibleBytes, long fileVerifiedCandidateCount, String reasonBreakdownJson,
             String candidateSnapshotJson, String addedCandidateIdsJson, String removedCandidateIdsJson,
-            String errorCode, Instant evaluatedAt) { }
+            String errorCode, Instant evaluatedAt, long policyVersion, String policySnapshotJson) { }
 }
