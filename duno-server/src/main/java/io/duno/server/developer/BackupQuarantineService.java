@@ -108,6 +108,10 @@ public class BackupQuarantineService {
                   JOIN duno_backup_retention_reservation r
                     ON r.backup_artifact_id = a.id AND r.status = 'RESERVED'
                  WHERE a.id = ? AND a.status = 'ATTESTED'
+                   AND COALESCE((SELECT v.status FROM duno_backup_verification v
+                                  WHERE v.backup_artifact_id = a.id ORDER BY v.id DESC LIMIT 1), '') = 'MATCH'
+                   AND COALESCE((SELECT i.status FROM duno_backup_archive_inspection i
+                                  WHERE i.backup_artifact_id = a.id ORDER BY i.id DESC LIMIT 1), '') = 'ARCHIVE_VALID'
                    AND NOT EXISTS (SELECT 1 FROM duno_backup_restore_execution x
                                     WHERE x.backup_artifact_id = a.id)
                  FOR UPDATE OF a, r
