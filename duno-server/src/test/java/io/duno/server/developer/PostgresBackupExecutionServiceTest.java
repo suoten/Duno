@@ -80,6 +80,7 @@ class PostgresBackupExecutionServiceTest {
     "00000003-0000001B-1", java.time.Instant.parse("2026-12-29T00:00:00Z"), """
     {"formatVersion":1,"capturedAt":"2026-12-29T00:00:00Z","migrationVersion":"35","tableRowCounts":{}}
     """));
+  when(jdbc.update(contains("SET progress_stage = ?"), any(), anyLong())).thenReturn(1);
   PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
     root.toString(), executable.toString(), "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofSeconds(10));
