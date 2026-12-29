@@ -38,7 +38,7 @@ final class BackupQuarantineFileStager {
         if (!Files.getFileStore(normalizedSource).equals(Files.getFileStore(staging))) {
             throw new IOException("quarantine staging must be on the same filesystem");
         }
-        Path target = stagedPath(root, executionId);
+        Path target = stagedPath(staging, executionId);
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("staged deletion target already exists");
         }
