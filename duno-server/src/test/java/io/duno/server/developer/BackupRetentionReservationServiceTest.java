@@ -49,10 +49,15 @@ class BackupRetentionReservationServiceTest {
     }
 
     @Test
-    void listingRequiresReadPermissionAndBoundsTheLimit() {
+    void listingRequiresReadPermissionBeforeQuerying() {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         assertThrows(IdentityAccessDeniedException.class, () -> service().list(10));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void listingBoundsTheLimitAfterAuthorization() {
         assertThrows(IllegalArgumentException.class, () -> service().list(201));
         verifyNoInteractions(jdbc);
     }
@@ -63,7 +68,7 @@ class BackupRetentionReservationServiceTest {
         Files.writeString(storageRoot.resolve("backup.dump"), "changed bytes");
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                 new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
-                        "operator", "secret"));
+                        "operator", "secret", java.util.List.of()));
         when(jdbc.queryForObject(eq("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'"),
                 eq(Long.class), eq("operator"))).thenReturn(42L);
         when(jdbc.queryForObject(contains("FROM duno_backup_artifact a"), any(RowMapper.class),
