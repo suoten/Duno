@@ -42,8 +42,10 @@ The heartbeat is an execution-progress signal, not a database liveness guarantee
 
 ## Backup execution reconciliation
 
-Backup workers identify their PostgreSQL sessions with `PGAPPNAME=duno-backup-{executionId}`. A scheduled reconciler checks executions whose heartbeat is older than the configured backup timeout plus a five-minute grace period. It releases a stale RUNNING row only when neither that execution's `pg_dump` session nor an exported-snapshot transaction is visible in `pg_stat_activity`. The snapshot-session check is intentionally conservative because snapshot capture currently uses a shared application name.
+Backup workers identify both their `pg_dump` process and exported-snapshot transaction with the execution-scoped application name `duno-backup-{executionId}`. A scheduled reconciler checks executions whose heartbeat is older than the configured backup timeout plus a five-minute grace period. It releases a stale RUNNING row only when neither that execution's `pg_dump` session nor its exported-snapshot transaction is visible in `pg_stat_activity`. For compatibility with workers started before execution-scoped snapshot names were introduced, the reconciler also treats the legacy `duno-backup-snapshot` application name as active.
 
 If PostgreSQL activity cannot be inspected, reconciliation fails closed and leaves the execution row RUNNING. The scheduler retries on its next interval. Operators can tune the schedule with `DUNO_BACKUP_RECONCILIATION_INTERVAL_MS` and `DUNO_BACKUP_RECONCILIATION_INITIAL_DELAY_MS`; these settings do not change the stale timeout or grace period.
+
+The snapshot connection receives its execution-scoped name using a validated PostgreSQL application-name value; callers cannot inject SQL through this setting. Activity inspection uses the application's configured JDBC connection, so it does not introduce a second credential path. Reconciliation tests cover active connections, confirmed absence, and database-inspection failures.
 
 The process is also forcibly terminated from the execution method's `finally` path if a stage update or another operation fails after `pg_dump` has started. This prevents an in-process worker from leaving an untracked child process behind.
