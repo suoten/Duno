@@ -28,10 +28,13 @@ class BackupQuarantineStagedFileCleanerTest {
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(102L))).thenReturn(false);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(103L))).thenReturn(false);
 
-        int deleted = new BackupQuarantineStagedFileCleaner(jdbc, root.toString())
-                .cleanupCommittedStagedFiles();
+        BackupQuarantineStagedFileCleaner.CleanupResult result =
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString()).cleanupCommittedStagedFiles();
 
-        assertEquals(1, deleted);
+        assertEquals(4, result.scanned());
+        assertEquals(1, result.deleted());
+        assertEquals(3, result.preserved());
+        assertEquals(0, result.failures());
         assertFalse(Files.exists(committed));
         assertTrue(Files.exists(failed));
         assertTrue(Files.exists(unknown));
@@ -51,8 +54,12 @@ class BackupQuarantineStagedFileCleanerTest {
         }
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
 
-        assertEquals(0, new BackupQuarantineStagedFileCleaner(jdbc, root.toString())
-                .cleanupCommittedStagedFiles());
+        BackupQuarantineStagedFileCleaner.CleanupResult result =
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString()).cleanupCommittedStagedFiles();
+        assertEquals(1, result.scanned());
+        assertEquals(0, result.deleted());
+        assertEquals(1, result.preserved());
+        assertEquals(0, result.failures());
 
         assertTrue(Files.isSymbolicLink(link));
         assertEquals("protected", Files.readString(external));
