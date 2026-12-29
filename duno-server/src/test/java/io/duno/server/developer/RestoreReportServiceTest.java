@@ -38,7 +38,7 @@ class RestoreReportServiceTest {
                 """);
         var diagnosis = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED", checks);
         assertEquals("BACKUP_SNAPSHOT_MISMATCH", diagnosis.category());
-        assertTrue(diagnosis.recommendedAction().contains("可信"));
+        assertTrue(diagnosis.recommendedAction().contains("隔离恢复"));
         assertFalse(diagnosis.recommendedAction().contains("password"));
     }
 
