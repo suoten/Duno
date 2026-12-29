@@ -255,3 +255,26 @@ storage-monitor sampling failures, and failed retention evaluations. Alert summa
 are fixed safe messages; exception messages, filesystem paths, credentials, and
 backup contents are not persisted. This is an auditable in-product event history,
 not an email, SMS, or external paging integration.
+
+
+## Versioned per-kind backup retention policy
+
+The initial policy is version 1: FULL keeps at least 3 newest artifacts and requires
+30 days of age; INCREMENTAL keeps 5 and requires 14 days; SNAPSHOT keeps 10 and
+requires 7 days. These are initial operational defaults and should be reviewed
+against the deployment's recovery objectives.
+
+Read the active policy at
+`GET /api/v1/developer/backup-artifacts/retention-policy`. Creating a policy
+version requires developer model-manage permission and a reason:
+`POST /api/v1/developer/backup-artifacts/retention-policy/versions`.
+The request must contain exactly one bounded rule for each of FULL, INCREMENTAL,
+and SNAPSHOT. Versions and rules are append-only; changes create a new version
+rather than editing prior policy.
+
+Each scheduled retention evaluation uses the active rule independently for each
+backup kind and persists both the policy version and the exact JSON policy snapshot.
+The candidate review page is bounded to 200 total entries per run. Policy updates
+affect subsequent evaluations only; existing reservations retain their recorded
+minimum-age and keep-count values and still pass the database-side eligibility
+guards.

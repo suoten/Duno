@@ -11,6 +11,7 @@ import io.duno.server.developer.RestoreReportService;
 import io.duno.server.developer.BackupRetentionService;
 import io.duno.server.developer.BackupRetentionEvaluationService;
 import io.duno.server.developer.BackupOperationalAlertService;
+import io.duno.server.developer.BackupRetentionPolicyService;
 import io.duno.server.developer.BackupRetentionReservationService;
 import io.duno.server.developer.BackupQuarantineService;
 import io.duno.server.developer.BackupQuarantineDeletionApprovalService;
@@ -47,6 +48,7 @@ public class BackupArtifactController {
     private final BackupStorageCapacityService storageCapacity;
     private final BackupRetentionEvaluationService retentionEvaluations;
     private final BackupOperationalAlertService operationalAlerts;
+    private final BackupRetentionPolicyService retentionPolicies;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
                                     BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
@@ -58,7 +60,8 @@ public class BackupArtifactController {
                                     BackupQuarantineDeletionExecutionService deletionExecutions,
                                     BackupStorageCapacityService storageCapacity,
                                     BackupRetentionEvaluationService retentionEvaluations,
-                                    BackupOperationalAlertService operationalAlerts) {
+                                    BackupOperationalAlertService operationalAlerts,
+                                    BackupRetentionPolicyService retentionPolicies) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
@@ -74,6 +77,7 @@ public class BackupArtifactController {
         this.storageCapacity = storageCapacity;
         this.retentionEvaluations = retentionEvaluations;
         this.operationalAlerts = operationalAlerts;
+        this.retentionPolicies = retentionPolicies;
     }
 
     @GetMapping
@@ -104,6 +108,17 @@ public class BackupArtifactController {
     public ApiResponse<List<BackupOperationalAlertService.Alert>> operationalAlerts(
             @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
         return ApiResponse.ok(operationalAlerts.history(limit), traceId(request));
+    }
+
+    @GetMapping("/retention-policy")
+    public ApiResponse<BackupRetentionPolicyService.PolicyVersion> retentionPolicy(HttpServletRequest request) {
+        return ApiResponse.ok(retentionPolicies.current(), traceId(request));
+    }
+
+    @PostMapping("/retention-policy/versions")
+    public ApiResponse<BackupRetentionPolicyService.PolicyVersion> createRetentionPolicyVersion(
+            @Valid @RequestBody RetentionPolicyUpdateRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(retentionPolicies.createVersion(body.rules(), body.reason()), traceId(request));
     }
 
     @GetMapping("/retention-evaluations")
@@ -281,6 +296,9 @@ public class BackupArtifactController {
     public record RegisterRequest(@NotBlank @Size(max = 512) String storageReference,
                                   @NotBlank @Size(min = 64, max = 64) String sha256,
                                   @Min(1) long sizeBytes, @NotBlank String backupKind) { }
+    public record RetentionPolicyUpdateRequest(@Valid List<RetentionPolicyService.PolicyRule> rules,
+            @NotBlank @Size(max = 500) String reason) { }
+
     public record RetentionReservationRequest(@Min(1) int minimumAgeDays,
                                               @Min(1) int retainLatestPerKind) { }
     public record AttestRequest(@NotBlank @Size(min = 64, max = 64) String observedSha256,
