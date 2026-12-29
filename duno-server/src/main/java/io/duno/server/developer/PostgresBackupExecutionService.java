@@ -63,6 +63,7 @@ public class PostgresBackupExecutionService {
 
     public ExecutionResult executeFullBackup() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        snapshots.validateForBackupTimeout(timeout);
         if (storageRoot == null || storageRoot.isBlank())
             throw new IllegalStateException("尚未配置 DUNO_BACKUP_LOCAL_STORAGE_ROOT");
         if (maxBytes < 1 || timeout == null || timeout.isZero() || timeout.isNegative())

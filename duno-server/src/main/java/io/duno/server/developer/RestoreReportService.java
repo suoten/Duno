@@ -86,9 +86,10 @@ public class RestoreReportService {
                 rs.getTimestamp("last_heartbeat_at").toInstant(), nullableLong(rs, "duration_ms"),
                 rs.getString("verification_status"), instant(rs.getTimestamp("verification_completed_at")),
                 nullableInteger(rs, "verified_table_count"), rs.getString("verified_migration_version"),
-                rs.getString("verification_detail"), readVerificationChecks(rs),
+                rs.getString("verification_detail"), checks,
                 failureDiagnosis(rs.getString("status"), rs.getString("progress_stage"),
-                        rs.getString("verification_status"), readVerificationChecks(rs))), artifactId, limit);
+                        rs.getString("verification_status"), checks));
+                }, artifactId, limit);
 
         List<OperatorRehearsalEvidence> rehearsals = jdbc.query("""
                 SELECT id, environment_name, reported_result, evidence_reference, notes,

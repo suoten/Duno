@@ -84,6 +84,20 @@ public class PostgresBackupSnapshotService {
         }
     }
 
+    /** Ensures the exported snapshot remains available for the full pg_dump timeout plus cleanup margin. */
+    public void validateForBackupTimeout(Duration backupTimeout) {
+        validateSnapshotMaxIdle();
+        if (backupTimeout == null || backupTimeout.isZero() || backupTimeout.isNegative())
+            throw new IllegalStateException("DUNO_BACKUP_EXECUTION_TIMEOUT must be positive");
+        Duration required;
+        try { required = backupTimeout.plus(Duration.ofMinutes(5)); }
+        catch (ArithmeticException overflow) {
+            throw new IllegalStateException("DUNO_BACKUP_EXECUTION_TIMEOUT is too large", overflow);
+        }
+        if (snapshotMaxIdle.compareTo(required) < 0)
+            throw new IllegalStateException("DUNO_BACKUP_SNAPSHOT_MAX_IDLE must exceed DUNO_BACKUP_EXECUTION_TIMEOUT by at least PT5M");
+    }
+
     private void validateSnapshotMaxIdle() {
         if (snapshotMaxIdle == null || snapshotMaxIdle.compareTo(Duration.ofMinutes(1)) < 0
                 || snapshotMaxIdle.compareTo(Duration.ofHours(24)) > 0)

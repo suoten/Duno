@@ -43,6 +43,23 @@ class RestoreReportServiceTest {
     }
 
     @Test
+    void failureDiagnosisCoversMigrationSchemaConstraintsAndAuditEvidence() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var migration = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
+                mapper.readTree("[{\"name\":\"migration_version\",\"status\":\"FAILED\"}]"));
+        assertEquals("MIGRATION_VERSION_MISMATCH", migration.category());
+        var tables = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
+                mapper.readTree("[{\"name\":\"required_tables\",\"status\":\"FAILED\"}]"));
+        assertEquals("REQUIRED_TABLE_MISSING", tables.category());
+        var foreignKeys = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
+                mapper.readTree("[{\"name\":\"validated_foreign_keys\",\"status\":\"FAILED\"}]"));
+        assertEquals("FOREIGN_KEY_VALIDATION_FAILED", foreignKeys.category());
+        var audit = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
+                mapper.readTree("[{\"name\":\"audit_hash_chain\",\"status\":\"FAILED\"}]"));
+        assertEquals("AUDIT_CHAIN_INTEGRITY_FAILED", audit.category());
+    }
+
+    @Test
     void failureDiagnosisDistinguishesRestoreToolFailuresFromValidationFailures() {
         var restore = RestoreReportService.failureDiagnosis("FAILED", "RESTORING", "NOT_RUN",
                 com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode());
