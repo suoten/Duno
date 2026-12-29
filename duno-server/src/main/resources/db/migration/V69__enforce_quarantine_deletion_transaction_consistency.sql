@@ -22,6 +22,7 @@ BEGIN
         SELECT id INTO target_quarantine_id
           FROM duno_backup_quarantine
          WHERE retention_reservation_id = NEW.id
+           AND status IN ('DELETING', 'DELETE_FAILED', 'DELETED')
          ORDER BY id DESC LIMIT 1;
         IF target_quarantine_id IS NULL THEN
             RETURN NULL;
