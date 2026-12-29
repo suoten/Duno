@@ -79,16 +79,18 @@ public class RestoreReportService {
                   FROM duno_backup_restore_execution
                  WHERE backup_artifact_id = ?
                  ORDER BY id DESC LIMIT ?
-                """, (rs, row) -> new RestoreExecutionEvidence(
-                rs.getLong("id"), rs.getString("status"), rs.getLong("started_by"),
-                rs.getTimestamp("started_at").toInstant(), instant(rs.getTimestamp("completed_at")),
-                rs.getString("target_database"), rs.getString("detail"), rs.getString("progress_stage"),
-                rs.getTimestamp("last_heartbeat_at").toInstant(), nullableLong(rs, "duration_ms"),
-                rs.getString("verification_status"), instant(rs.getTimestamp("verification_completed_at")),
-                nullableInteger(rs, "verified_table_count"), rs.getString("verified_migration_version"),
-                rs.getString("verification_detail"), checks,
-                failureDiagnosis(rs.getString("status"), rs.getString("progress_stage"),
-                        rs.getString("verification_status"), checks));
+                """, (rs, row) -> {
+                    JsonNode checks = readVerificationChecks(rs);
+                    return new RestoreExecutionEvidence(
+                            rs.getLong("id"), rs.getString("status"), rs.getLong("started_by"),
+                            rs.getTimestamp("started_at").toInstant(), instant(rs.getTimestamp("completed_at")),
+                            rs.getString("target_database"), rs.getString("detail"), rs.getString("progress_stage"),
+                            instant(rs.getTimestamp("last_heartbeat_at")), nullableLong(rs, "duration_ms"),
+                            rs.getString("verification_status"), instant(rs.getTimestamp("verification_completed_at")),
+                            nullableInteger(rs, "verified_table_count"), rs.getString("verified_migration_version"),
+                            rs.getString("verification_detail"), checks,
+                            failureDiagnosis(rs.getString("status"), rs.getString("progress_stage"),
+                                    rs.getString("verification_status"), checks));
                 }, artifactId, limit);
 
         List<OperatorRehearsalEvidence> rehearsals = jdbc.query("""
