@@ -90,3 +90,24 @@ The selected policy values are persisted with each reservation and included in t
 The retention reservation workflow now has an explicit reversible quarantine stage. `POST /api/v1/developer/backup-artifacts/{artifactId}/quarantine` moves an eligible local backup into the storage root's `.duno-quarantine` directory. `GET /api/v1/developer/backup-artifacts/quarantines?limit=100` lists lifecycle records, and `POST /api/v1/developer/backup-artifacts/quarantines/{quarantineId}/restore-file` returns the file to its original path.
 
 The workflow persists PENDING before moving bytes, requires a same-filesystem atomic move, verifies SHA-256 and size at the destination, and only then marks QUARANTINED. Interrupted moves can be retried idempotently. File restoration uses RESTORING and can also finish after interruption. PostgreSQL restore execution is blocked while a file is PENDING, QUARANTINED, or RESTORING. Restoring the file releases its retention reservation and records the operator. Manifests, verification evidence, archive inspections, and audit history remain intact. Physical deletion remains unavailable.
+
+
+## Quarantined backup integrity monitoring
+
+Files in `.duno-quarantine/` remain reversible and are never deleted by the integrity monitor.
+The monitor checks at most 100 due records per sweep and recalculates both SHA-256 and file size.
+The default maximum age of a successful check is 24 hours; the scheduler runs every 15 minutes.
+Configure `DUNO_BACKUP_QUARANTINE_INTEGRITY_MAX_AGE`,
+`DUNO_BACKUP_QUARANTINE_INTEGRITY_INTERVAL_MS`, and
+`DUNO_BACKUP_QUARANTINE_INTEGRITY_INITIAL_DELAY_MS` to tune the sweep.
+
+Each quarantine record exposes `integrityStatus`:
+- `NOT_CHECKED`: no integrity check has completed yet.
+- `MATCH`: current file SHA-256 and size match the immutable quarantine manifest.
+- `MISMATCH`: the file is missing, unsafe, or differs from the recorded digest/size.
+- `UNAVAILABLE`: the storage or digest service could not be checked.
+
+Failures are recorded in `integrityError` and generate a
+`BACKUP_QUARANTINE_INTEGRITY_FAILED` security event. A manual check is available at
+`POST /api/v1/developer/backup-artifacts/quarantines/{id}/verify-integrity`.
+The scheduled/manual check is read-only: it never repairs, moves, overwrites, or deletes files.

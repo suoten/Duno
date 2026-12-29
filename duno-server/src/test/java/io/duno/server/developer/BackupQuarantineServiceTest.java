@@ -20,7 +20,7 @@ class BackupQuarantineServiceTest {
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
 
     private BackupQuarantineService service() {
-        return new BackupQuarantineService(jdbc, authorization, root.toString(), transactions);
+        return new BackupQuarantineService(jdbc, authorization, root.toString(), java.time.Duration.ofHours(24), transactions);
     }
 
     @Test
@@ -42,7 +42,7 @@ class BackupQuarantineServiceTest {
     @Test
     void rejectsMissingStorageRootBeforeDatabaseAccess() {
         BackupQuarantineService unconfigured =
-                new BackupQuarantineService(jdbc, authorization, "", transactions);
+                new BackupQuarantineService(jdbc, authorization, "", java.time.Duration.ofHours(24), transactions);
         assertThrows(IllegalStateException.class, () -> unconfigured.quarantine(12));
         verifyNoInteractions(jdbc);
         verifyNoInteractions(transactions);
@@ -55,6 +55,28 @@ class BackupQuarantineServiceTest {
         assertThrows(IdentityAccessDeniedException.class, () -> service().restore(7));
         verifyNoInteractions(jdbc);
         verifyNoInteractions(transactions);
+    }
+
+    @Test
+    void integrityVerificationRequiresManagePermissionBeforeDatabaseAccess() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        assertThrows(IdentityAccessDeniedException.class, () -> service().verifyIntegrity(7));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsInvalidQuarantineIdBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service().verifyIntegrity(0));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void schedulerRejectsInvalidIntegrityAgeWithoutDatabaseAccess() {
+        BackupQuarantineService invalid =
+                new BackupQuarantineService(jdbc, authorization, root.toString(), java.time.Duration.ZERO, transactions);
+        assertThrows(IllegalStateException.class, invalid::verifyStaleQuarantinedFiles);
+        verifyNoInteractions(jdbc);
     }
 
     @Test
