@@ -520,3 +520,12 @@ a repeated reviewed operation can confirm the exact original file already
 exists and complete the audit record without overwriting it. This operation
 restores the file to quarantine; it does not approve deletion or release the
 retention reservation.
+
+
+## Quarantine deletion process-crash verification
+
+The PostgreSQL 16 CI probe exercises the deletion concurrency indexes and advisory lock, then starts a real client session that inserts an uncommitted row and acquires a session-level advisory lock. CI force-kills the client process, terminates the corresponding PostgreSQL backend through an independent connection, and verifies that the lock is released and the uncommitted row is rolled back. This specifically tests database backend termination; killing only the local client while PostgreSQL is executing a multi-statement request is not sufficient to prove transaction rollback.
+
+`BackupQuarantineFileStagerTest` also launches a separate JVM that calls the production `BackupQuarantineFileStager.stage()` implementation and immediately invokes `Runtime.halt()` after the atomic move. The parent test verifies that the original path is absent and the staged file remains readable with its original bytes. This is a hard-process-exit test, not merely a new-object or simulated-restart test.
+
+These tests cover the filesystem move boundary and the database transaction boundary independently. They do not yet simulate a complete Spring service process crash with a live production deletion request and a real mounted backup volume.

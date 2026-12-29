@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -38,6 +39,24 @@ class BackupQuarantineFileStagerTest {
         assertEquals("approved backup content", Files.readString(staged));
     }
 
+    @Test
+    void stagedFileSurvivesHardJvmExitImmediatelyAfterProductionAtomicMove() throws Exception {
+        String content = "survives a hard JVM exit";
+        Path source = root.resolve(".duno-quarantine/backup.dump");
+        Files.writeString(source, content);
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+        Process worker = new ProcessBuilder(java.toString(), "-cp", classpath,
+                BackupQuarantineFileStagerCrashWorker.class.getName(), root.toString(), source.toString(), "93")
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+
+        assertTrue(worker.waitFor(10, TimeUnit.SECONDS), "crash worker must terminate promptly");
+        assertEquals(73, worker.exitValue(), "worker must halt immediately after staging");
+        Path staged = root.resolve(".duno-quarantine-pending/93.pending");
+        assertFalse(Files.exists(source));
+        assertTrue(Files.isRegularFile(staged));
+        assertEquals(content, Files.readString(staged));
+    }
     @Test
     void stagedFileCanBeDiscoveredAfterSimulatedProcessRestart() throws Exception {
         Path source = root.resolve(".duno-quarantine").resolve("backup.dump");

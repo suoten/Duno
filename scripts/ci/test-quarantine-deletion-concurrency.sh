@@ -7,8 +7,6 @@ holder_log="$(mktemp)"
 contender_log="$(mktemp)"
 cleanup() {
   if [ -n "${crash_pid:-}" ]; then kill -9 "$crash_pid" 2>/dev/null || true; wait "$crash_pid" 2>/dev/null || true; fi
-  if [ -n "${file_worker_pid:-}" ]; then kill -9 "$file_worker_pid" 2>/dev/null || true; wait "$file_worker_pid" 2>/dev/null || true; fi
-  if [ -n "${crash_dir:-}" ]; then rm -rf "$crash_dir"; fi
   psql --host "${PGHOST:-localhost}" --username "${PGUSER:-duno}" --dbname "${PGDATABASE:-duno_migration_test}" --set ON_ERROR_STOP=1 --command "DROP TABLE IF EXISTS public.$probe" >/dev/null 2>&1 || true
   rm -f "$holder_log" "$contender_log"
 }
@@ -117,37 +115,4 @@ done
 test "$rolled_back" = "0"
 echo "Crash injection: uncommitted database transaction rolled back"
 
-# Kill a separate worker immediately after its same-filesystem atomic move.
-# The staged file must survive process death and remain discoverable.
-crash_dir="$(mktemp -d)"
-crash_source="$crash_dir/.duno-quarantine/backup.dump"
-crash_staged="$crash_dir/.duno-quarantine-pending/9002.pending"
-crash_ready="$crash_dir/move-ready"
-mkdir -p "$(dirname "$crash_source")" "$(dirname "$crash_staged")"
-printf 'survives abrupt worker termination' >"$crash_source"
-bash -c 'mv -- "$1" "$2"; : >"$3"; exec sleep 60' _ "$crash_source" "$crash_staged" "$crash_ready" &
-file_worker_pid=$!
-for _ in $(seq 1 100); do
-  [ -f "$crash_ready" ] && break
-  if ! kill -0 "$file_worker_pid" 2>/dev/null; then
-    echo "File staging worker exited before publishing its move marker" >&2
-    exit 1
-  fi
-  sleep 0.1
-done
-test -f "$crash_ready"
-echo "Crash injection: terminating staged-file worker pid=$file_worker_pid"
-ps -o pid,ppid,comm,args -p "$file_worker_pid" || true
-kill -9 "$file_worker_pid"
-wait "$file_worker_pid" 2>/dev/null || true
-echo "Crash injection: staged-file worker process reaped"
-file_worker_pid=""
-test ! -e "$crash_source"
-test -f "$crash_staged"
-test "$(cat "$crash_staged")" = "survives abrupt worker termination"
-echo "Crash injection: staged file survived process termination"
-mv -- "$crash_staged" "$crash_source"
-test "$(cat "$crash_source")" = "survives abrupt worker termination"
-rm -rf "$crash_dir"
-
-echo "PostgreSQL process-crash rollback, advisory-lock release, and staged-file survival passed."
+echo "PostgreSQL backend-crash rollback and advisory-lock release passed."
