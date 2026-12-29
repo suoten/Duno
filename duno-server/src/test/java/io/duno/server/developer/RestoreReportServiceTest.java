@@ -29,4 +29,28 @@ class RestoreReportServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.report(1, 51));
         verifyNoInteractions(jdbc);
     }
+
+    @Test
+    void failureDiagnosisUsesStructuredVerificationEvidenceAndSafeActions() throws Exception {
+        var checks = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+                [{"name":"business_snapshot_table_comparison","status":"FAILED",
+                  "detail":"content hash mismatch"}]
+                """);
+        var diagnosis = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED", checks);
+        assertEquals("BACKUP_SNAPSHOT_MISMATCH", diagnosis.category());
+        assertTrue(diagnosis.recommendedAction().contains("可信"));
+        assertFalse(diagnosis.recommendedAction().contains("password"));
+    }
+
+    @Test
+    void failureDiagnosisDistinguishesRestoreToolFailuresFromValidationFailures() {
+        var restore = RestoreReportService.failureDiagnosis("FAILED", "RESTORING", "NOT_RUN",
+                com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode());
+        assertEquals("PG_RESTORE_FAILED", restore.category());
+        assertTrue(restore.recommendedAction().contains("磁盘空间"));
+
+        var success = RestoreReportService.failureDiagnosis("SUCCEEDED", "COMPLETED", "PASSED",
+                com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode());
+        assertNull(success);
+    }
 }
