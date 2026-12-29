@@ -15,6 +15,22 @@ class BackupQuarantineDeletionReviewServiceTest {
     }
 
     @Test
+    void acceptsReviewedRestoreOfAnInterruptedStagedFile() {
+        assertDoesNotThrow(() -> BackupQuarantineDeletionReviewService.validateDecision(
+                "RESTORE_STAGED", "Restore exact staged file to its quarantine path"));
+    }
+
+    @Test
+    void stagedEvidenceCanBeFilteredAndIsNotRetryEligible() {
+        assertEquals("STAGED_MATCH",
+                BackupQuarantineDeletionReviewService.validateAssessmentFilter("staged_match"));
+        assertFalse(BackupQuarantineDeletionReviewService.isRetryEligible(
+                "EXECUTION_INTERRUPTED", "STAGED_MATCH"));
+        assertTrue(BackupQuarantineDeletionReviewService.recommendedAction(
+                "EXECUTION_INTERRUPTED", "STAGED_MATCH").contains("RESTORE_STAGED"));
+    }
+
+    @Test
     void reviewReasonMustBePresentAndBounded() {
         assertThrows(IllegalArgumentException.class, () ->
                 BackupQuarantineDeletionReviewService.validateDecision("ESCALATED", " "));

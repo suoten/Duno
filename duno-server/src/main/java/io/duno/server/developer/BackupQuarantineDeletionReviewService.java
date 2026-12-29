@@ -45,6 +45,10 @@ public class BackupQuarantineDeletionReviewService {
         String decision = disposition == null ? "" : disposition.trim().toUpperCase(Locale.ROOT);
         String note = reason == null ? "" : reason.trim();
         validateDecision(decision, note);
+        // Share the execution lock with the deletion worker so a reviewed restore cannot race a delete.
+        jdbc.queryForObject("""
+            SELECT pg_advisory_xact_lock((1146441807::bigint << 32) | (?::bigint & 4294967295))
+            """, Object.class, executionId);
         long actor = actorId();
         ReviewTarget target;
         try {

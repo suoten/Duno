@@ -63,7 +63,7 @@ final class BackupQuarantineFileStager {
                 || !quarantine.toRealPath().equals(quarantine)) {
             throw new IOException("quarantine directory is missing or unsafe");
         }
-        if (relativePath == null || relativePath.indexOf('\\\\') >= 0) {
+        if (relativePath == null || relativePath.indexOf('\\') >= 0) {
             throw new IOException("quarantine restore path is unsafe");
         }
         Path relative = Path.of(relativePath);
