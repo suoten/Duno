@@ -17,6 +17,12 @@ The restore report includes a structured `failureDiagnosis` for failed execution
 
 The diagnosis intentionally contains safe operational guidance, not raw SQL, database credentials, row contents, or process stderr. It is guidance, not an automatic repair.
 
+## Backup and snapshot timeout relationship
+
+Before a full backup starts, Duno requires `DUNO_BACKUP_SNAPSHOT_MAX_IDLE` to be at least five minutes longer than `DUNO_BACKUP_EXECUTION_TIMEOUT`. The extra margin allows the exported snapshot transaction to remain available through process shutdown and cleanup. Equality at the five-minute margin is accepted; a shorter value fails before a backup execution record or database connection is created.
+
+The snapshot idle setting remains bounded to PT1M–PT24H. With the default `PT2H5M`, the configured backup execution timeout must therefore be no longer than two hours. If the backup timeout is increased, raise the snapshot idle setting accordingly without exceeding the 24-hour safety bound.
+
 ## Exported snapshot transaction lifetime
 
 A full backup holds the exported PostgreSQL snapshot transaction open while `pg_dump --snapshot` consumes it. This preserves one consistent data view, but long-lived transactions can delay vacuum cleanup.

@@ -69,4 +69,45 @@ class PostgresBackupSnapshotServiceTest {
         assertThrows(IllegalStateException.class, service::capture);
         verifyNoInteractions(dataSource, digests);
     }
+    @Test
+    void acceptsSnapshotIdleTimeoutExactlyAtExecutionTimeoutPlusFiveMinuteMargin() throws Exception {
+        var service = snapshotServiceWithIdleTimeout(java.time.Duration.ofMinutes(24));
+        assertDoesNotThrow(() -> service.validateForBackupTimeout(java.time.Duration.ofMinutes(19)));
+    }
+
+    @Test
+    void rejectsSnapshotIdleTimeoutOneSecondBelowRequiredMargin() throws Exception {
+        var service = snapshotServiceWithIdleTimeout(java.time.Duration.ofMinutes(23).plusSeconds(59));
+        var error = assertThrows(IllegalStateException.class,
+                () -> service.validateForBackupTimeout(java.time.Duration.ofMinutes(19)));
+        assertTrue(error.getMessage().contains("at least PT5M"));
+    }
+
+    @Test
+    void rejectsNullZeroAndNegativeBackupExecutionTimeouts() throws Exception {
+        var service = snapshotServiceWithIdleTimeout(java.time.Duration.ofHours(1));
+        assertThrows(IllegalStateException.class, () -> service.validateForBackupTimeout(null));
+        assertThrows(IllegalStateException.class,
+                () -> service.validateForBackupTimeout(java.time.Duration.ZERO));
+        assertThrows(IllegalStateException.class,
+                () -> service.validateForBackupTimeout(java.time.Duration.ofSeconds(-1)));
+    }
+
+    @Test
+    void rejectsBackupExecutionTimeoutWhenAddingSafetyMarginOverflows() throws Exception {
+        var service = snapshotServiceWithIdleTimeout(java.time.Duration.ofHours(24));
+        assertThrows(IllegalStateException.class,
+                () -> service.validateForBackupTimeout(java.time.Duration.ofSeconds(Long.MAX_VALUE)));
+    }
+
+    private static PostgresBackupSnapshotService snapshotServiceWithIdleTimeout(java.time.Duration idle)
+            throws Exception {
+        var service = new PostgresBackupSnapshotService(mock(DataSource.class),
+                mock(PostgresTableDigestService.class));
+        var field = PostgresBackupSnapshotService.class.getDeclaredField("snapshotMaxIdle");
+        field.setAccessible(true);
+        field.set(service, idle);
+        return service;
+    }
+
 }
