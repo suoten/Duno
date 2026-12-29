@@ -67,10 +67,7 @@ BEGIN
         END IF;
     ELSIF latest_execution_status = 'SUCCEEDED' THEN
         IF quarantine_status <> 'DELETED' OR reservation_status <> 'RELEASED'
-           OR request_status <> 'EXECUTED' OR executed_execution_id IS DISTINCT FROM latest_execution_id
-           OR latest_request_id IS DISTINCT FROM (
-               SELECT id FROM duno_backup_quarantine_deletion_execution WHERE id = latest_execution_id
-           ) THEN
+           OR request_status <> 'EXECUTED' OR executed_execution_id IS DISTINCT FROM latest_execution_id THEN
             RAISE EXCEPTION 'SUCCEEDED deletion requires DELETED quarantine, RELEASED reservation and matching EXECUTED request'
                 USING ERRCODE = '23514';
         END IF;
