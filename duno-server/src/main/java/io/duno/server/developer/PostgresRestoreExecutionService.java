@@ -121,7 +121,8 @@ public class PostgresRestoreExecutionService {
             }
             if(!process.isAlive() && process.exitValue()==0 && Files.size(errorLog)<=maxLogBytes) {
                 updateProgress(executionId, "VERIFYING");
-                verification = restoreValidation.verify(restoreApplicationName(executionId));
+                verification = restoreValidation.verify(restoreApplicationName(executionId),
+                    artifact.businessSnapshotJson);
                 if ("PASSED".equals(verification.status())) {
                     status="SUCCEEDED"; detail="pg_restore 已完成；恢复后数据库结构与完整性验证通过";
                 } else {
@@ -303,13 +304,15 @@ public class PostgresRestoreExecutionService {
 
     private Artifact loadEligibleArtifact(long id) {
         try { return jdbc.queryForObject("""
-            SELECT a.storage_reference, a.sha256, a.size_bytes FROM duno_backup_artifact a
+            SELECT a.storage_reference, a.sha256, a.size_bytes, a.business_snapshot::text AS business_snapshot
+              FROM duno_backup_artifact a
              WHERE a.id=? AND a.status='ATTESTED' AND a.backup_kind='FULL'
                AND EXISTS (SELECT 1 FROM duno_backup_verification v WHERE v.backup_artifact_id=a.id AND v.status='MATCH'
                     AND v.id=(SELECT max(v2.id) FROM duno_backup_verification v2 WHERE v2.backup_artifact_id=a.id))
                AND EXISTS (SELECT 1 FROM duno_backup_archive_inspection i WHERE i.backup_artifact_id=a.id
                     AND i.status='ARCHIVE_VALID' AND i.id=(SELECT max(i2.id) FROM duno_backup_archive_inspection i2 WHERE i2.backup_artifact_id=a.id))
-            """, (rs,n)->new Artifact(rs.getString("storage_reference"),rs.getString("sha256"),rs.getLong("size_bytes")), id);
+            """, (rs,n)->new Artifact(rs.getString("storage_reference"),rs.getString("sha256"),
+                    rs.getLong("size_bytes"), rs.getString("business_snapshot")), id);
         } catch(EmptyResultDataAccessException missing) {
             throw new IllegalStateException("恢复前置条件未满足：需要已见证的 FULL 备份、最新平台文件校验 MATCH 和最新归档检查 ARCHIVE_VALID");
         }
@@ -342,7 +345,7 @@ public class PostgresRestoreExecutionService {
     }
     private static void terminate(Process p) { p.descendants().forEach(ProcessHandle::destroyForcibly); p.destroyForcibly(); try{p.waitFor(5,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();} }
     private static void deleteQuietly(Path p) { if(p!=null) try{Files.deleteIfExists(p);}catch(IOException ignored){} }
-    private record Artifact(String reference,String sha256,long sizeBytes) {}
+    private record Artifact(String reference,String sha256,long sizeBytes,String businessSnapshotJson) {}
     public record RestoreResult(long executionId,long backupArtifactId,String status,String targetDatabase,Instant completedAt,String detail,
             String verificationStatus,int verifiedTableCount,String verifiedMigrationVersion,String verificationDetail,
             String progressStage, long durationMs) {}

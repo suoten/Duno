@@ -17,6 +17,7 @@ class PostgresBackupExecutionServiceTest {
  @TempDir Path root;
  JdbcTemplate jdbc = mock(JdbcTemplate.class);
  BackupArtifactService artifacts = mock(BackupArtifactService.class);
+ PostgresBackupSnapshotService snapshots = mock(PostgresBackupSnapshotService.class);
  PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
  @AfterEach void clearContext() { SecurityContextHolder.clearContext(); }
  @Test void executesPgDumpAndRegistersItsDigest() throws Exception {
@@ -29,14 +30,17 @@ class PostgresBackupExecutionServiceTest {
   when(jdbc.queryForObject(contains("INSERT INTO duno_backup_execution"), eq(Long.class), eq(7L))).thenReturn(11L);
   BackupArtifactService.BackupArtifact artifact = new BackupArtifactService.BackupArtifact(
     3, "local://backup.dump", "x", 12, "FULL", "REGISTERED", 7, java.time.Instant.EPOCH, null, null, null, null);
-  when(artifacts.register(anyString(), anyString(), anyLong(), eq("FULL"))).thenReturn(artifact);
-  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, authorization,
+  when(snapshots.capture()).thenReturn(new PostgresBackupSnapshotService.SnapshotSession(null,
+    "00000003-0000001B-1", "{\\"formatVersion\\":1,\\"capturedAt\\":\\"2026-12-29T00:00:00Z\\",\\"migrationVersion\\":\\"35\\",\\"tableRowCounts\\":{}}"));
+  when(artifacts.register(anyString(), anyString(), anyLong(), eq("FULL"), anyString())).thenReturn(artifact);
+  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
     root.toString(), executable.toString(), "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofSeconds(10));
   var result = service.executeFullBackup();
   assertEquals(11L, result.executionId());
   assertEquals("SUCCEEDED", result.status());
-  verify(artifacts).register(startsWith("local://"), eq("7da5f6510209e68f452c3a50841c854fdc8e2c945287d03fa0fd1e602c35d7d5"), anyLong(), eq("FULL"));
+  verify(artifacts).register(startsWith("local://"), eq("7da5f6510209e68f452c3a50841c854fdc8e2c945287d03fa0fd1e602c35d7d5"),
+    anyLong(), eq("FULL"), anyString());
   verify(jdbc).update(contains("SET status = 'SUCCEEDED'"), eq(3L), eq(11L));
   try (var files = Files.list(root)) { assertEquals(2, files.count()); }
  }
@@ -48,7 +52,9 @@ class PostgresBackupExecutionServiceTest {
   SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("operator", "n/a", java.util.List.of()));
   when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator"))).thenReturn(7L);
   when(jdbc.queryForObject(contains("INSERT INTO duno_backup_execution"), eq(Long.class), eq(7L))).thenReturn(12L);
-  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, authorization,
+  when(snapshots.capture()).thenReturn(new PostgresBackupSnapshotService.SnapshotSession(null,
+    "00000003-0000001B-1", "{\\"formatVersion\\":1,\\"capturedAt\\":\\"2026-12-29T00:00:00Z\\",\\"migrationVersion\\":\\"35\\",\\"tableRowCounts\\":{}}"));
+  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
     root.toString(), executable.toString(), "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofSeconds(10));
   assertThrows(IllegalStateException.class, service::executeFullBackup);

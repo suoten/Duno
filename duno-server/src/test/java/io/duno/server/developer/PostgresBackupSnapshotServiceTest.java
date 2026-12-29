@@ -1,0 +1,49 @@
+package io.duno.server.developer;
+
+import org.junit.jupiter.api.Test;
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class PostgresBackupSnapshotServiceTest {
+    @Test
+    void exportsSnapshotAndCapturesRequiredTableCountsWithoutClosingUntilDumpCompletes() throws Exception {
+        DataSource dataSource = mock(DataSource.class);
+        Connection connection = mock(Connection.class);
+        Statement statement = mock(Statement.class);
+        ResultSet snapshotRows = mock(ResultSet.class);
+        ResultSet countRows = mock(ResultSet.class);
+        when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.createStatement()).thenReturn(statement);
+        when(statement.executeQuery(anyString())).thenAnswer(call ->
+                call.getArgument(0, String.class).contains("pg_export_snapshot") ? snapshotRows : countRows);
+        when(snapshotRows.next()).thenReturn(true);
+        when(snapshotRows.getString(1)).thenReturn("00000003-0000001B-1");
+        when(snapshotRows.getTimestamp(2)).thenReturn(Timestamp.from(Instant.parse("2026-12-29T00:00:00Z")));
+        when(snapshotRows.getString(3)).thenReturn("35");
+        when(countRows.next()).thenReturn(true);
+        when(countRows.getLong(1)).thenReturn(4L);
+
+        var session = new PostgresBackupSnapshotService(dataSource).capture();
+        assertEquals("00000003-0000001B-1", session.snapshotId());
+        assertTrue(session.manifestJson().contains("\"migrationVersion\":\"35\""));
+        assertTrue(session.manifestJson().contains("\"duno_user\":4"));
+        assertTrue(session.manifestJson().contains("\"duno_restore_rehearsal\":4"));
+        verify(connection).setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+        verify(connection).setReadOnly(true);
+        verify(connection).setAutoCommit(false);
+        verify(connection, never()).close();
+
+        session.close();
+        verify(connection).rollback();
+        verify(connection).close();
+        verify(statement, times(PostgresRestoreValidationService.REQUIRED_TABLES.size() + 1))
+                .executeQuery(anyString());
+    }
+}

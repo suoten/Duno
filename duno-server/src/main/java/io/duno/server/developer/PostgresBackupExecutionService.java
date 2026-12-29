@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 public class PostgresBackupExecutionService {
     private final JdbcTemplate jdbc;
     private final BackupArtifactService artifacts;
+    private final PostgresBackupSnapshotService snapshots;
     private final PermissionAuthorizationService authorization;
     private final String storageRoot;
     private final String pgDumpPath;
@@ -38,7 +39,7 @@ public class PostgresBackupExecutionService {
     private final Duration timeout;
 
     public PostgresBackupExecutionService(JdbcTemplate jdbc, BackupArtifactService artifacts,
-            PermissionAuthorizationService authorization,
+            PostgresBackupSnapshotService snapshots, PermissionAuthorizationService authorization,
             @Value("${duno.backup.local-storage-root:}") String storageRoot,
             @Value("${duno.backup.pg-dump-path:pg_dump}") String pgDumpPath,
             @Value("${spring.datasource.url}") String databaseUrl,
@@ -48,6 +49,7 @@ public class PostgresBackupExecutionService {
             @Value("${duno.backup.execution-timeout:PT2H}") Duration timeout) {
         this.jdbc = jdbc;
         this.artifacts = artifacts;
+        this.snapshots = snapshots;
         this.authorization = authorization;
         this.storageRoot = storageRoot;
         this.pgDumpPath = pgDumpPath;
@@ -72,6 +74,7 @@ public class PostgresBackupExecutionService {
         Path temporary = null;
         Path errorLog = null;
         Path stored = null;
+        PostgresBackupSnapshotService.SnapshotSession snapshotSession = null;
         boolean artifactRegistered = false;
         try {
             Path root = Path.of(storageRoot).toRealPath();
@@ -79,10 +82,12 @@ public class PostgresBackupExecutionService {
             temporary = Files.createTempFile(root, ".duno-pg-dump-", ".part");
             errorLog = Files.createTempFile(root, ".duno-pg-dump-", ".stderr");
             URI database = parseDatabaseUri(databaseUrl);
+            snapshotSession = snapshots.capture();
             var command = new java.util.ArrayList<String>();
             command.add(pgDumpPath);
             command.add("--no-password");
             command.add("--format=custom");
+            command.add("--snapshot=" + snapshotSession.snapshotId());
             command.add("--no-owner");
             command.add("--no-privileges");
             command.add("--file=" + temporary);
@@ -126,7 +131,8 @@ public class PostgresBackupExecutionService {
                 throw new IllegalStateException("备份存储不支持原子文件提交", unsupported);
             }
             BackupArtifactService.BackupArtifact artifact = artifacts.register(
-                    "local://" + filename, digest.sha256(), digest.sizeBytes(), "FULL");
+                    "local://" + filename, digest.sha256(), digest.sizeBytes(), "FULL",
+                    snapshotSession.manifestJson());
             artifactRegistered = true;
             jdbc.update("""
                     UPDATE duno_backup_execution SET status = 'SUCCEEDED', backup_artifact_id = ?,
@@ -147,6 +153,9 @@ public class PostgresBackupExecutionService {
         } finally {
             deleteQuietly(temporary);
             deleteQuietly(errorLog);
+            if (snapshotSession != null) {
+                try { snapshotSession.close(); } catch (java.sql.SQLException ignored) { }
+            }
             if (stored != null && !artifactRegistered) deleteQuietly(stored);
         }
     }

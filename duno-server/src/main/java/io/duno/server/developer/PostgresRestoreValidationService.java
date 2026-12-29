@@ -1,5 +1,8 @@
 package io.duno.server.developer;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -11,6 +14,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 
 /**
@@ -41,6 +45,7 @@ public class PostgresRestoreValidationService {
 
     record IntegrityCheck(String name, String sql) { }
 
+    private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate applicationJdbc;
     private final String targetUrl;
     private final String targetUsername;
@@ -57,6 +62,10 @@ public class PostgresRestoreValidationService {
     }
 
     public VerificationResult verify(String applicationName) {
+        return verify(applicationName, null);
+    }
+
+    public VerificationResult verify(String applicationName, String businessSnapshotJson) {
         try {
             String expectedVersion = applicationJdbc.queryForObject("""
                     SELECT version FROM flyway_schema_history
@@ -138,15 +147,57 @@ public class PostgresRestoreValidationService {
                             + " 条安全审计哈希链完整性异常", checksJson(checks));
                 }
                 List<String> counts = new ArrayList<>();
+                Map<String, Long> restoredCounts = new java.util.LinkedHashMap<>();
                 for (String table : REQUIRED_TABLES) {
-                    counts.add(table + "=" + scalarLong(connection, "SELECT count(*) FROM public.\"" + table + "\""));
+                    long count = scalarLong(connection, "SELECT count(*) FROM public.\"" + table + "\"");
+                    restoredCounts.put(table, count);
+                    counts.add(table + "=" + count);
                 }
                 checks.add(check("required_table_row_counts", true, REQUIRED_TABLES.size(), String.join(", ", counts)));
+                if (businessSnapshotJson == null || businessSnapshotJson.isBlank()) {
+                    checks.add(checkStatus("business_snapshot_comparison", "NOT_AVAILABLE", "none",
+                            "该备份未携带由同一 PostgreSQL 快照生成的业务基线；行数仅作诊断"));
+                } else {
+                    JsonNode baseline = JSON.readTree(businessSnapshotJson);
+                    JsonNode baselineCounts = baseline.path("tableRowCounts");
+                    boolean baselineVersionMatches = expectedVersion.equals(baseline.path("migrationVersion").asText());
+                    if (baseline.path("formatVersion").asInt(-1) != 1 || !baselineCounts.isObject()
+                            || !baselineVersionMatches) {
+                        checks.add(check("business_snapshot_comparison", false, "invalid",
+                                "备份业务基线格式无效，或其迁移版本与当前应用不一致"));
+                        return VerificationResult.failed("备份业务基线格式无效，或其迁移版本与当前应用不一致",
+                                checksJson(checks));
+                    }
+                    List<String> differences = new ArrayList<>();
+                    for (String table : REQUIRED_TABLES) {
+                        JsonNode expected = baselineCounts.get(table);
+                        if (expected == null || !expected.canConvertToLong()) {
+                            differences.add(table + "=missing_baseline");
+                            checks.add(check("business_snapshot_" + table, false, "missing",
+                                    "备份快照未记录该表的基线数量"));
+                            continue;
+                        }
+                        long expectedCount = expected.asLong();
+                        long actualCount = restoredCounts.get(table);
+                        boolean matches = expectedCount == actualCount;
+                        checks.add(check("business_snapshot_" + table, matches, actualCount,
+                                "backupSnapshot=" + expectedCount));
+                        if (!matches) differences.add(table + "=" + expectedCount + "->" + actualCount);
+                    }
+                    if (!differences.isEmpty()) {
+                        checks.add(check("business_snapshot_comparison", false, differences.size(),
+                                String.join(",", differences)));
+                        return VerificationResult.failed("恢复目标关键表行数与备份快照基线不一致：" + String.join(", ", differences),
+                                checksJson(checks));
+                    }
+                    checks.add(check("business_snapshot_comparison", true, REQUIRED_TABLES.size(),
+                            "所有关键表行数均与 pg_dump 使用的同一导出快照基线一致"));
+                }
                 return new VerificationResult("PASSED", REQUIRED_TABLES.size(), expectedVersion,
-                        "迁移版本、必要表、外键约束、业务关系及安全审计哈希链检查通过；"
+                        "迁移版本、必要表、外键约束、业务关系、安全审计哈希链及可用业务快照比较通过；"
                                 + "业务关系异常=0，审计链异常=0；关键表记录数：" + String.join(", ", counts), checksJson(checks));
             }
-        } catch (SQLException | RuntimeException failure) {
+        } catch (SQLException | RuntimeException | JsonProcessingException failure) {
             return VerificationResult.failed("恢复后数据库验证失败，连接或结构检查未通过", "[]");
         }
     }
@@ -184,9 +235,12 @@ public class PostgresRestoreValidationService {
     }
 
     private static String check(String name, boolean passed, Object observedValue, String detail) {
-        return "{\"name\":\"" + json(name) + "\",\"status\":\"" + (passed ? "PASSED" : "FAILED")
-                + "\",\"observedValue\":\"" + json(String.valueOf(observedValue))
-                + "\",\"detail\":\"" + json(detail) + "\"}";
+        return checkStatus(name, passed ? "PASSED" : "FAILED", observedValue, detail);
+    }
+    private static String checkStatus(String name, String status, Object observedValue, String detail) {
+        return "{\\"name\\":\\"" + json(name) + "\\",\\"status\\":\\"" + json(status)
+                + "\\",\\"observedValue\\":\\"" + json(String.valueOf(observedValue))
+                + "\\",\\"detail\\":\\"" + json(detail) + "\\"}";
     }
     private static String checksJson(List<String> checks) { return "[" + String.join(",", checks) + "]"; }
     private static String json(String value) {

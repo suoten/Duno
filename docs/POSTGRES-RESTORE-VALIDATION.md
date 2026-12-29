@@ -62,3 +62,10 @@ Migration `V35__postgres_restore_check_evidence.sql` adds a JSONB array of per-c
 Each item contains a stable check name, `PASSED` or `FAILED` status, an observed value, and a diagnostic description. Evidence covers the migration version, required-table presence, unvalidated foreign-key count, each named business relationship check, the audit hash chain, and key-table row counts. All business-relationship checks run in the same validation pass, so a failure report can show multiple failing categories rather than stopping at the first one.
 
 This evidence is not a substitute for a pre-backup business-data baseline. The current backup pipeline does not capture a transactionally comparable business snapshot; table row counts remain diagnostic evidence, not proof that source and restored business data are identical.
+
+
+## Same-snapshot business baseline
+
+Native PostgreSQL backups export a repeatable-read database snapshot, count the required Duno business and platform tables inside that snapshot, and pass the exact exported snapshot identifier to `pg_dump --snapshot`. The exported-snapshot transaction remains open until the dump process finishes. The resulting manifest stores only the capture timestamp, Flyway migration version, and table row counts; it does not persist the temporary snapshot identifier or business records.
+
+Migration `V36__postgres_backup_business_snapshot.sql` stores this JSONB baseline immutably on the backup artifact. During isolated restore validation, restored counts are compared table-by-table with the baseline and any mismatch fails validation. Manually uploaded or externally registered artifacts without a same-snapshot baseline remain explicitly marked `NOT_AVAILABLE`; their counts are diagnostic only, not proof of row-level equality.

@@ -34,18 +34,24 @@ public class BackupArtifactService {
 
     @Transactional
     public BackupArtifact register(String reference, String sha256, long sizeBytes, String backupKind) {
+        return register(reference, sha256, sizeBytes, backupKind, null);
+    }
+
+    @Transactional
+    public BackupArtifact register(String reference, String sha256, long sizeBytes, String backupKind,
+                                   String businessSnapshotJson) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         validateManifest(reference, sha256, sizeBytes, backupKind);
         long actor = actorId();
         BackupArtifact artifact = jdbc.queryForObject("""
                 INSERT INTO duno_backup_artifact
-                    (storage_reference, sha256, size_bytes, backup_kind, status, created_by)
-                VALUES (?, lower(?), ?, ?, 'REGISTERED', ?)
+                    (storage_reference, sha256, size_bytes, backup_kind, status, created_by, business_snapshot)
+                VALUES (?, lower(?), ?, ?, 'REGISTERED', ?, ?::jsonb)
                 RETURNING id, storage_reference, sha256, size_bytes, backup_kind, status,
                           created_by, created_at, attested_by, attested_at, observed_sha256,
                           observed_size_bytes
                 """, (rs, rowNum) -> map(rs), reference, sha256, sizeBytes,
-                backupKind.toUpperCase(Locale.ROOT), actor);
+                backupKind.toUpperCase(Locale.ROOT), actor, businessSnapshotJson);
         audit(actor, artifact.id(), "BACKUP_ARTIFACT_REGISTERED");
         return artifact;
     }
