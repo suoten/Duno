@@ -353,6 +353,8 @@ public class PostgresRestoreExecutionService {
                     AND v.id=(SELECT max(v2.id) FROM duno_backup_verification v2 WHERE v2.backup_artifact_id=a.id))
                AND EXISTS (SELECT 1 FROM duno_backup_archive_inspection i WHERE i.backup_artifact_id=a.id
                     AND i.status='ARCHIVE_VALID' AND i.id=(SELECT max(i2.id) FROM duno_backup_archive_inspection i2 WHERE i2.backup_artifact_id=a.id))
+               AND NOT EXISTS (SELECT 1 FROM duno_backup_retention_reservation q
+                    WHERE q.backup_artifact_id=a.id AND q.status='RESERVED')
             """, (rs,n)->new Artifact(rs.getString("storage_reference"),rs.getString("sha256"),
                     rs.getLong("size_bytes"), rs.getString("business_snapshot")), id);
         } catch(EmptyResultDataAccessException missing) {

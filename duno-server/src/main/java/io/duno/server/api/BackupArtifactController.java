@@ -33,11 +33,13 @@ public class BackupArtifactController {
     private final BackupArtifactStorageService storage;
     private final BackupArtifactVerificationService verification;
     private final BackupRetentionService retention;
+    private final BackupRetentionReservationService retentionReservations;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
                                     BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
                                     BackupArchiveInspectionService archiveInspection, PostgresRestoreExecutionService restoreExecution,
-                                    RestoreReportService restoreReports, BackupRetentionService retention) {
+                                    RestoreReportService restoreReports, BackupRetentionService retention,
+                                    BackupRetentionReservationService retentionReservations) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
@@ -46,6 +48,7 @@ public class BackupArtifactController {
         this.restoreExecution = restoreExecution;
         this.restoreReports = restoreReports;
         this.retention = retention;
+        this.retentionReservations = retentionReservations;
     }
 
     @GetMapping

@@ -1,0 +1,183 @@
+package io.duno.server.developer;
+
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.List;
+
+@Service
+public class BackupRetentionReservationService {
+    private final JdbcTemplate jdbc;
+    private final PermissionAuthorizationService authorization;
+    private final String storageRoot;
+
+    public BackupRetentionReservationService(JdbcTemplate jdbc,
+            PermissionAuthorizationService authorization,
+            @Value("${duno.backup.local-storage-root:}") String storageRoot) {
+        this.jdbc = jdbc;
+        this.authorization = authorization;
+        this.storageRoot = storageRoot;
+    }
+
+    @Transactional
+    public Reservation reserve(long artifactId, int minimumAgeDays, int retainLatestPerKind) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (artifactId < 1) throw new IllegalArgumentException("备份记录 ID 无效");
+        validatePolicy(minimumAgeDays, retainLatestPerKind);
+        if (storageRoot == null || storageRoot.isBlank()) {
+            throw new IllegalStateException("尚未配置 DUNO_BACKUP_LOCAL_STORAGE_ROOT");
+        }
+        long actor = actorId();
+        Artifact artifact;
+        try {
+            artifact = jdbc.queryForObject("""
+                SELECT a.storage_reference, a.sha256, a.size_bytes
+                  FROM duno_backup_artifact a
+                 WHERE a.id = ? AND a.status = 'ATTESTED'
+                   AND a.created_at <= CURRENT_TIMESTAMP - (? * INTERVAL '1 day')
+                   AND (SELECT COUNT(*) FROM duno_backup_artifact newer
+                         WHERE newer.backup_kind = a.backup_kind
+                           AND (newer.created_at, newer.id) > (a.created_at, a.id)) >= ?
+                   AND COALESCE((SELECT v.status FROM duno_backup_verification v
+                         WHERE v.backup_artifact_id = a.id ORDER BY v.id DESC LIMIT 1), '') = 'MATCH'
+                   AND COALESCE((SELECT i.status FROM duno_backup_archive_inspection i
+                         WHERE i.backup_artifact_id = a.id ORDER BY i.id DESC LIMIT 1), '') = 'ARCHIVE_VALID'
+                   AND NOT EXISTS (SELECT 1 FROM duno_backup_restore_execution r
+                         WHERE r.backup_artifact_id = a.id)
+                 FOR UPDATE OF a
+                """, (rs, rowNum) -> new Artifact(rs.getString("storage_reference"),
+                    rs.getString("sha256"), rs.getLong("size_bytes")),
+                artifactId, minimumAgeDays, retainLatestPerKind);
+        } catch (EmptyResultDataAccessException ineligible) {
+            throw new IllegalStateException("备份不满足保留策略或缺少最新文件校验、归档检查证据，不能建立清理预留");
+        }
+        verifyCurrentFile(artifact);
+        Reservation saved = jdbc.queryForObject("""
+            INSERT INTO duno_backup_retention_reservation (backup_artifact_id, status, reserved_by)
+            VALUES (?, 'RESERVED', ?)
+            RETURNING id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at
+            """, RESERVATION_MAPPER, artifactId, actor);
+        audit(actor, artifactId, saved.id(), "BACKUP_RETENTION_RESERVED");
+        return saved;
+    }
+
+    @Transactional
+    public Reservation release(long reservationId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (reservationId < 1) throw new IllegalArgumentException("清理预留 ID 无效");
+        long actor = actorId();
+        Reservation current;
+        try {
+            current = jdbc.queryForObject("""
+                SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at
+                  FROM duno_backup_retention_reservation WHERE id = ? FOR UPDATE
+                """, RESERVATION_MAPPER, reservationId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("清理预留记录不存在");
+        }
+        if (!"RESERVED".equals(current.status())) {
+            throw new IllegalStateException("清理预留已经释放，不能重复变更");
+        }
+        int updated = jdbc.update("""
+            UPDATE duno_backup_retention_reservation
+               SET status = 'RELEASED', released_by = ?, released_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND status = 'RESERVED'
+            """, actor, reservationId);
+        if (updated != 1) throw new IllegalStateException("清理预留状态已发生变化，请重新读取");
+        audit(actor, current.artifactId(), reservationId, "BACKUP_RETENTION_RESERVATION_RELEASED");
+        return jdbc.queryForObject("""
+            SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at
+              FROM duno_backup_retention_reservation WHERE id = ?
+            """, RESERVATION_MAPPER, reservationId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Reservation> list(int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        return jdbc.query("""
+            SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at
+              FROM duno_backup_retention_reservation ORDER BY id DESC LIMIT ?
+            """, RESERVATION_MAPPER, limit);
+    }
+
+    private void verifyCurrentFile(Artifact artifact) {
+        try {
+            if (artifact.storageReference() == null || !artifact.storageReference().startsWith("local://")) {
+                throw new IllegalArgumentException("仅支持本地备份文件清理预留");
+            }
+            Path root = Path.of(storageRoot).toRealPath();
+            Path target = BackupArtifactVerificationService.resolveTarget(root,
+                    artifact.storageReference().substring("local://".length()));
+            BackupArtifactVerificationService.FileDigest digest = BackupArtifactVerificationService.digest(target);
+            if (digest.sizeBytes() != artifact.sizeBytes()
+                    || !digest.sha256().equalsIgnoreCase(artifact.sha256())) {
+                throw new IllegalStateException("备份文件当前摘要或大小与见证清单不一致，拒绝建立清理预留");
+            }
+        } catch (IOException | NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("无法重新读取备份文件，拒绝建立清理预留", failure);
+        }
+    }
+
+    private long actorId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth instanceof AnonymousAuthenticationToken || !auth.isAuthenticated()
+                || auth.getName() == null || auth.getName().isBlank() || "anonymousUser".equals(auth.getName())) {
+            throw new IdentityAccessDeniedException("需要有效的登录身份");
+        }
+        try {
+            Long id = jdbc.queryForObject(
+                    "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                    Long.class, auth.getName());
+            if (id == null) throw new IdentityAccessDeniedException("当前操作者账户不可用");
+            return id;
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("当前操作者账户不可用");
+        }
+    }
+
+    private void audit(long actor, long artifactId, long reservationId, String event) {
+        jdbc.update("""
+            INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+            VALUES (?, ?, ?, jsonb_build_object('backupArtifactId', ?, 'reservationId', ?,
+                'verificationMode', 'PLATFORM_FILE_READ'))
+            """, event, actor, actor, artifactId, reservationId);
+    }
+
+    private static void validatePolicy(int minimumAgeDays, int retainLatestPerKind) {
+        if (minimumAgeDays < 1 || minimumAgeDays > 3650) {
+            throw new IllegalArgumentException("minimumAgeDays 必须在1到3650之间");
+        }
+        if (retainLatestPerKind < 1 || retainLatestPerKind > 100) {
+            throw new IllegalArgumentException("retainLatestPerKind 必须在1到100之间");
+        }
+    }
+
+    private static final RowMapper<Reservation> RESERVATION_MAPPER = (rs, rowNum) -> {
+        long releasedBy = rs.getLong("released_by");
+        Long releaser = rs.wasNull() ? null : releasedBy;
+        java.sql.Timestamp releasedAt = rs.getTimestamp("released_at");
+        return new Reservation(rs.getLong("id"), rs.getLong("backup_artifact_id"),
+                rs.getString("status"), rs.getLong("reserved_by"),
+                rs.getTimestamp("reserved_at").toInstant(), releaser,
+                releasedAt == null ? null : releasedAt.toInstant());
+    };
+
+    record Artifact(String storageReference, String sha256, long sizeBytes) { }
+    public record Reservation(long id, long artifactId, String status, long reservedBy,
+                              Instant reservedAt, Long releasedBy, Instant releasedAt) { }
+}

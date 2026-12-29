@@ -66,3 +66,10 @@ The retention preview response distinguishes the total number of registered arti
 
 
 Before an artifact is shown as an eligible candidate, the preview now reopens the current local file using the configured storage root and recalculates its SHA-256 and byte length. A previous `MATCH` verification is not treated as current proof: if the bytes changed, the file is missing, a symlink escapes the root, or the file cannot be read, the candidate is downgraded to a non-eligible result. This remains a read-only check and does not alter the append-only verification history.
+
+
+## Retention reservation and restore coordination
+
+The retention workflow now has an explicit reservation stage before any future quarantine or physical cleanup. An operator with backup-management permission can reserve only an artifact that is outside the requested minimum-age and per-kind keep windows, has an ATTESTED manifest, a latest platform verification of MATCH, a latest archive inspection of ARCHIVE_VALID, and no restore history. The service reopens the local file and recalculates its SHA-256 and byte length immediately before creating the reservation.
+
+A reservation is a durable lifecycle lock, not a deletion command. It does not move or remove bytes. While its status is RESERVED, new restore executions for that artifact are rejected. Database triggers serialize reservation creation and restore insertion by locking the artifact row, so the two operations cannot pass their checks concurrently. Reservations are listed through the retention-reservations API and must be explicitly released; release is audited and does not alter the immutable artifact manifest or evidence history. A future quarantine operation must build on this lock rather than bypass it.

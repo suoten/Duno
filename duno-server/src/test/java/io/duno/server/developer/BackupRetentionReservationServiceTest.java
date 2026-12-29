@@ -1,0 +1,81 @@
+package io.duno.server.developer;
+
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class BackupRetentionReservationServiceTest {
+    @TempDir Path storageRoot;
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+
+    private BackupRetentionReservationService service() {
+        return new BackupRetentionReservationService(jdbc, authorization, storageRoot.toString());
+    }
+
+    @Test
+    void requiresManagePermissionBeforeReadingOrLockingArtifact() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        assertThrows(IdentityAccessDeniedException.class, () -> service().reserve(1, 30, 3));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsInvalidPolicyBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 0, 3));
+        assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 30, 0));
+        assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 3651, 3));
+        assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 30, 101));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void refusesToReserveWhenStorageRootIsNotConfigured() {
+        var unconfigured = new BackupRetentionReservationService(jdbc, authorization, "");
+        assertThrows(IllegalStateException.class, () -> unconfigured.reserve(1, 30, 3));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void listingRequiresReadPermissionAndBoundsTheLimit() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        assertThrows(IdentityAccessDeniedException.class, () -> service().list(10));
+        assertThrows(IllegalArgumentException.class, () -> service().list(201));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void rechecksCurrentFileBytesAndRejectsStaleManifestBeforeReservationInsert() throws Exception {
+        Files.writeString(storageRoot.resolve("backup.dump"), "changed bytes");
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        "operator", "secret"));
+        when(jdbc.queryForObject(eq("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'"),
+                eq(Long.class), eq("operator"))).thenReturn(42L);
+        when(jdbc.queryForObject(contains("FROM duno_backup_artifact a"), any(RowMapper.class),
+                eq(9L), eq(30), eq(3)))
+                .thenReturn(new BackupRetentionReservationService.Artifact(
+                        "local://backup.dump", "a".repeat(64), 10));
+        try {
+            assertThrows(IllegalStateException.class, () -> service().reserve(9, 30, 3));
+            verify(jdbc, never()).queryForObject(contains("INSERT INTO duno_backup_retention_reservation"),
+                    any(RowMapper.class), any(), any());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+}
