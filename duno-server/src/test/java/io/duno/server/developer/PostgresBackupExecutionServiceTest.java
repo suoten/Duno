@@ -40,7 +40,7 @@ class PostgresBackupExecutionServiceTest {
   mockStaleExecution(11L);
   when(jdbc.queryForObject(contains("pg_stat_activity"), eq(Boolean.class), eq("duno-backup-11")))
     .thenReturn(false);
-  when(jdbc.update(contains("SET status = 'FAILED'"), eq(11L))).thenReturn(1);
+  when(jdbc.update(contains("SET status = 'FAILED'"), eq(11L), anyLong())).thenReturn(1);
   assertEquals(1, service.reconcileAbandonedExecutions());
   verify(jdbc).update(contains("SET status = 'FAILED'"), eq(11L), anyLong());
  }
