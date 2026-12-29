@@ -15,6 +15,14 @@ class RestoreReportServiceTest {
     private final RestoreReportService service = new RestoreReportService(jdbc, authorization);
 
     @Test
+    void restoreExecutionReportSqlKeepsHeartbeatAndVerificationColumnsSeparated() {
+        String sql = RestoreReportService.restoreExecutionsSql();
+        assertTrue(sql.contains("AS heartbeat_age_ms,\n                   verification_status, verification_completed_at"));
+        assertTrue(sql.contains("ELSE NULL END AS heartbeat_age_ms"));
+        assertTrue(sql.contains("verification_checks::text AS verification_checks"));
+    }
+
+    @Test
     void reportRequiresReadPermissionBeforeDatabaseAccess() {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);

@@ -20,6 +20,18 @@ import java.util.List;
 @Service
 public class RestoreReportService {
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String RESTORE_EXECUTIONS_SQL = """
+            SELECT id, status, started_by, started_at, completed_at, target_database, detail,
+                   progress_stage, last_heartbeat_at, duration_ms,
+                   CASE WHEN status = 'RUNNING' THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) ELSE NULL END AS heartbeat_age_ms,
+                   verification_status, verification_completed_at, verified_table_count, verified_migration_version,
+                   verification_detail, verification_checks::text AS verification_checks
+              FROM duno_backup_restore_execution
+             WHERE backup_artifact_id = ?
+             ORDER BY id DESC LIMIT ?
+            """;
+
+
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
 
@@ -71,17 +83,7 @@ public class RestoreReportService {
                 rs.getString("detail"), rs.getLong("inspected_by"),
                 rs.getTimestamp("inspected_at").toInstant()), artifactId);
 
-        List<RestoreExecutionEvidence> executions = jdbc.query("""
-                SELECT id, status, started_by, started_at, completed_at, target_database, detail,
-                       progress_stage, last_heartbeat_at, duration_ms,
-                       CASE WHEN status = 'RUNNING' THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) ELSE NULL END AS heartbeat_age_ms,
-                       verification_status
-                       verification_completed_at, verified_table_count, verified_migration_version,
-                       verification_detail, verification_checks::text AS verification_checks
-                  FROM duno_backup_restore_execution
-                 WHERE backup_artifact_id = ?
-                 ORDER BY id DESC LIMIT ?
-                """, (rs, row) -> {
+        List<RestoreExecutionEvidence> executions = jdbc.query(RESTORE_EXECUTIONS_SQL, (rs, row) -> {
                     JsonNode checks = readVerificationChecks(rs);
                     return new RestoreExecutionEvidence(
                             rs.getLong("id"), rs.getString("status"), rs.getLong("started_by"),
@@ -112,6 +114,8 @@ public class RestoreReportService {
                 "文件校验、归档检查和实际恢复执行结果为平台记录；恢复演练结果为操作人员申报并附证据引用。"
                         + "两类证据分开呈现，不将人工申报标记为平台自动验证。");
     }
+
+    static String restoreExecutionsSql() { return RESTORE_EXECUTIONS_SQL; }
 
     private static JsonNode readVerificationChecks(java.sql.ResultSet rs) throws java.sql.SQLException {
         try { return JSON.readTree(rs.getString("verification_checks")); }
