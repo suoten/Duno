@@ -27,6 +27,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 
 @Service
 public class PostgresRestoreExecutionService {
@@ -75,6 +77,12 @@ public class PostgresRestoreExecutionService {
         Path errorLog=null;
         Path snapshot=null;
         Process process=null;
+        ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "duno-restore-heartbeat-" + executionId);
+            thread.setDaemon(true);
+            return thread;
+        });
+        heartbeat.scheduleWithFixedDelay(() -> refreshHeartbeat(executionId), 10, 10, TimeUnit.SECONDS);
         Instant executionStartedAt = Instant.now();
         String status="FAILED";
         String detail="恢复执行失败";
@@ -137,7 +145,7 @@ public class PostgresRestoreExecutionService {
             detail="备份文件不可用或 PostgreSQL 恢复工具无法启动";
         } catch(RuntimeException failure) {
             detail=safeDetail(failure);
-        } finally { if(process!=null && process.isAlive()) terminate(process); deleteQuietly(errorLog); deleteQuietly(snapshot); }
+        } finally { heartbeat.shutdownNow(); if(process!=null && process.isAlive()) terminate(process); deleteQuietly(errorLog); deleteQuietly(snapshot); }
         String terminalStage = terminalStage(status);
         int terminalUpdated = jdbc.update("""
             UPDATE duno_backup_restore_execution
@@ -198,11 +206,11 @@ public class PostgresRestoreExecutionService {
      * @return number of abandoned executions successfully transitioned to FAILED
      */
     public int reconcileAbandonedExecutions() {
-        long staleAfterMillis = timeout.plus(Duration.ofMinutes(5)).toMillis();
+        long staleAfterMillis = staleAfterMillis(timeout);
         List<Long> staleIds = jdbc.query("""
             SELECT id FROM duno_backup_restore_execution
              WHERE status='RUNNING'
-               AND started_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
+               AND last_heartbeat_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
              ORDER BY id
             """, (rs, row) -> rs.getLong(1), staleAfterMillis);
         int recovered = 0;
@@ -221,10 +229,39 @@ public class PostgresRestoreExecutionService {
                            duration_ms=GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - started_at)) * 1000)::BIGINT),
                            detail='恢复任务超过超时与宽限期限，且未发现对应 PostgreSQL 活动连接；已回收遗留执行状态'
                      WHERE id=? AND status='RUNNING'
-                    """, executionId);
+                       AND last_heartbeat_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
+                    """, executionId, staleAfterMillis);
             }
         }
         return recovered;
+    }
+
+    private void refreshHeartbeat(long executionId) {
+        try {
+            int updated = jdbc.update("""
+                UPDATE duno_backup_restore_execution
+                   SET last_heartbeat_at=CURRENT_TIMESTAMP
+                 WHERE id=? AND status='RUNNING'
+                """, executionId);
+            if (updated == 0) {
+                // The reconciliation worker or this execution already committed a terminal state.
+            }
+        } catch (RuntimeException unavailable) {
+            System.getLogger(PostgresRestoreExecutionService.class.getName()).log(
+                    System.Logger.Level.WARNING,
+                    "Could not refresh PostgreSQL restore execution heartbeat; executionId={0}", executionId);
+        }
+    }
+
+    static long staleAfterMillis(Duration timeout) {
+        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
+            throw new IllegalStateException("DUNO_BACKUP_RESTORE_TIMEOUT must be positive for reconciliation");
+        }
+        try {
+            return timeout.plus(Duration.ofMinutes(5)).toMillis();
+        } catch (ArithmeticException overflow) {
+            throw new IllegalStateException("DUNO_BACKUP_RESTORE_TIMEOUT is too large for reconciliation", overflow);
+        }
     }
 
     private static JsonNode readVerificationChecks(java.sql.ResultSet rs) throws java.sql.SQLException {

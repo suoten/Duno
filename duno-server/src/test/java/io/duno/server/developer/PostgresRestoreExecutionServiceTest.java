@@ -31,6 +31,17 @@ class PostgresRestoreExecutionServiceTest {
         assertThrows(IllegalStateException.class, () -> PostgresRestoreExecutionService.validateCredentialSeparation(
                 "duno_restore", "restore-secret", "duno_app", ""));
     }
+    @Test void restoreReconciliationGracePeriodRequiresPositiveTimeout() {
+        assertEquals(Duration.ofMinutes(125).toMillis(),
+                PostgresRestoreExecutionService.staleAfterMillis(Duration.ofMinutes(120)));
+        assertThrows(IllegalStateException.class,
+                () -> PostgresRestoreExecutionService.staleAfterMillis(Duration.ZERO));
+        assertThrows(IllegalStateException.class,
+                () -> PostgresRestoreExecutionService.staleAfterMillis(Duration.ofSeconds(-1)));
+        assertThrows(IllegalStateException.class,
+                () -> PostgresRestoreExecutionService.staleAfterMillis(Duration.ofSeconds(Long.MAX_VALUE)));
+    }
+
     @Test void mapsOnlyTerminalExecutionStatesToTerminalProgressStages() {
         assertEquals("COMPLETED", PostgresRestoreExecutionService.terminalStage("SUCCEEDED"));
         assertEquals("FAILED", PostgresRestoreExecutionService.terminalStage("FAILED"));
