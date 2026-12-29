@@ -102,14 +102,33 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
 
 
     private static void assertInterruptedAuditUniqueness(JdbcTemplate jdbc) {
-        String executionId = java.util.UUID.randomUUID().toString();
+        long executionId = java.util.UUID.randomUUID().getMostSignificantBits() & Long.MAX_VALUE;
+        if (executionId == 0) executionId = 1;
         String insert = """
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES ('BACKUP_QUARANTINE_FILE_DELETE_INTERRUPTED', NULL, NULL,
-                    jsonb_build_object('deletionExecutionId', ?))
+                    jsonb_build_object(
+                        'deletionRequestId', 11,
+                        'deletionExecutionId', ?,
+                        'quarantineId', 12,
+                        'backupArtifactId', 13,
+                        'evaluationId', 14,
+                        'reason', 'EXECUTION_INTERRUPTED',
+                        'recoveryAssessment', 'PRESENT_MATCH',
+                        'expectedSha256', repeat('a', 64),
+                        'expectedSizeBytes', 128,
+                        'observedSha256', repeat('a', 64),
+                        'observedSizeBytes', 128))
             """;
+        String malformed = """
+            INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+            VALUES ('BACKUP_QUARANTINE_FILE_DELETE_INTERRUPTED', NULL, NULL,
+                    jsonb_build_object('deletionExecutionId', 'not-a-numeric-id'))
+            """;
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(malformed),
+                "the database must reject malformed interruption evidence");
         assertEquals(1, jdbc.update(insert, executionId),
-                "the first interruption event must be appended to the audit chain");
+                "the first complete interruption event must be appended to the audit chain");
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(insert, executionId),
                 "the database unique index must reject a duplicate event for the same execution");
         var evidence = jdbc.queryForObject("""
@@ -121,10 +140,10 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                AND detail_json ->> 'deletionExecutionId' = ?
             """, (rs, row) -> new long[] {
                 rs.getLong("event_count"), rs.getLong("system_count"), rs.getLong("chained_count")
-            }, executionId);
+            }, Long.toString(executionId));
         assertNotNull(evidence);
         assertArrayEquals(new long[] {1, 1, 1}, evidence,
-                "exactly one system-originated event must exist and be hash-chained");
+                "exactly one complete system-originated event must exist and be hash-chained");
     }
 
     private ConfigurableApplicationContext boot(String url, String user, String password, String instanceId) {
