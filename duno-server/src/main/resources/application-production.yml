@@ -1,0 +1,18 @@
+spring:
+  config:
+    activate:
+      on-profile: production
+  datasource:
+    url: ${DUNO_DATABASE_URL}
+    username: ${DUNO_DATABASE_USERNAME}
+    password: ${DUNO_DATABASE_PASSWORD}
+
+server:
+  servlet:
+    session:
+      timeout: 15m
+      tracking-modes: cookie
+      cookie:
+        http-only: true
+        secure: true
+        same-site: lax

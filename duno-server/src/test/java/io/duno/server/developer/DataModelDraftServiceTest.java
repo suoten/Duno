@@ -1,0 +1,410 @@
+package io.duno.server.developer;
+
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class DataModelDraftServiceTest {
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final DataModelDraftService service = new DataModelDraftService(jdbc, authorization);
+
+    @Test
+    void requiresReadPermissionBeforeListingModels() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+
+        assertThrows(IdentityAccessDeniedException.class, service::list);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void requiresManagePermissionBeforeCreatingModel() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+
+        assertThrows(IdentityAccessDeniedException.class,
+                () -> service.create("customer", "客户", "", List.of()));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsUnsafeModelAndFieldIdentifiersBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("Customer;DROP_TABLE", "客户", "", List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("customer", "客户", "", List.of(
+                        new DataModelDraftService.FieldDefinition("created_at", "创建时间",
+                                "DATETIME", false, false, null, 0))));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("customer", "客户", "", List.of(
+                        new DataModelDraftService.FieldDefinition("name", "名称", "UNKNOWN",
+                                false, false, null, 0))));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsDuplicateFieldCodesAndInvalidLengthRules() {
+        var duplicate = List.of(
+                new DataModelDraftService.FieldDefinition("name", "名称", "STRING", true, false, 80, 0),
+                new DataModelDraftService.FieldDefinition("name", "姓名", "STRING", false, false, 80, 1));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("customer", "客户", "", duplicate));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("customer", "客户", "", List.of(
+                        new DataModelDraftService.FieldDefinition("age", "年龄", "INTEGER",
+                                false, false, 10, 0))));
+        verifyNoInteractions(jdbc);
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void rejectsStaleDraftVersionBeforeChangingModelOrFields() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("model_admin", "n/a",
+                        List.of(new SimpleGrantedAuthority("MFA_COMPLETE"))));
+        when(jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                Long.class, "model_admin")).thenReturn(9L);
+        when(jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                String.class, 4L)).thenReturn("DRAFT");
+        when(jdbc.queryForObject("SELECT version FROM duno_data_model WHERE id = ?",
+                Integer.class, 4L)).thenReturn(3);
+
+        assertThrows(DataModelVersionConflictException.class,
+                () -> service.update(4L, 2, "客户档案", "", List.of()));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+    }
+
+    @Test
+    void publishingRejectsStaleDraftVersionBeforeWritingARelease() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("model_admin", "n/a",
+                        List.of(new SimpleGrantedAuthority("MFA_COMPLETE"))));
+        when(jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                Long.class, "model_admin")).thenReturn(9L);
+        when(jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                String.class, 4L)).thenReturn("DRAFT");
+        when(jdbc.queryForObject("SELECT version FROM duno_data_model WHERE id = ?",
+                Integer.class, 4L)).thenReturn(5);
+
+        assertThrows(DataModelVersionConflictException.class, () -> service.publish(4L, 4));
+        verify(jdbc, never()).update(contains("UPDATE duno_data_model"), any(Object[].class));
+    }
+
+    @Test
+    void approvalDecisionRejectsInvalidRecordIdBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.decideMigrationPlan(0, true, ""));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void recordingMigrationPlanRejectsArchivedDraftBeforeReadingOrWritingSnapshot() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("model_admin", "n/a",
+                        List.of(new SimpleGrantedAuthority("MFA_COMPLETE"))));
+        when(jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                String.class, 4L)).thenReturn("ARCHIVED");
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.recordMigrationPlan(4L));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        verify(jdbc).queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                String.class, 4L);
+        verifyNoMoreInteractions(jdbc);
+    }
+
+    @Test
+    void publishingArchivedDraftIsRejectedBeforeReleaseCreation() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("model_admin", "n/a",
+                        List.of(new SimpleGrantedAuthority("MFA_COMPLETE"))));
+        when(jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                Long.class, "model_admin")).thenReturn(9L);
+        when(jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                String.class, 4L)).thenReturn("ARCHIVED");
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.publish(4L, 4));
+        verify(jdbc, never()).update(contains("UPDATE duno_data_model"), any(Object[].class));
+    }
+
+    @Test
+    void rendersDeterministicSafeCreateTablePreviewWithoutExecutingDdl() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 1, 2, java.time.Instant.EPOCH);
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("customer_name", "客户名称",
+                        "STRING", true, false, 120, 0),
+                new DataModelDraftService.FieldDefinition("external_ref", "外部编号",
+                        "STRING", false, true, 64, 1),
+                new DataModelDraftService.FieldDefinition("credit_limit", "信用额度",
+                        "DECIMAL", false, false, null, 2));
+
+        String tableName = DataModelDraftService.physicalTableName("customer_profile");
+        String sql = DataModelDraftService.renderCreateTableSql(model, fields);
+
+        assertEquals(tableName, DataModelDraftService.physicalTableName("customer_profile"));
+        assertTrue(tableName.length() <= 63);
+        assertTrue(sql.contains("CREATE TABLE \"" + tableName + "\""));
+        assertTrue(sql.contains("\"customer_name\" VARCHAR(120) NOT NULL"));
+        assertTrue(sql.contains("\"external_ref\" VARCHAR(64) UNIQUE"));
+        assertTrue(sql.contains("\"credit_limit\" NUMERIC(18, 4)"));
+        assertTrue(sql.contains("\"created_at\" TIMESTAMPTZ"));
+        assertFalse(sql.contains("DROP TABLE"));
+    }
+
+    @Test
+    void previewRejectsArchivedModels() {
+        DataModelDraftService serviceSpy = spy(service);
+        var summary = new DataModelDraftService.ModelSummary(7L, "customer_profile",
+                "客户档案", "", "ARCHIVED", 2, 0, java.time.Instant.EPOCH);
+        doReturn(new DataModelDraftService.ModelDetail(summary, List.of()))
+                .when(serviceSpy).get(7L);
+
+        assertThrows(IdentityAccessDeniedException.class, () -> serviceSpy.preview(7L));
+    }
+
+    @Test
+    void releaseSnapshotIntegrityRequiresMatchingTableAndSqlDigest() throws Exception {
+        String snapshot = """
+                {"tableName":"duno_biz_customer_profile_12345678","sql":"CREATE TABLE test (id BIGINT);"}
+                """;
+        String digest = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256")
+                        .digest("CREATE TABLE test (id BIGINT);".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        assertTrue(DataModelDraftService.verifyReleaseSnapshot(
+                "duno_biz_customer_profile_12345678", digest, snapshot));
+        assertFalse(DataModelDraftService.verifyReleaseSnapshot(
+                "duno_biz_other_12345678", digest, snapshot));
+        assertFalse(DataModelDraftService.verifyReleaseSnapshot(
+                "duno_biz_customer_profile_12345678", "0".repeat(64), snapshot));
+        assertFalse(DataModelDraftService.verifyReleaseSnapshot(
+                "duno_biz_customer_profile_12345678", digest, "{invalid"));
+    }
+
+    @Test
+    void migrationTaskInspectionRequiresReadPermissionBeforeDatabaseAccess() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.inspectMigrationTask(12L));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void migrationTaskInspectionRejectsInvalidIdBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.inspectMigrationTask(0L));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void migrationTaskCancellationRejectsInvalidIdBeforeResolvingActorOrDatabase() {
+        assertThrows(IllegalArgumentException.class, () -> service.cancelMigrationTask(0L));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void migrationTaskInspectionAlwaysFailsClosedUntilDdlExecutionIsImplemented() {
+        var validPrepared = DataModelDraftService.migrationTaskInspectionBlockers(
+                true, true, true, true, "PREPARED", false);
+        assertEquals(1, validPrepared.size());
+        assertEquals("平台尚未开放真实 DDL 执行", validPrepared.get(0));
+
+        var invalid = DataModelDraftService.migrationTaskInspectionBlockers(
+                false, false, false, false, "CANCELLED", false);
+        assertTrue(invalid.contains("迁移任务与原始计划快照摘要不一致"));
+        assertTrue(invalid.contains("迁移审批不存在、已失效或已过期"));
+        assertTrue(invalid.contains("审批人与迁移计划创建者必须是不同用户"));
+        assertTrue(invalid.contains("模型草稿或已发布版本已变化"));
+        assertTrue(invalid.contains("任务当前状态不是 PREPARED"));
+        assertTrue(invalid.contains("平台尚未开放真实 DDL 执行"));
+
+        var unsafeSwitch = DataModelDraftService.migrationTaskInspectionBlockers(
+                true, true, true, true, "PREPARED", true);
+        assertTrue(unsafeSwitch.contains("检测到执行开关异常开启"));
+        assertTrue(unsafeSwitch.contains("平台尚未开放真实 DDL 执行"));
+    }
+
+    @Test
+    void migrationTaskInspectionRequiresIndependentApprovalActor() {
+        var blockers = DataModelDraftService.migrationTaskInspectionBlockers(
+                true, false, false, true, "PREPARED", false);
+        assertTrue(blockers.contains("审批人与迁移计划创建者必须是不同用户"));
+        assertTrue(blockers.contains("迁移审批不存在、已失效或已过期"));
+
+        var independentApproval = DataModelDraftService.migrationTaskInspectionBlockers(
+                true, true, true, true, "PREPARED", false);
+        assertFalse(independentApproval.contains("审批人与迁移计划创建者必须是不同用户"));
+    }
+
+    @Test
+    void migrationTaskEventPaginationHasBoundedLimitsAndNonNegativeCursor() {
+        assertTrue(DataModelDraftService.isMigrationTaskEventPageValid(0, 1));
+        assertTrue(DataModelDraftService.isMigrationTaskEventPageValid(42, 100));
+        assertTrue(DataModelDraftService.isMigrationTaskEventPageValid(42, 200));
+        assertFalse(DataModelDraftService.isMigrationTaskEventPageValid(-1, 100));
+        assertFalse(DataModelDraftService.isMigrationTaskEventPageValid(0, 0));
+        assertFalse(DataModelDraftService.isMigrationTaskEventPageValid(0, 201));
+    }
+
+    @Test
+    void migrationTaskCancellationOnlyAllowsPreparedTasksWithExecutionDisabled() {
+        assertTrue(DataModelDraftService.isMigrationTaskCancellationAllowed("PREPARED", false));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("RUNNING", false));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("SUCCEEDED", false));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("FAILED", false));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("CANCELLED", false));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed("PREPARED", true));
+        assertFalse(DataModelDraftService.isMigrationTaskCancellationAllowed(null, false));
+    }
+
+    @Test
+    void migrationTaskPreparationRequiresAllIndependentSafetyGates() {
+        assertTrue(DataModelDraftService.isMigrationTaskPreparationAllowed(true, true, true));
+        assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(false, true, true));
+        assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(true, false, true));
+        assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(true, true, false));
+        assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(false, false, false));
+    }
+
+    @Test
+    void migrationApprovalIsUsableOnlyWhileApprovedSnapshotAndDraftRemainCurrent() throws Exception {
+        String snapshot = "{\"tableName\":\"duno_biz_customer_profile_12345678\",\"fromRelease\":2}";
+        String digest = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(snapshot.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var now = java.time.Instant.parse("2026-12-28T08:00:00Z");
+        var expiry = now.plusSeconds(60);
+
+        assertTrue(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot, digest, expiry, "DRAFT", 4, 4, 2, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "REJECTED", snapshot, digest, null, "DRAFT", 4, 4, 2, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot, digest, now, "DRAFT", 4, 4, 2, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot, digest, expiry, "ARCHIVED", 4, 4, 2, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot, digest, expiry, "DRAFT", 5, 4, 2, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot, digest, expiry, "DRAFT", 4, 4, 3, 2, now));
+        assertFalse(DataModelDraftService.isMigrationApprovalUsable(
+                "APPROVED", snapshot + " ", digest, expiry, "DRAFT", 4, 4, 2, 2, now));
+    }
+
+    @Test
+    void migrationRecordDigestDetectsSnapshotTampering() throws Exception {
+        String snapshot = "{\"tableName\":\"duno_biz_customer_profile_12345678\",\"fromRelease\":2}";
+        String digest = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(snapshot.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertTrue(DataModelDraftService.verifyMigrationPlanSnapshot(snapshot, digest));
+        assertFalse(DataModelDraftService.verifyMigrationPlanSnapshot(snapshot + " ", digest));
+        assertFalse(DataModelDraftService.verifyMigrationPlanSnapshot(snapshot, "x".repeat(64)));
+        assertFalse(DataModelDraftService.verifyMigrationPlanSnapshot(null, digest));
+    }
+
+    @Test
+    void migrationPlanOnlySuggestsNullableAdditionsAndFlagsDestructiveChanges() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 4, 3, java.time.Instant.EPOCH);
+        var previous = List.of(
+                new DataModelDraftService.FieldDefinition("name", "名称", "STRING", true, false, 80, 0),
+                new DataModelDraftService.FieldDefinition("legacy_code", "旧编号", "STRING", false, false, 32, 1));
+        var current = List.of(
+                new DataModelDraftService.FieldDefinition("name", "名称", "STRING", true, false, 80, 0),
+                new DataModelDraftService.FieldDefinition("email", "邮箱", "STRING", false, false, 160, 1),
+                new DataModelDraftService.FieldDefinition("status", "状态", "STRING", true, false, 20, 2));
+
+        var plan = DataModelDraftService.buildMigrationPlan(model, 2, previous, current);
+
+        assertEquals(2, plan.fromRelease());
+        assertEquals(1, plan.safeSqlSuggestions().size());
+        assertTrue(plan.safeSqlSuggestions().stream().anyMatch(sql -> sql.contains("\"email\" VARCHAR(160)")));
+        assertTrue(plan.changes().stream().anyMatch(change ->
+                change.fieldCode().equals("status") && change.risk().equals("REQUIRES_BACKFILL")));
+        assertTrue(plan.changes().stream().anyMatch(change ->
+                change.fieldCode().equals("legacy_code") && change.risk().equals("DESTRUCTIVE")));
+        assertTrue(plan.manualReviewRequired());
+    }
+
+    @Test
+    void migrationPlanDoesNotAutoAddUniqueColumns() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 3, 2, java.time.Instant.EPOCH);
+        var previous = List.of(new DataModelDraftService.FieldDefinition(
+                "name", "名称", "STRING", false, false, 80, 0));
+        var current = List.of(
+                new DataModelDraftService.FieldDefinition("name", "名称", "STRING", false, false, 80, 0),
+                new DataModelDraftService.FieldDefinition("external_ref", "外部编号",
+                        "STRING", false, true, 64, 1));
+
+        var plan = DataModelDraftService.buildMigrationPlan(model, 1, previous, current);
+
+        assertTrue(plan.safeSqlSuggestions().isEmpty());
+        assertTrue(plan.manualReviewRequired());
+        assertTrue(plan.changes().stream().anyMatch(change ->
+                change.fieldCode().equals("external_ref") && change.risk().equals("REQUIRES_REVIEW")));
+    }
+
+    @Test
+    void firstMigrationPlanNeverSuggestsExecutableDdl() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 1, 1, java.time.Instant.EPOCH);
+        var current = List.of(new DataModelDraftService.FieldDefinition(
+                "name", "名称", "STRING", false, false, 80, 0));
+
+        var plan = DataModelDraftService.buildMigrationPlan(model, 0, List.of(), current);
+
+        assertTrue(plan.safeSqlSuggestions().isEmpty());
+        assertTrue(plan.manualReviewRequired());
+    }
+
+    @Test
+    void rejectsUnsafeModelCodeWhenGeneratingPhysicalTableName() {
+        assertThrows(IllegalArgumentException.class,
+                () -> DataModelDraftService.physicalTableName("customer;drop"));
+    }
+
+    @Test
+    void rejectsNullFieldEntriesAndNegativeSortOrdersBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("customer", "客户", "", java.util.Arrays.asList(
+                        new DataModelDraftService.FieldDefinition("name", "名称", "STRING",
+                                false, false, null, 0), null)));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("customer", "客户", "", List.of(
+                        new DataModelDraftService.FieldDefinition("name", "名称", "STRING",
+                                false, false, null, -1))));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void enforcesTheOneHundredFieldLimit() {
+        var fields = java.util.stream.IntStream.range(0, 101)
+                .mapToObj(i -> new DataModelDraftService.FieldDefinition(
+                        "field_" + i, "字段" + i, "STRING", false, false, null, i))
+                .toList();
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("customer", "客户", "", fields));
+        verifyNoInteractions(jdbc);
+    }
+}

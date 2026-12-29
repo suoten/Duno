@@ -1,0 +1,1043 @@
+package io.duno.server.developer;
+
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import org.springframework.dao.EmptyResultDataAccessException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.ArrayList;
+import java.util.Set;
+import java.time.Instant;
+
+/**
+ * Manages safe, metadata-only data-model drafts. This service intentionally does not
+ * execute DDL; publishing physical tables will be a separate reviewed capability.
+ */
+@Service
+public class DataModelDraftService {
+    private static final int MAX_FIELDS = 100;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Set<String> RESERVED_FIELD_CODES = Set.of(
+            "id", "created_at", "updated_at", "created_by", "updated_by",
+            "deleted_at", "tenant_id", "version");
+
+    private final JdbcTemplate jdbc;
+    private final PermissionAuthorizationService authorization;
+
+    public DataModelDraftService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+        this.jdbc = jdbc;
+        this.authorization = authorization;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ModelSummary> list() {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        return jdbc.query("""
+                SELECT m.id, m.model_code, m.model_name, m.description, m.status,
+                       m.version, COUNT(f.id) AS field_count, m.updated_at
+                  FROM duno_data_model m
+                  LEFT JOIN duno_data_model_field f ON f.model_id = m.id
+                 GROUP BY m.id
+                 ORDER BY m.updated_at DESC, m.id DESC
+                """, (rs, rowNum) -> new ModelSummary(
+                rs.getLong("id"), rs.getString("model_code"), rs.getString("model_name"),
+                rs.getString("description"), rs.getString("status"), rs.getInt("version"),
+                rs.getInt("field_count"), rs.getTimestamp("updated_at").toInstant()));
+    }
+
+    @Transactional(readOnly = true)
+    public ModelDetail get(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        return findDetail(modelId);
+    }
+
+    private ModelDetail findDetail(long modelId) {
+        if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
+        ModelSummary model = findSummary(modelId);
+        List<FieldDefinition> fields = jdbc.query("""
+                SELECT field_code, field_name, field_type, required, unique_value, length_limit, sort_order
+                  FROM duno_data_model_field
+                 WHERE model_id = ?
+                 ORDER BY sort_order, id
+                """, (rs, rowNum) -> new FieldDefinition(
+                rs.getString("field_code"), rs.getString("field_name"), rs.getString("field_type"),
+                rs.getBoolean("required"), rs.getBoolean("unique_value"),
+                (Integer) rs.getObject("length_limit"), rs.getInt("sort_order")), modelId);
+        return new ModelDetail(model, fields);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ModelRelease> listReleases(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        findSummary(modelId);
+        return jdbc.query("""
+                SELECT release_number, source_model_version, table_name, sql_sha256,
+                       snapshot::text AS snapshot, released_at
+                  FROM duno_data_model_release
+                 WHERE model_id = ?
+                 ORDER BY release_number DESC
+                """, (rs, rowNum) -> new ModelRelease(
+                rs.getInt("release_number"), rs.getInt("source_model_version"),
+                rs.getString("table_name"), rs.getString("sql_sha256"),
+                rs.getString("snapshot"), rs.getTimestamp("released_at").toInstant(),
+                verifyReleaseSnapshot(rs.getString("table_name"), rs.getString("sql_sha256"),
+                        rs.getString("snapshot"))), modelId);
+    }
+
+    @Transactional(readOnly = true)
+    public ModelMigrationPlan migrationPlan(long modelId) {
+        ModelDetail current = get(modelId);
+        String snapshot = jdbc.query("""
+                SELECT table_name, sql_sha256, snapshot::text AS snapshot
+                  FROM duno_data_model_release
+                 WHERE model_id = ? ORDER BY release_number DESC LIMIT 1
+                """, rs -> {
+                    if (!rs.next()) return null;
+                    String value = rs.getString("snapshot");
+                    if (!verifyReleaseSnapshot(rs.getString("table_name"),
+                            rs.getString("sql_sha256"), value)) {
+                        throw new IllegalStateException("已发布模型快照完整性校验失败，已阻止迁移分析");
+                    }
+                    return value;
+                }, modelId);
+        if (snapshot == null) {
+            return buildMigrationPlan(current.model(), 0, List.of(), current.fields());
+        }
+        try {
+            List<FieldDefinition> previous = JSON.readValue(
+                    JSON.readTree(snapshot).path("fields").toString(),
+                    new TypeReference<List<FieldDefinition>>() { });
+            Integer releaseNumber = jdbc.queryForObject(
+                    "SELECT published_version FROM duno_data_model WHERE id = ?",
+                    Integer.class, modelId);
+            return buildMigrationPlan(current.model(),
+                    releaseNumber == null ? 0 : releaseNumber, previous, current.fields());
+        } catch (java.io.IOException invalidSnapshot) {
+            throw new IllegalStateException("已发布模型快照无法读取，已阻止生成迁移计划", invalidSnapshot);
+        }
+    }
+
+    static ModelMigrationPlan buildMigrationPlan(
+            ModelSummary model, int fromRelease, List<FieldDefinition> previous,
+            List<FieldDefinition> current) {
+        if (model == null || previous == null || current == null) {
+            throw new IllegalArgumentException("迁移计划输入不能为空");
+        }
+        validateFields(previous);
+        validateFields(current);
+        String table = physicalTableName(model.modelCode());
+        java.util.Map<String, FieldDefinition> oldByCode = new java.util.LinkedHashMap<>();
+        java.util.Map<String, FieldDefinition> newByCode = new java.util.LinkedHashMap<>();
+        previous.forEach(field -> oldByCode.put(field.fieldCode(), field));
+        current.forEach(field -> newByCode.put(field.fieldCode(), field));
+        List<FieldChange> changes = new ArrayList<>();
+        List<String> safeStatements = new ArrayList<>();
+        boolean manualReview = fromRelease == 0;
+        for (FieldDefinition field : current) {
+            FieldDefinition old = oldByCode.get(field.fieldCode());
+            if (old == null) {
+                boolean safeAdd = !field.required() && !field.uniqueValue();
+                changes.add(new FieldChange("ADD", field.fieldCode(), null, field.fieldType(),
+                        safeAdd ? "SAFE_ADDITIVE" : field.required() ? "REQUIRES_BACKFILL" : "REQUIRES_REVIEW",
+                        safeAdd ? "新增可空字段，可生成非执行性 SQL 建议"
+                                : field.required() ? "新增必填字段需要默认值或数据回填，不能自动迁移"
+                                : "新增唯一约束可能因现有重复数据失败，需要人工检查"));
+                if (safeAdd && fromRelease > 0) {
+                    safeStatements.add("ALTER TABLE \"" + table + "\" ADD COLUMN \""
+                            + field.fieldCode() + "\" " + postgresType(field) + ";");
+                } else if (!safeAdd) {
+                    manualReview = true;
+                }
+            } else if (!sameSchema(old, field)) {
+                changes.add(new FieldChange("MODIFY", field.fieldCode(), old.fieldType(),
+                        field.fieldType(), "REQUIRES_REVIEW",
+                        "字段属性发生变化；需要检查现有数据、约束和兼容性"));
+                manualReview = true;
+            }
+        }
+        for (FieldDefinition old : previous) {
+            if (!newByCode.containsKey(old.fieldCode())) {
+                changes.add(new FieldChange("REMOVE", old.fieldCode(), old.fieldType(), null,
+                        "DESTRUCTIVE", "删除字段可能造成数据丢失，必须人工迁移评审"));
+                manualReview = true;
+            }
+        }
+        if (fromRelease == 0) {
+            manualReview = true;
+        }
+        return new ModelMigrationPlan(fromRelease, model.version(), table, changes,
+                safeStatements, manualReview,
+                List.of("本计划仅比较当前草稿与最新已发布快照，不执行任何 DDL。",
+                        "仅为已发布表新增可空字段时提供 SQL 建议。",
+                        "必填字段、字段修改和删除均需要人工评审及备份策略。",
+                        fromRelease == 0 ? "尚无历史发布版本；首次建表需要独立的受控发布流程。" :
+                                "SQL 建议仍需在维护窗口验证后才能执行。"));
+    }
+
+    private static boolean sameSchema(FieldDefinition left, FieldDefinition right) {
+        return left.fieldType().equals(right.fieldType())
+                && java.util.Objects.equals(left.lengthLimit(), right.lengthLimit())
+                && left.required() == right.required()
+                && left.uniqueValue() == right.uniqueValue()
+                && left.fieldName().equals(right.fieldName());
+    }
+
+    private static String postgresType(FieldDefinition field) {
+        return switch (FieldType.valueOf(field.fieldType())) {
+            case STRING -> "VARCHAR(" + (field.lengthLimit() == null ? 255 : field.lengthLimit()) + ")";
+            case TEXT -> "TEXT";
+            case INTEGER -> "INTEGER";
+            case DECIMAL -> "NUMERIC(18, 4)";
+            case BOOLEAN -> "BOOLEAN";
+            case DATE -> "DATE";
+            case DATETIME -> "TIMESTAMPTZ";
+        };
+    }
+
+    @Transactional
+    public MigrationRecord recordMigrationPlan(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        // Serialize with draft updates and release publishing so the stored plan
+        // always represents one stable model version and its matching release.
+        String status = lockStatus(modelId);
+        if (!"DRAFT".equals(status)) {
+            throw new IdentityAccessDeniedException("只有草稿状态的数据模型可以留档迁移计划");
+        }
+        ModelMigrationPlan plan = migrationPlan(modelId);
+        long actor = actorId();
+        try {
+            String snapshot = JSON.writeValueAsString(plan);
+            // Hash PostgreSQL's canonical JSONB representation so the digest remains
+            // verifiable when the immutable snapshot is read back from JSONB::text.
+            snapshot = jdbc.queryForObject("SELECT ?::jsonb::text", String.class, snapshot);
+            String digest = sha256(snapshot);
+            Long id = jdbc.query("""
+                    INSERT INTO duno_data_model_migration_record
+                        (model_id, from_release, target_draft_version, table_name,
+                         plan_sha256, plan_snapshot, recorded_by)
+                    VALUES (?, ?, ?, ?, ?, ?::jsonb, ?)
+                    ON CONFLICT (model_id, from_release, target_draft_version, plan_sha256)
+                    DO NOTHING
+                    RETURNING id
+                    """, rs -> rs.next() ? rs.getLong(1) : null,
+                    modelId, plan.fromRelease(), plan.draftVersion(), plan.tableName(),
+                    digest, snapshot, actor);
+            boolean created = id != null;
+            if (!created) {
+                id = jdbc.queryForObject("""
+                        SELECT id FROM duno_data_model_migration_record
+                         WHERE model_id = ? AND from_release = ?
+                           AND target_draft_version = ? AND plan_sha256 = ?
+                        """, Long.class, modelId, plan.fromRelease(), plan.draftVersion(), digest);
+            } else {
+                audit(actor, modelId, "DATA_MODEL_MIGRATION_PLAN_RECORDED");
+            }
+            return new MigrationRecord(id, modelId, plan.fromRelease(), plan.draftVersion(),
+                    plan.tableName(), digest, true, created, snapshot);
+        } catch (java.io.IOException serializationFailure) {
+            throw new IllegalStateException("迁移计划无法安全序列化，未创建记录", serializationFailure);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<MigrationRecord> listMigrationRecords(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        findSummary(modelId);
+        return jdbc.query("""
+                SELECT id, model_id, from_release, target_draft_version, table_name,
+                       plan_sha256, plan_snapshot::text AS plan_snapshot, recorded_at
+                  FROM duno_data_model_migration_record
+                 WHERE model_id = ? ORDER BY recorded_at DESC, id DESC
+                """, (rs, rowNum) -> {
+                    String snapshot = rs.getString("plan_snapshot");
+                    String digest = rs.getString("plan_sha256");
+                    return new MigrationRecord(rs.getLong("id"), rs.getLong("model_id"),
+                            rs.getInt("from_release"), rs.getInt("target_draft_version"),
+                            rs.getString("table_name"), digest, verifyMigrationPlanSnapshot(snapshot, digest),
+                            false, snapshot);
+                }, modelId);
+    }
+
+
+    @Transactional
+    public MigrationApproval decideMigrationPlan(long recordId, boolean approved, String note) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
+        String normalizedNote = note == null ? "" : note.strip();
+        if (normalizedNote.length() > 1000) throw new IllegalArgumentException("审批说明不能超过1000字");
+        long actor = actorId();
+        MigrationApproval candidate = jdbc.query("""
+                SELECT r.id, r.model_id, r.from_release, r.target_draft_version,
+                       r.plan_sha256, r.plan_snapshot::text AS plan_snapshot, r.recorded_by,
+                       m.status AS model_status, m.version AS model_version, m.published_version
+                  FROM duno_data_model_migration_record r
+                  JOIN duno_data_model m ON m.id = r.model_id
+                 WHERE r.id = ?
+                 FOR UPDATE OF r, m
+                """, rs -> {
+                    if (!rs.next()) throw new IllegalArgumentException("迁移记录不存在");
+                    if (rs.getLong("recorded_by") == actor) {
+                        throw new IdentityAccessDeniedException("迁移计划创建者不能审批自己的计划");
+                    }
+                    String snapshot = rs.getString("plan_snapshot");
+                    String digest = rs.getString("plan_sha256");
+                    if (!verifyMigrationPlanSnapshot(snapshot, digest)) {
+                        throw new IllegalStateException("迁移计划摘要校验失败，已拒绝审批");
+                    }
+                    if (!"DRAFT".equals(rs.getString("model_status"))
+                            || rs.getInt("model_version") != rs.getInt("target_draft_version")
+                            || rs.getInt("published_version") != rs.getInt("from_release")) {
+                        throw new DataModelVersionConflictException();
+                    }
+                    return new MigrationApproval(0L, rs.getLong("id"), rs.getLong("model_id"),
+                            digest, approved ? "APPROVED" : "REJECTED", actor, null, null,
+                            normalizedNote, true);
+                }, recordId);
+        Instant expiry = approved ? Instant.now().plusSeconds(86400) : null;
+        Long id = jdbc.query("""
+                INSERT INTO duno_data_model_migration_approval
+                    (migration_record_id, plan_sha256, decision, decided_by, expires_at, decision_note)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (migration_record_id) DO NOTHING
+                RETURNING id
+                """, rs -> rs.next() ? rs.getLong(1) : null,
+                recordId, candidate.planSha256(), candidate.decision(), actor, expiry, normalizedNote);
+        if (id == null) throw new IllegalStateException("该迁移计划已经完成审批，不允许重复决策");
+        audit(actor, candidate.modelId(), approved
+                ? "DATA_MODEL_MIGRATION_PLAN_APPROVED" : "DATA_MODEL_MIGRATION_PLAN_REJECTED");
+        return new MigrationApproval(id, recordId, candidate.modelId(), candidate.planSha256(),
+                candidate.decision(), actor, Instant.now(), expiry, normalizedNote, approved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MigrationApproval> listMigrationApprovals(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        findSummary(modelId);
+        return jdbc.query("""
+                SELECT a.id, a.migration_record_id, r.model_id, a.plan_sha256,
+                       r.plan_sha256 AS record_plan_sha256,
+                       a.decision, a.decided_by, a.decided_at, a.expires_at,
+                       a.decision_note, r.plan_snapshot::text AS plan_snapshot,
+                       r.target_draft_version, r.from_release,
+                       m.status AS model_status, m.version AS model_version,
+                       m.published_version
+                  FROM duno_data_model_migration_approval a
+                  JOIN duno_data_model_migration_record r ON r.id = a.migration_record_id
+                  JOIN duno_data_model m ON m.id = r.model_id
+                 WHERE r.model_id = ? ORDER BY a.decided_at DESC, a.id DESC
+                """, (rs, rowNum) -> {
+                    String digest = rs.getString("plan_sha256");
+                    String snapshot = rs.getString("plan_snapshot");
+                    java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
+                    boolean valid = digest.equals(rs.getString("record_plan_sha256"))
+                            && isMigrationApprovalUsable(
+                                    rs.getString("decision"), snapshot, digest,
+                                    expiry == null ? null : expiry.toInstant(),
+                                    rs.getString("model_status"), rs.getInt("model_version"),
+                                    rs.getInt("target_draft_version"), rs.getInt("published_version"),
+                                    rs.getInt("from_release"), Instant.now());
+                    return new MigrationApproval(rs.getLong("id"), rs.getLong("migration_record_id"),
+                            rs.getLong("model_id"), digest, rs.getString("decision"),
+                            rs.getLong("decided_by"), rs.getTimestamp("decided_at").toInstant(),
+                            expiry == null ? null : expiry.toInstant(), rs.getString("decision_note"), valid);
+                }, modelId);
+    }
+
+    @Transactional
+    public MigrationTask prepareMigrationTask(long recordId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
+        long actor = actorId();
+        MigrationTask existing = jdbc.query("""
+                SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256, t.status,
+                       t.execution_enabled, r.plan_sha256 AS record_plan_sha256
+                  FROM duno_data_model_migration_task t
+                  JOIN duno_data_model_migration_record r ON r.id = t.migration_record_id
+                 WHERE t.migration_record_id = ?
+                 FOR UPDATE OF t
+                """, rs -> {
+                    if (!rs.next()) return null;
+                    String taskDigest = rs.getString("plan_sha256");
+                    if (!taskDigest.equals(rs.getString("record_plan_sha256"))) {
+                        throw new IllegalStateException("已有迁移任务与不可变计划记录不一致");
+                    }
+                    return new MigrationTask(rs.getLong("id"), rs.getLong("migration_record_id"),
+                            rs.getLong("model_id"), taskDigest, rs.getString("status"),
+                            rs.getBoolean("execution_enabled"), false);
+                }, recordId);
+        if (existing != null) return existing;
+        MigrationTaskCandidate candidate = jdbc.query("""
+                SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
+                       r.target_draft_version, r.from_release, r.recorded_by,
+                       a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       a.decided_by AS approval_decided_by,
+                       m.status AS model_status, m.version AS model_version,
+                       m.published_version
+                  FROM duno_data_model_migration_record r
+                  JOIN duno_data_model_migration_approval a
+                    ON a.migration_record_id = r.id
+                  JOIN duno_data_model m ON m.id = r.model_id
+                 WHERE r.id = ?
+                 FOR UPDATE OF r, a, m
+                """, rs -> {
+                    if (!rs.next()) throw new IllegalArgumentException("迁移计划不存在或尚未审批");
+                    String digest = rs.getString("plan_sha256");
+                    String snapshot = rs.getString("plan_snapshot");
+                    String decision = rs.getString("decision");
+                    java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
+                    Instant expiresAt = expiry == null ? null : expiry.toInstant();
+                    String status = rs.getString("model_status");
+                    int version = rs.getInt("model_version");
+                    int targetVersion = rs.getInt("target_draft_version");
+                    int publishedVersion = rs.getInt("published_version");
+                    int fromRelease = rs.getInt("from_release");
+                    boolean integrity = verifyMigrationPlanSnapshot(snapshot, digest);
+                    boolean approvalValid = digest.equals(rs.getString("approval_hash"))
+                            && isMigrationApprovalUsable(decision, snapshot, digest, expiresAt,
+                                    status, version, targetVersion, publishedVersion, fromRelease, Instant.now());
+                    boolean draftCurrent = "DRAFT".equals(status)
+                            && version == targetVersion && publishedVersion == fromRelease;
+                    if (!isMigrationTaskPreparationAllowed(integrity, approvalValid, draftCurrent)) {
+                        throw new IllegalStateException("迁移计划预检未通过，不能创建执行任务");
+                    }
+                    return new MigrationTaskCandidate(rs.getLong("id"), rs.getLong("model_id"),
+                            digest, targetVersion, fromRelease);
+                }, recordId);
+        String idempotencyKey = "migration:" + candidate.recordId() + ":" + candidate.planSha256();
+        Long taskId = jdbc.query("""
+                INSERT INTO duno_data_model_migration_task
+                    (migration_record_id, model_id, plan_sha256, idempotency_key, status,
+                     execution_enabled, created_by)
+                VALUES (?, ?, ?, ?, 'PREPARED', FALSE, ?)
+                ON CONFLICT (migration_record_id) DO NOTHING
+                RETURNING id
+                """, rs -> rs.next() ? rs.getLong(1) : null,
+                candidate.recordId(), candidate.modelId(), candidate.planSha256(), idempotencyKey, actor);
+        boolean created = taskId != null;
+        if (!created) {
+            taskId = jdbc.queryForObject("""
+                    SELECT id FROM duno_data_model_migration_task
+                     WHERE migration_record_id = ? AND plan_sha256 = ?
+                    """, Long.class, candidate.recordId(), candidate.planSha256());
+            if (taskId == null) throw new IllegalStateException("已有任务与当前迁移计划不一致");
+        } else {
+            jdbc.update("""
+                    INSERT INTO duno_data_model_migration_task_event
+                        (task_id, event_type, from_status, to_status, actor_user_id, detail)
+                    VALUES (?, 'TASK_PREPARED', NULL, 'PREPARED', ?, '审批及版本预检通过；DDL执行保持关闭')
+                    """, taskId, actor);
+            audit(actor, candidate.modelId(), "DATA_MODEL_MIGRATION_TASK_PREPARED");
+        }
+        return new MigrationTask(taskId, candidate.recordId(), candidate.modelId(),
+                candidate.planSha256(), "PREPARED", false, created);
+    }
+
+    @Transactional
+    public MigrationTask cancelMigrationTask(long taskId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        long actor = actorId();
+        MigrationTask current = jdbc.query("""
+                SELECT id, migration_record_id, model_id, plan_sha256, status, execution_enabled
+                  FROM duno_data_model_migration_task
+                 WHERE id = ?
+                 FOR UPDATE
+                """, rs -> {
+                    if (!rs.next()) throw new IllegalArgumentException("迁移任务不存在");
+                    return new MigrationTask(rs.getLong("id"), rs.getLong("migration_record_id"),
+                            rs.getLong("model_id"), rs.getString("plan_sha256"),
+                            rs.getString("status"), rs.getBoolean("execution_enabled"), false);
+                }, taskId);
+        if (!isMigrationTaskCancellationAllowed(current.status(), current.executionEnabled())) {
+            throw new IllegalStateException("只有尚未执行且执行开关关闭的 PREPARED 任务可以取消");
+        }
+        int changed = jdbc.update("""
+                UPDATE duno_data_model_migration_task
+                   SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND status = 'PREPARED' AND execution_enabled = FALSE
+                """, taskId);
+        if (changed != 1) {
+            throw new IllegalStateException("迁移任务状态已变化，取消操作未完成");
+        }
+        jdbc.update("""
+                INSERT INTO duno_data_model_migration_task_event
+                    (task_id, event_type, from_status, to_status, actor_user_id, detail)
+                VALUES (?, 'TASK_CANCELLED', 'PREPARED', 'CANCELLED', ?, '操作者主动取消；未执行任何SQL')
+                """, taskId, actor);
+        audit(actor, current.modelId(), "DATA_MODEL_MIGRATION_TASK_CANCELLED");
+        return new MigrationTask(current.id(), current.migrationRecordId(), current.modelId(),
+                current.planSha256(), "CANCELLED", false, false);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MigrationTask> listMigrationTasks(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        findSummary(modelId);
+        return jdbc.query("""
+                SELECT id, migration_record_id, model_id, plan_sha256, status,
+                       execution_enabled, (created_at) AS created_at
+                  FROM duno_data_model_migration_task
+                 WHERE model_id = ? ORDER BY created_at DESC, id DESC
+                """, (rs, rowNum) -> new MigrationTask(rs.getLong("id"),
+                rs.getLong("migration_record_id"), rs.getLong("model_id"),
+                rs.getString("plan_sha256"), rs.getString("status"),
+                rs.getBoolean("execution_enabled"), false), modelId);
+    }
+
+    @Transactional(readOnly = true)
+    public MigrationTaskInspection inspectMigrationTask(long taskId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        return jdbc.query("""
+                SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256 AS task_plan_sha256,
+                       t.status AS task_status, t.execution_enabled,
+                       r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
+                       r.target_draft_version, r.from_release,
+                       a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       m.status AS model_status, m.version AS model_version,
+                       m.published_version
+                  FROM duno_data_model_migration_task t
+                  JOIN duno_data_model_migration_record r ON r.id = t.migration_record_id
+                  JOIN duno_data_model m ON m.id = t.model_id
+                  LEFT JOIN duno_data_model_migration_approval a
+                    ON a.migration_record_id = r.id
+                 WHERE t.id = ?
+                """, rs -> {
+                    if (!rs.next()) throw new IllegalArgumentException("迁移任务不存在");
+                    String taskDigest = rs.getString("task_plan_sha256");
+                    String recordDigest = rs.getString("record_plan_sha256");
+                    String snapshot = rs.getString("plan_snapshot");
+                    boolean integrity = taskDigest != null && taskDigest.equals(recordDigest)
+                            && verifyMigrationPlanSnapshot(snapshot, recordDigest);
+                    java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
+                    Instant expiresAt = expiry == null ? null : expiry.toInstant();
+                    int modelVersion = rs.getInt("model_version");
+                    int targetVersion = rs.getInt("target_draft_version");
+                    int publishedVersion = rs.getInt("published_version");
+                    int fromRelease = rs.getInt("from_release");
+                    long approvalDecider = rs.getLong("approval_decided_by");
+                    boolean approvalIndependent = !rs.wasNull()
+                            && approvalDecider != rs.getLong("recorded_by");
+                    boolean approvalValid = recordDigest != null
+                            && recordDigest.equals(rs.getString("approval_hash"))
+                            && approvalIndependent
+                            && isMigrationApprovalUsable(rs.getString("decision"), snapshot,
+                                    recordDigest, expiresAt, rs.getString("model_status"),
+                                    modelVersion, targetVersion, publishedVersion,
+                                    fromRelease, Instant.now());
+                    boolean draftCurrent = "DRAFT".equals(rs.getString("model_status"))
+                            && modelVersion == targetVersion && publishedVersion == fromRelease;
+                    String status = rs.getString("task_status");
+                    boolean executionEnabled = rs.getBoolean("execution_enabled");
+                    List<String> blockers = migrationTaskInspectionBlockers(
+                            integrity, approvalValid, approvalIndependent, draftCurrent, status, executionEnabled);
+                    return new MigrationTaskInspection(rs.getLong("id"),
+                            rs.getLong("migration_record_id"), rs.getLong("model_id"),
+                            taskDigest, status, integrity, approvalValid, approvalIndependent, draftCurrent,
+                            executionEnabled, false, expiresAt, blockers);
+                }, taskId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MigrationTaskEvent> listMigrationTaskEvents(long taskId, long afterId, int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        if (!isMigrationTaskEventPageValid(afterId, limit)) {
+            throw new IllegalArgumentException("事件游标不能小于0，分页大小必须在1到200之间");
+        }
+        Integer exists = jdbc.query("""
+                SELECT 1 FROM duno_data_model_migration_task WHERE id = ?
+                """, rs -> rs.next() ? rs.getInt(1) : null, taskId);
+        if (exists == null) throw new IllegalArgumentException("迁移任务不存在");
+        return jdbc.query("""
+                SELECT id, task_id, event_type, from_status, to_status,
+                       actor_user_id, detail, occurred_at
+                  FROM duno_data_model_migration_task_event
+                 WHERE task_id = ? AND id > ?
+                 ORDER BY id
+                 LIMIT ?
+                """, (rs, rowNum) -> new MigrationTaskEvent(rs.getLong("id"),
+                rs.getLong("task_id"), rs.getString("event_type"),
+                rs.getString("from_status"), rs.getString("to_status"),
+                rs.getLong("actor_user_id"), rs.getString("detail"),
+                rs.getTimestamp("occurred_at").toInstant()), taskId, afterId, limit);
+    }
+
+    @Transactional(readOnly = true)
+    public MigrationPreflight migrationPreflight(long recordId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
+        return jdbc.query("""
+                SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
+                       r.target_draft_version, r.from_release,
+                       a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       m.status AS model_status, m.version AS model_version,
+                       m.published_version
+                  FROM duno_data_model_migration_record r
+                  JOIN duno_data_model m ON m.id = r.model_id
+                  LEFT JOIN duno_data_model_migration_approval a
+                    ON a.migration_record_id = r.id
+                 WHERE r.id = ?
+                """, rs -> {
+                    if (!rs.next()) throw new IllegalArgumentException("迁移记录不存在");
+                    Instant now = Instant.now();
+                    String digest = rs.getString("plan_sha256");
+                    boolean integrity = verifyMigrationPlanSnapshot(
+                            rs.getString("plan_snapshot"), digest);
+                    String decision = rs.getString("decision");
+                    String approvalHash = rs.getString("approval_hash");
+                    java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
+                    Instant expiresAt = expiry == null ? null : expiry.toInstant();
+                    String status = rs.getString("model_status");
+                    int version = rs.getInt("model_version");
+                    int targetVersion = rs.getInt("target_draft_version");
+                    int publishedVersion = rs.getInt("published_version");
+                    int fromRelease = rs.getInt("from_release");
+                    boolean draftCurrent = "DRAFT".equals(status)
+                            && version == targetVersion && publishedVersion == fromRelease;
+                    boolean approvalValid = isMigrationApprovalUsable(
+                            decision, rs.getString("plan_snapshot"),
+                            digest, expiresAt, status, version, targetVersion,
+                            publishedVersion, fromRelease, now)
+                            && digest.equals(approvalHash);
+                    List<String> blockers = new ArrayList<>();
+                    if (!integrity) blockers.add("迁移计划快照摘要校验失败");
+                    if (!"APPROVED".equals(decision)) {
+                        blockers.add("迁移计划尚未获得批准" + ("REJECTED".equals(decision) ? "（已拒绝）" : ""));
+                    } else if (!approvalValid) {
+                        blockers.add("审批已失效、摘要不匹配或已过期");
+                    }
+                    if (!draftCurrent) blockers.add("模型状态或版本已变化，需要重新生成并审批迁移计划");
+                    return new MigrationPreflight(recordId, rs.getLong("model_id"), digest,
+                            integrity, approvalValid, draftCurrent, blockers.isEmpty(),
+                            false, blockers);
+                }, recordId);
+    }
+
+    @Transactional
+    public ModelRelease publish(long modelId, int expectedVersion) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (modelId < 1 || expectedVersion < 1) {
+            throw new IllegalArgumentException("模型ID和版本必须大于0");
+        }
+        long actor = actorId();
+        String status = lockStatus(modelId);
+        if (!"DRAFT".equals(status)) {
+            throw new IdentityAccessDeniedException("只有草稿状态的数据模型可以发布");
+        }
+        Integer currentVersion = jdbc.queryForObject(
+                "SELECT version FROM duno_data_model WHERE id = ?", Integer.class, modelId);
+        if (currentVersion == null || currentVersion != expectedVersion) {
+            throw new DataModelVersionConflictException();
+        }
+        ModelDetail detail = findDetail(modelId);
+        String sql = renderCreateTableSql(detail.model(), detail.fields());
+        String tableName = physicalTableName(detail.model().modelCode());
+        String digest = sha256(sql);
+        Integer previousRelease = jdbc.queryForObject(
+                "SELECT published_version FROM duno_data_model WHERE id = ?", Integer.class, modelId);
+        int releaseNumber = (previousRelease == null ? 0 : previousRelease) + 1;
+        ModelRelease release = jdbc.queryForObject("""
+                INSERT INTO duno_data_model_release
+                    (model_id, release_number, source_model_version, table_name,
+                     sql_sha256, snapshot, released_by)
+                VALUES (?, ?, ?, ?, ?, jsonb_build_object(
+                    'modelCode', ?, 'modelName', ?, 'description', ?, 'tableName', ?, 'sql', ?,
+                    'fields', COALESCE((
+                        SELECT jsonb_agg(jsonb_build_object(
+                            'fieldCode', field_code, 'fieldName', field_name,
+                            'fieldType', field_type, 'required', required,
+                            'uniqueValue', unique_value, 'lengthLimit', length_limit,
+                            'sortOrder', sort_order
+                        ) ORDER BY sort_order, id)
+                        FROM duno_data_model_field WHERE model_id = ?
+                    ), '[]'::jsonb)
+                ), ?)
+                RETURNING release_number, source_model_version, table_name, sql_sha256,
+                          snapshot::text AS snapshot, released_at
+                """, (rs, rowNum) -> new ModelRelease(
+                rs.getInt("release_number"), rs.getInt("source_model_version"),
+                rs.getString("table_name"), rs.getString("sql_sha256"),
+                rs.getString("snapshot"), rs.getTimestamp("released_at").toInstant(),
+                verifyReleaseSnapshot(rs.getString("table_name"), rs.getString("sql_sha256"),
+                        rs.getString("snapshot"))),
+                modelId, releaseNumber, currentVersion, tableName, digest,
+                detail.model().modelCode(), detail.model().modelName(), detail.model().description(),
+                tableName, sql, modelId, actor);
+        int changed = jdbc.update("""
+                UPDATE duno_data_model
+                   SET published_version = ?, version = version + 1,
+                       updated_by = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND status = 'DRAFT' AND version = ?
+                """, releaseNumber, actor, modelId, expectedVersion);
+        if (changed != 1) throw new DataModelVersionConflictException();
+        audit(actor, modelId, "DATA_MODEL_RELEASE_PUBLISHED");
+        return release;
+    }
+
+    static boolean verifyMigrationPlanSnapshot(String snapshot, String expectedDigest) {
+        return snapshot != null && expectedDigest != null && expectedDigest.matches("[0-9a-f]{64}")
+                && sha256(snapshot).equals(expectedDigest);
+    }
+
+    static boolean verifyReleaseSnapshot(String tableName, String expectedDigest, String snapshot) {
+        if (tableName == null || expectedDigest == null || snapshot == null) return false;
+        try {
+            var node = JSON.readTree(snapshot);
+            String snapshotTable = node.path("tableName").asText(null);
+            String sql = node.path("sql").asText(null);
+            return tableName.equals(snapshotTable) && sql != null
+                    && expectedDigest.equals(sha256(sql));
+        } catch (java.io.IOException invalidSnapshot) {
+            return false;
+        }
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 不可用", impossible);
+        }
+    }
+
+    @Transactional
+    public long create(String code, String name, String description, List<FieldDefinition> fields) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        validateModel(code, name, description, fields);
+        long actor = actorId();
+        Long id = jdbc.queryForObject("""
+                INSERT INTO duno_data_model
+                    (model_code, model_name, description, created_by, updated_by)
+                VALUES (?, ?, ?, ?, ?)
+                RETURNING id
+                """, Long.class, code, name, normalizeDescription(description), actor, actor);
+        if (id == null) throw new IllegalStateException("数据模型创建失败");
+        replaceFields(id, fields);
+        audit(actor, id, "DATA_MODEL_DRAFT_CREATED");
+        return id;
+    }
+
+    @Transactional
+    public boolean update(long modelId, int expectedVersion, String name, String description, List<FieldDefinition> fields) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
+        if (expectedVersion < 1) throw new IllegalArgumentException("模型版本必须大于0");
+        validateModelName(name, description);
+        validateFields(fields);
+        long actor = actorId();
+        String status = lockStatus(modelId);
+        if (!"DRAFT".equals(status)) {
+            throw new IdentityAccessDeniedException("只有草稿状态的数据模型可以编辑");
+        }
+        Integer currentVersion = jdbc.queryForObject(
+                "SELECT version FROM duno_data_model WHERE id = ?", Integer.class, modelId);
+        if (currentVersion == null || currentVersion != expectedVersion) {
+            throw new DataModelVersionConflictException();
+        }
+        int changed = jdbc.update("""
+                UPDATE duno_data_model
+                   SET model_name = ?, description = ?, version = version + 1,
+                       updated_by = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND status = 'DRAFT' AND version = ?
+                """, name, normalizeDescription(description), actor, modelId, expectedVersion);
+        if (changed != 1) throw new IllegalArgumentException("数据模型不存在或状态已变化");
+        replaceFields(modelId, fields);
+        audit(actor, modelId, "DATA_MODEL_DRAFT_UPDATED");
+        return true;
+    }
+
+    @Transactional(readOnly = true)
+    public ModelSqlPreview preview(long modelId) {
+        ModelDetail detail = get(modelId);
+        if (!"DRAFT".equals(detail.model().status())) {
+            throw new IdentityAccessDeniedException("只有草稿状态的数据模型可以生成建表预览");
+        }
+        return new ModelSqlPreview(physicalTableName(detail.model().modelCode()),
+                renderCreateTableSql(detail.model(), detail.fields()),
+                List.of("此内容仅为 SQL 预览，不会执行或修改数据库。",
+                        "发布前仍需完成租户隔离、数据权限和字段迁移策略评审。",
+                        "唯一值字段将生成唯一约束；PostgreSQL 允许唯一约束包含多个 NULL。"));
+    }
+
+    static String physicalTableName(String modelCode) {
+        if (modelCode == null || !modelCode.matches("[a-z][a-z0-9_]{1,62}")) {
+            throw new IllegalArgumentException("模型编码不符合安全标识符规则");
+        }
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(modelCode.getBytes(StandardCharsets.UTF_8));
+            String suffix = HexFormat.of().formatHex(digest, 0, 4);
+            String readable = modelCode.substring(0, Math.min(modelCode.length(), 42));
+            return "duno_biz_" + readable + "_" + suffix;
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 不可用", impossible);
+        }
+    }
+
+    static String renderCreateTableSql(ModelSummary model, List<FieldDefinition> fields) {
+        if (model == null || fields == null || fields.size() > MAX_FIELDS) {
+            throw new IllegalArgumentException("模型或字段定义无效");
+        }
+        validateFields(fields);
+        String table = physicalTableName(model.modelCode());
+        List<String> columns = new ArrayList<>();
+        columns.add("    \"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY");
+        for (FieldDefinition field : fields) {
+            String sqlType = switch (FieldType.valueOf(field.fieldType())) {
+                case STRING -> "VARCHAR(" + (field.lengthLimit() == null ? 255 : field.lengthLimit()) + ")";
+                case TEXT -> "TEXT";
+                case INTEGER -> "INTEGER";
+                case DECIMAL -> "NUMERIC(18, 4)";
+                case BOOLEAN -> "BOOLEAN";
+                case DATE -> "DATE";
+                case DATETIME -> "TIMESTAMPTZ";
+            };
+            StringBuilder column = new StringBuilder("    \"")
+                    .append(field.fieldCode()).append("\" ").append(sqlType);
+            if (field.required()) column.append(" NOT NULL");
+            if (field.uniqueValue()) column.append(" UNIQUE");
+            columns.add(column.toString());
+        }
+        columns.add("    \"created_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP");
+        columns.add("    \"updated_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP");
+        return "CREATE TABLE \"" + table + "\" (\n"
+                + String.join(",\n", columns) + "\n);";
+    }
+
+    @Transactional
+    public boolean archive(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
+        long actor = actorId();
+        String status = lockStatus(modelId);
+        if ("ARCHIVED".equals(status)) return false;
+        jdbc.update("""
+                UPDATE duno_data_model
+                   SET status = 'ARCHIVED', version = version + 1,
+                       updated_by = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?
+                """, actor, modelId);
+        audit(actor, modelId, "DATA_MODEL_DRAFT_ARCHIVED");
+        return true;
+    }
+
+    private ModelSummary findSummary(long id) {
+        try {
+            return jdbc.queryForObject("""
+                    SELECT m.id, m.model_code, m.model_name, m.description, m.status,
+                           m.version, COUNT(f.id) AS field_count, m.updated_at
+                      FROM duno_data_model m
+                      LEFT JOIN duno_data_model_field f ON f.model_id = m.id
+                     WHERE m.id = ?
+                     GROUP BY m.id
+                    """, (rs, rowNum) -> new ModelSummary(
+                    rs.getLong("id"), rs.getString("model_code"), rs.getString("model_name"),
+                    rs.getString("description"), rs.getString("status"), rs.getInt("version"),
+                    rs.getInt("field_count"), rs.getTimestamp("updated_at").toInstant()), id);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("数据模型不存在");
+        }
+    }
+
+    private String lockStatus(long id) {
+        try {
+            return jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
+                    String.class, id);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("数据模型不存在");
+        }
+    }
+
+    private void replaceFields(long modelId, List<FieldDefinition> fields) {
+        jdbc.update("DELETE FROM duno_data_model_field WHERE model_id = ?", modelId);
+        for (int index = 0; index < fields.size(); index++) {
+            FieldDefinition field = fields.get(index);
+            jdbc.update("""
+                    INSERT INTO duno_data_model_field
+                        (model_id, field_code, field_name, field_type, required, unique_value, length_limit, sort_order)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """, modelId, field.fieldCode(), field.fieldName(), field.fieldType(),
+                    field.required(), field.uniqueValue(), field.lengthLimit(),
+                    field.sortOrder() < 0 ? index : field.sortOrder());
+        }
+    }
+
+    private void audit(long actor, long subject, String event) {
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES (?, ?, ?, jsonb_build_object('modelId', ?, 'operation', 'metadata'))
+                """, event, actor, subject, subject);
+    }
+
+    private long actorId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth instanceof AnonymousAuthenticationToken || !auth.isAuthenticated()
+                || auth.getName() == null || auth.getName().isBlank() || "anonymousUser".equals(auth.getName())) {
+            throw new IdentityAccessDeniedException("需要有效的登录身份");
+        }
+        try {
+            Long id = jdbc.queryForObject(
+                    "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                    Long.class, auth.getName());
+            if (id == null) throw new IdentityAccessDeniedException("当前操作者账户不可用");
+            return id;
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("当前操作者账户不可用");
+        }
+    }
+
+    private static void validateModel(String code, String name, String description, List<FieldDefinition> fields) {
+        if (code == null || !code.matches("[a-z][a-z0-9_]{1,62}")) {
+            throw new IllegalArgumentException("模型编码必须以小写字母开头，且仅包含小写字母、数字和下划线（2到63位）");
+        }
+        validateModelName(name, description);
+        validateFields(fields);
+    }
+
+    private static void validateModelName(String name, String description) {
+        validateText(name, 128, "模型名称");
+        if (description != null && description.length() > 512) {
+            throw new IllegalArgumentException("模型说明长度不能超过512");
+        }
+    }
+
+    private static void validateFields(List<FieldDefinition> fields) {
+        if (fields == null || fields.size() > MAX_FIELDS) {
+            throw new IllegalArgumentException("字段定义集合不能为空，且单个模型最多支持100个字段");
+        }
+        Set<String> codes = new HashSet<>();
+        for (FieldDefinition field : fields) {
+            if (field == null || field.fieldCode() == null
+                    || !field.fieldCode().matches("[a-z][a-z0-9_]{0,62}")) {
+                throw new IllegalArgumentException("字段编码必须以小写字母开头，且仅包含小写字母、数字和下划线");
+            }
+            if (RESERVED_FIELD_CODES.contains(field.fieldCode().toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("字段编码 " + field.fieldCode() + " 为系统保留字段");
+            }
+            if (!codes.add(field.fieldCode())) throw new IllegalArgumentException("字段编码不能重复：" + field.fieldCode());
+            validateText(field.fieldName(), 128, "字段名称");
+            FieldType type;
+            try {
+                type = FieldType.valueOf(field.fieldType());
+            } catch (RuntimeException invalid) {
+                throw new IllegalArgumentException("字段类型不受支持：" + field.fieldType());
+            }
+            if (field.lengthLimit() != null) {
+                if (field.lengthLimit() < 1 || field.lengthLimit() > 4000
+                        || (type != FieldType.STRING && type != FieldType.TEXT)) {
+                    throw new IllegalArgumentException("长度限制仅适用于字符串或文本字段，范围为1到4000");
+                }
+            }
+            if (field.sortOrder() < 0) throw new IllegalArgumentException("字段排序值不能小于0");
+        }
+    }
+
+    private static void validateText(String value, int max, String label) {
+        if (value == null || value.isBlank() || value.length() > max || !value.equals(value.trim())) {
+            throw new IllegalArgumentException(label + "不能为空、不能有首尾空格且长度不能超过" + max);
+        }
+    }
+
+    private static String normalizeDescription(String value) {
+        return value == null ? "" : value;
+    }
+
+    public enum FieldType { STRING, TEXT, INTEGER, DECIMAL, BOOLEAN, DATE, DATETIME }
+
+    static List<String> migrationTaskInspectionBlockers(boolean integrityVerified,
+                                                           boolean approvalValid,
+                                                           boolean approvalIndependent,
+                                                           boolean draftCurrent,
+                                                           String status,
+                                                           boolean executionEnabled) {
+        List<String> blockers = new ArrayList<>();
+        if (!integrityVerified) blockers.add("迁移任务与原始计划快照摘要不一致");
+        if (!approvalValid) blockers.add("迁移审批不存在、已失效或已过期");
+        if (!approvalIndependent) blockers.add("审批人与迁移计划创建者必须是不同用户");
+        if (!draftCurrent) blockers.add("模型草稿或已发布版本已变化");
+        if (!"PREPARED".equals(status)) blockers.add("任务当前状态不是 PREPARED");
+        if (executionEnabled) blockers.add("检测到执行开关异常开启");
+        blockers.add("平台尚未开放真实 DDL 执行");
+        return List.copyOf(blockers);
+    }
+
+    static boolean isMigrationTaskEventPageValid(long afterId, int limit) {
+        return afterId >= 0 && limit >= 1 && limit <= 200;
+    }
+
+    static boolean isMigrationTaskCancellationAllowed(String status, boolean executionEnabled) {
+        return "PREPARED".equals(status) && !executionEnabled;
+    }
+
+    static boolean isMigrationTaskPreparationAllowed(boolean integrityVerified,
+                                                         boolean approvalValid, boolean draftCurrent) {
+        return integrityVerified && approvalValid && draftCurrent;
+    }
+
+    static boolean isMigrationApprovalUsable(String decision, String snapshot, String digest,
+                                              Instant expiry, String modelStatus, int modelVersion,
+                                              int targetDraftVersion, int publishedVersion,
+                                              int fromRelease, Instant now) {
+        return "APPROVED".equals(decision)
+                && verifyMigrationPlanSnapshot(snapshot, digest)
+                && "DRAFT".equals(modelStatus)
+                && modelVersion == targetDraftVersion
+                && publishedVersion == fromRelease
+                && expiry != null && expiry.isAfter(now);
+    }
+
+    public record ModelSummary(long id, String modelCode, String modelName, String description,
+                               String status, int version, int fieldCount, java.time.Instant updatedAt) { }
+    public record ModelDetail(ModelSummary model, List<FieldDefinition> fields) { }
+    public record ModelSqlPreview(String tableName, String sql, List<String> notes) { }
+    public record ModelRelease(int releaseNumber, int sourceModelVersion, String tableName,
+                               String sqlSha256, String snapshot, java.time.Instant releasedAt,
+                               boolean integrityVerified) { }
+    public record FieldChange(String operation, String fieldCode, String previousType,
+                              String nextType, String risk, String explanation) { }
+    public record ModelMigrationPlan(int fromRelease, int draftVersion, String tableName,
+                                     List<FieldChange> changes, List<String> safeSqlSuggestions,
+                                     boolean manualReviewRequired, List<String> notes) { }
+    public record MigrationRecord(long id, long modelId, int fromRelease, int targetDraftVersion,
+                                  String tableName, String planSha256, boolean integrityVerified, boolean created, String snapshot) { }
+    public record MigrationApproval(long id, long migrationRecordId, long modelId, String planSha256,
+                                    String decision, long decidedBy, Instant decidedAt, Instant expiresAt,
+                                    String decisionNote, boolean valid) { }
+    private record MigrationTaskCandidate(long recordId, long modelId, String planSha256,
+                                          int targetDraftVersion, int fromRelease) { }
+    public record MigrationTaskInspection(long taskId, long migrationRecordId, long modelId,
+                                           String planSha256, String status,
+                                           boolean integrityVerified, boolean approvalValid, boolean approvalIndependent,
+                                           boolean draftCurrent, boolean executionEnabled,
+                                           boolean executionAvailable, Instant approvalExpiresAt,
+                                           List<String> blockers) { }
+    public record MigrationTaskEvent(long id, long taskId, String eventType,
+                                     String fromStatus, String toStatus, long actorUserId,
+                                     String detail, Instant occurredAt) { }
+    public record MigrationTask(long id, long migrationRecordId, long modelId, String planSha256,
+                                String status, boolean executionEnabled, boolean created) { }
+    public record MigrationPreflight(long recordId, long modelId, String planSha256,
+                                     boolean integrityVerified, boolean approvalValid,
+                                     boolean draftCurrent, boolean reviewReady,
+                                     boolean executionEnabled, List<String> blockers) { }
+    public record FieldDefinition(String fieldCode, String fieldName, String fieldType,
+                                  boolean required, boolean uniqueValue, Integer lengthLimit, int sortOrder) { }
+}

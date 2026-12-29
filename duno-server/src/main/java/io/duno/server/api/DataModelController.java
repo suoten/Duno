@@ -1,0 +1,189 @@
+package io.duno.server.api;
+
+import io.duno.core.api.ApiResponse;
+import io.duno.server.developer.DataModelDraftService;
+import io.duno.server.developer.DataModelDraftService.FieldDefinition;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@Validated
+@RequestMapping("/api/v1/developer/models")
+public class DataModelController {
+    private final DataModelDraftService models;
+
+    public DataModelController(DataModelDraftService models) {
+        this.models = models;
+    }
+
+    @GetMapping
+    public ApiResponse<List<DataModelDraftService.ModelSummary>> list(HttpServletRequest request) {
+        return ApiResponse.ok(models.list(), traceId(request));
+    }
+
+    @GetMapping("/{modelId}")
+    public ApiResponse<DataModelDraftService.ModelDetail> get(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.get(modelId), traceId(request));
+    }
+
+    @PostMapping
+    public ApiResponse<Long> create(@Valid @RequestBody ModelDraftRequest body, HttpServletRequest request) {
+        long id = models.create(body.modelCode(), body.modelName(), body.description(),
+                body.fields().stream().map(FieldRequest::toDefinition).toList());
+        return ApiResponse.ok(id, traceId(request));
+    }
+
+    @GetMapping("/{modelId}/releases")
+    public ApiResponse<List<DataModelDraftService.ModelRelease>> releases(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.listReleases(modelId), traceId(request));
+    }
+
+    @PostMapping("/{modelId}/releases")
+    public ApiResponse<DataModelDraftService.ModelRelease> publish(
+            @PathVariable long modelId, @Valid @RequestBody PublishRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.publish(modelId, body.expectedVersion()), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/migration-records")
+    public ApiResponse<List<DataModelDraftService.MigrationRecord>> migrationRecords(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.listMigrationRecords(modelId), traceId(request));
+    }
+
+    @PostMapping("/{modelId}/migration-records")
+    public ApiResponse<DataModelDraftService.MigrationRecord> recordMigrationPlan(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.recordMigrationPlan(modelId), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/migration-approvals")
+    public ApiResponse<List<DataModelDraftService.MigrationApproval>> migrationApprovals(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.listMigrationApprovals(modelId), traceId(request));
+    }
+
+    @PostMapping("/migration-records/{recordId}/tasks")
+    public ApiResponse<DataModelDraftService.MigrationTask> prepareMigrationTask(
+            @PathVariable long recordId, HttpServletRequest request) {
+        return ApiResponse.ok(models.prepareMigrationTask(recordId), traceId(request));
+    }
+
+    @GetMapping("/migration-tasks/{taskId}/inspection")
+    public ApiResponse<DataModelDraftService.MigrationTaskInspection> inspectMigrationTask(
+            @PathVariable long taskId, HttpServletRequest request) {
+        return ApiResponse.ok(models.inspectMigrationTask(taskId), traceId(request));
+    }
+
+    @GetMapping("/migration-tasks/{taskId}/events")
+    public ApiResponse<List<DataModelDraftService.MigrationTaskEvent>> migrationTaskEvents(
+            @PathVariable long taskId,
+            @RequestParam(defaultValue = "0") long afterId,
+            @RequestParam(defaultValue = "100") int limit,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.listMigrationTaskEvents(taskId, afterId, limit), traceId(request));
+    }
+
+    @PostMapping("/migration-tasks/{taskId}/cancel")
+    public ApiResponse<DataModelDraftService.MigrationTask> cancelMigrationTask(
+            @PathVariable long taskId, HttpServletRequest request) {
+        return ApiResponse.ok(models.cancelMigrationTask(taskId), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/migration-tasks")
+    public ApiResponse<List<DataModelDraftService.MigrationTask>> migrationTasks(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.listMigrationTasks(modelId), traceId(request));
+    }
+
+    @GetMapping("/migration-records/{recordId}/preflight")
+    public ApiResponse<DataModelDraftService.MigrationPreflight> migrationPreflight(
+            @PathVariable long recordId, HttpServletRequest request) {
+        return ApiResponse.ok(models.migrationPreflight(recordId), traceId(request));
+    }
+
+    @PostMapping("/migration-records/{recordId}/approve")
+    public ApiResponse<DataModelDraftService.MigrationApproval> approveMigrationPlan(
+            @PathVariable long recordId, @Valid @RequestBody MigrationDecisionRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.decideMigrationPlan(recordId, true, body.note()), traceId(request));
+    }
+
+    @PostMapping("/migration-records/{recordId}/reject")
+    public ApiResponse<DataModelDraftService.MigrationApproval> rejectMigrationPlan(
+            @PathVariable long recordId, @Valid @RequestBody MigrationDecisionRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.decideMigrationPlan(recordId, false, body.note()), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/migration-plan")
+    public ApiResponse<DataModelDraftService.ModelMigrationPlan> migrationPlan(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.migrationPlan(modelId), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/preview")
+    public ApiResponse<DataModelDraftService.ModelSqlPreview> preview(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.preview(modelId), traceId(request));
+    }
+
+    @PutMapping("/{modelId}")
+    public ApiResponse<Boolean> update(@PathVariable long modelId,
+            @Valid @RequestBody ModelUpdateRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(models.update(modelId, body.expectedVersion(), body.modelName(), body.description(),
+                body.fields().stream().map(FieldRequest::toDefinition).toList()),
+                traceId(request));
+    }
+
+    @DeleteMapping("/{modelId}")
+    public ApiResponse<Boolean> archive(@PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.archive(modelId), traceId(request));
+    }
+
+    private static String traceId(HttpServletRequest request) {
+        Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
+        return value instanceof String id ? id : "unknown";
+    }
+
+    public record PublishRequest(@Min(1) int expectedVersion) { }
+    public record MigrationDecisionRequest(@Size(max = 1000) String note) { }
+
+    public record ModelDraftRequest(
+            @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{1,62}") String modelCode,
+            @NotBlank @Size(max = 128) String modelName,
+            @Size(max = 512) String description,
+            @NotNull @Size(max = 100) List<@NotNull @Valid FieldRequest> fields) { }
+
+    public record ModelUpdateRequest(
+            @Min(1) int expectedVersion,
+            @NotBlank @Size(max = 128) String modelName,
+            @Size(max = 512) String description,
+            @NotNull @Size(max = 100) List<@Valid FieldRequest> fields) { }
+
+    public record FieldRequest(
+            @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{0,62}") String fieldCode,
+            @NotBlank @Size(max = 128) String fieldName,
+            @NotBlank @Size(max = 16) String fieldType,
+            boolean required,
+            boolean uniqueValue,
+            @Min(1) @Max(4000) Integer lengthLimit,
+            @Min(0) int sortOrder) {
+        FieldDefinition toDefinition() {
+            return new FieldDefinition(fieldCode, fieldName, fieldType, required,
+                    uniqueValue, lengthLimit, sortOrder);
+        }
+    }
+}
