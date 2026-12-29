@@ -29,7 +29,13 @@ class BackupRetentionEvaluationServiceTest {
                 java.time.Instant.now(), List.of(candidate), "preview only");
         when(retention.previewForSystem(30, 3, 200)).thenReturn(plan);
         when(jdbc.query(contains("FROM duno_backup_retention_evaluation"), any(RowMapper.class)))
-                .thenReturn(List.of(new BackupRetentionEvaluationServiceTestSnapshot(4, "[12,13]")));
+                .thenAnswer(invocation -> {
+                    RowMapper mapper = invocation.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getLong("id")).thenReturn(4L);
+                    when(rs.getString("candidate_snapshot")).thenReturn("[12,13]");
+                    return List.of(mapper.mapRow(rs, 0));
+                });
         when(jdbc.queryForObject(contains("INSERT INTO duno_backup_retention_evaluation"), any(RowMapper.class),
                 any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new BackupRetentionEvaluationService.EvaluationRun(5, "SUCCEEDED", 30, 3,
@@ -51,5 +57,4 @@ class BackupRetentionEvaluationServiceTest {
                 eq(30), eq(3), eq(200), eq("IllegalStateException"));
     }
 
-    private record BackupRetentionEvaluationServiceTestSnapshot(long id, String json) { }
 }
