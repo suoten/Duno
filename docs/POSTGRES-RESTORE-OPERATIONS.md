@@ -428,3 +428,15 @@ per quarantine record. This is a database-level backstop to the service's
 request/quarantine row locks and per-execution advisory lock. Failed attempts
 remain append-only and do not block a later manually reviewed retry. CI checks
 that both indexes are installed after all PostgreSQL migrations.
+
+
+### PostgreSQL concurrency smoke tests for physical deletion
+
+CI uses independent PostgreSQL sessions to hold an uncommitted PREPARING row
+while a competing insert attempts the same request or quarantine. The contender
+must wait for the first transaction and then receive a unique-index violation.
+The test also confirms FAILED history does not block a later PREPARING retry,
+and that the reconciler's try-advisory-lock cannot acquire the execution lock
+while a live executor holds it. These tests exercise PostgreSQL concurrency
+primitives and lock semantics; they are not a full filesystem deletion
+end-to-end test.

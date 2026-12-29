@@ -135,6 +135,10 @@ jobs:
           quarantine_index=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_indexes WHERE schemaname='public' AND tablename='duno_backup_quarantine_deletion_execution' AND indexname='uq_duno_quarantine_delete_execution_preparing_quarantine' AND indexdef LIKE '%UNIQUE%' AND indexdef LIKE '%PREPARING%'")
           test "$request_index" -eq 1
           test "$quarantine_index" -eq 1
+      - name: Exercise PostgreSQL quarantine deletion concurrency primitives
+        env:
+          PGPASSWORD: duno_ci_only
+        run: bash scripts/ci/test-quarantine-deletion-concurrency.sh
       - name: Verify PostgreSQL restore verification report schema
         env:
           PGPASSWORD: duno_ci_only
