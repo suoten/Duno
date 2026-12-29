@@ -339,9 +339,14 @@ public class BackupQuarantineService {
     }
 
     private static String safeMessage(Throwable failure) {
-        String message = failure.getMessage();
-        if (message == null || message.isBlank()) return "文件系统操作失败";
-        return message.length() > 900 ? message.substring(0, 900) : message;
+        if (failure instanceof AtomicMoveNotSupportedException) return "ATOMIC_MOVE_UNSUPPORTED";
+        if (failure instanceof NoSuchAlgorithmException) return "SHA256_UNAVAILABLE";
+        if (failure instanceof IOException) return "FILESYSTEM_OPERATION_FAILED";
+        if (failure instanceof IllegalStateException || failure instanceof IllegalArgumentException) {
+            String message = failure.getMessage();
+            if (message != null && !message.isBlank()) return message.length() > 900 ? message.substring(0, 900) : message;
+        }
+        return "QUARANTINE_OPERATION_FAILED";
     }
 
     private static final RowMapper<QuarantineRecord> RECORD_MAPPER = (rs, row) ->
