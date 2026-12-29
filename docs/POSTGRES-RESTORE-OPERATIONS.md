@@ -33,3 +33,9 @@ A full backup holds the exported PostgreSQL snapshot transaction open while `pg_
 - The setting is transaction-local and is applied only after the baseline digest has been captured. The connection is still explicitly rolled back and closed when the backup finishes or fails.
 
 For operational inspection, query PostgreSQL `pg_stat_activity` for `application_name = 'duno-backup-snapshot'` and review `xact_start`, `state`, and `backend_xmin`. A long-running exported snapshot should be investigated alongside backup execution duration and vacuum progress. Do not terminate the backend manually unless the corresponding backup is known to have been stopped; ending the exporter invalidates the snapshot required by `pg_dump`.
+
+## Backup execution progress and history
+
+The database backup execution history exposes a stage, last heartbeat, and elapsed duration. Stages are `PREPARING`, `SNAPSHOTTING`, `DUMPING`, and `FINALIZING`; terminal stages are `COMPLETED` and `FAILED`. While `pg_dump` is running, Duno refreshes the heartbeat every 10 seconds. The execution history endpoint `GET /api/v1/developer/backup-artifacts/executions` returns these fields so operators can distinguish snapshot capture, archive generation, and final artifact registration.
+
+The heartbeat is an execution-progress signal, not a database liveness guarantee. A stale heartbeat should be investigated together with the execution status and PostgreSQL activity; it must not be treated as proof that a backup process is safe to terminate.

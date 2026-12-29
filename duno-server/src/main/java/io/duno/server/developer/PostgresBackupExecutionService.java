@@ -79,11 +79,13 @@ public class PostgresBackupExecutionService {
         PostgresBackupSnapshotService.SnapshotSession snapshotSession = null;
         boolean artifactRegistered = false;
         try {
+            updateProgress(executionId, "PREPARING");
             Path root = Path.of(storageRoot).toRealPath();
             if (!Files.isDirectory(root)) throw new IllegalStateException("备份存储根目录不可用");
             temporary = Files.createTempFile(root, ".duno-pg-dump-", ".part");
             errorLog = Files.createTempFile(root, ".duno-pg-dump-", ".stderr");
             URI database = parseDatabaseUri(databaseUrl);
+            updateProgress(executionId, "SNAPSHOTTING");
             snapshotSession = snapshots.capture();
             var command = new java.util.ArrayList<String>();
             command.add(pgDumpPath);
@@ -108,9 +110,15 @@ public class PostgresBackupExecutionService {
             builder.environment().put("PGPASSWORD", databasePassword == null ? "" : databasePassword);
             builder.environment().put("PGCONNECT_TIMEOUT", "15");
             Process process = builder.start();
+            updateProgress(executionId, "DUMPING");
             Instant deadline = Instant.now().plus(timeout);
             Instant nextSnapshotNotice = Instant.now().plusSeconds(60);
+            Instant nextHeartbeat = Instant.now().plusSeconds(10);
             while (!process.waitFor(250, TimeUnit.MILLISECONDS)) {
+                if (!Instant.now().isBefore(nextHeartbeat)) {
+                    updateProgress(executionId, "DUMPING");
+                    nextHeartbeat = Instant.now().plusSeconds(10);
+                }
                 if (Files.size(temporary) > maxBytes) {
                     terminate(process);
                     throw new IllegalStateException("备份文件超过配置的最大大小");
@@ -127,6 +135,7 @@ public class PostgresBackupExecutionService {
                 }
             }
             if (process.exitValue() != 0) throw new IllegalStateException("pg_dump 执行失败，请检查数据库连接和服务端工具版本");
+            updateProgress(executionId, "FINALIZING");
             long size = Files.size(temporary);
             if (size < 1 || size > maxBytes) throw new IllegalStateException("pg_dump 输出文件大小无效");
             BackupArtifactVerificationService.FileDigest digest =
@@ -144,8 +153,11 @@ public class PostgresBackupExecutionService {
                     snapshotSession.manifestJson());
             artifactRegistered = true;
             jdbc.update("""
-                    UPDATE duno_backup_execution SET status = 'SUCCEEDED', backup_artifact_id = ?,
-                        completed_at = CURRENT_TIMESTAMP, detail = 'pg_dump completed successfully'
+                    UPDATE duno_backup_execution SET status = 'SUCCEEDED', progress_stage = 'COMPLETED',
+                        backup_artifact_id = ?, completed_at = CURRENT_TIMESTAMP,
+                        last_heartbeat_at = CURRENT_TIMESTAMP,
+                        duration_ms = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - started_at)) * 1000)::BIGINT),
+                        detail = 'pg_dump completed successfully'
                     WHERE id = ? AND status = 'RUNNING'
                     """, artifact.id(), executionId);
             return new ExecutionResult(executionId, "SUCCEEDED", artifact, Instant.now());
@@ -171,9 +183,24 @@ public class PostgresBackupExecutionService {
 
     private void fail(long executionId, String detail) {
         jdbc.update("""
-                UPDATE duno_backup_execution SET status = 'FAILED', completed_at = CURRENT_TIMESTAMP, detail = ?
+                UPDATE duno_backup_execution SET status = 'FAILED', progress_stage = 'FAILED',
+                    completed_at = CURRENT_TIMESTAMP, last_heartbeat_at = CURRENT_TIMESTAMP,
+                    duration_ms = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - started_at)) * 1000)::BIGINT),
+                    detail = ?
                 WHERE id = ? AND status = 'RUNNING'
                 """, detail, executionId);
+    }
+
+
+    private void updateProgress(long executionId, String stage) {
+        int updated = jdbc.update("""
+            UPDATE duno_backup_execution
+               SET progress_stage = ?, last_heartbeat_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND status = 'RUNNING'
+            """, stage, executionId);
+        if (updated != 1) {
+            throw new IllegalStateException("备份执行记录已不处于运行状态，已停止继续推进");
+        }
     }
 
     private static String safeDetail(RuntimeException failure) {
@@ -227,7 +254,8 @@ public class PostgresBackupExecutionService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
-                SELECT id, status, backup_artifact_id, started_by, started_at, completed_at, detail
+                SELECT id, status, backup_artifact_id, started_by, started_at, completed_at, detail,
+                       progress_stage, last_heartbeat_at, duration_ms
                   FROM duno_backup_execution
                  ORDER BY id DESC
                  LIMIT ?
@@ -237,12 +265,15 @@ public class PostgresBackupExecutionService {
                     java.sql.Timestamp completed = rs.getTimestamp("completed_at");
                     return new ExecutionHistory(rs.getLong("id"), rs.getString("status"), artifact,
                             rs.getLong("started_by"), rs.getTimestamp("started_at").toInstant(),
-                            completed == null ? null : completed.toInstant(), rs.getString("detail"));
+                            completed == null ? null : completed.toInstant(), rs.getString("detail"),
+                            rs.getString("progress_stage"), rs.getTimestamp("last_heartbeat_at").toInstant(),
+                            (Long) rs.getObject("duration_ms"));
                 }, limit);
     }
 
     public record ExecutionHistory(long executionId, String status, Long backupArtifactId,
-                                   long startedBy, Instant startedAt, Instant completedAt, String detail) { }
+                                   long startedBy, Instant startedAt, Instant completedAt, String detail,
+                                   String progressStage, Instant lastHeartbeatAt, Long durationMs) { }
 
     public record ExecutionResult(long executionId, String status,
                                   BackupArtifactService.BackupArtifact artifact, Instant completedAt) { }

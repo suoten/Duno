@@ -55,6 +55,10 @@ class PostgresBackupExecutionServiceTest {
   assertEquals("SUCCEEDED", result.status());
   verify(artifacts).register(startsWith("local://"), eq("7da5f6510209e68f452c3a50841c854fdc8e2c945287d03fa0fd1e602c35d7d5"),
     anyLong(), eq("FULL"), anyString());
+  verify(jdbc).update(contains("SET progress_stage = ?"), eq("PREPARING"), eq(11L));
+  verify(jdbc).update(contains("SET progress_stage = ?"), eq("SNAPSHOTTING"), eq(11L));
+  verify(jdbc).update(contains("SET progress_stage = ?"), eq("DUMPING"), eq(11L));
+  verify(jdbc).update(contains("SET progress_stage = ?"), eq("FINALIZING"), eq(11L));
   verify(jdbc).update(contains("SET status = 'SUCCEEDED'"), eq(3L), eq(11L));
   try (var files = Files.list(root)) { assertEquals(2, files.count()); }
  }
@@ -74,7 +78,7 @@ class PostgresBackupExecutionServiceTest {
     root.toString(), executable.toString(), "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofSeconds(10));
   assertThrows(IllegalStateException.class, service::executeFullBackup);
-  verify(jdbc).update(contains("SET status = 'FAILED'"), anyString(), eq(12L));
+  verify(jdbc).update(contains("SET status = 'FAILED', progress_stage = 'FAILED'"), anyString(), eq(12L));
   verifyNoInteractions(artifacts);
   try (var files = Files.list(root)) { var remaining = files.toList(); assertEquals(1, remaining.size()); assertEquals(executable, remaining.get(0)); }
  }
