@@ -113,7 +113,7 @@ Failures are recorded in `integrityError` and generate a
 The scheduled/manual check is read-only: it never repairs, moves, overwrites, or deletes files.
 
 
-## Physical deletion approval gate (no deletion executor yet)
+## Physical deletion approval and execution gate
 
 Quarantined files are eligible for a deletion request only after the configured minimum quarantine age
 (default `PT30D` (database-enforced minimum 30 days)), a fresh SHA-256/size check, an active retention reservation, and no restore history.
@@ -127,5 +127,18 @@ Endpoints:
 - `POST /api/v1/developer/backup-artifacts/quarantine-deletion-requests/{id}/cancel`
 
 The database makes request history append-only and enforces distinct requester/approver identities.
-An approved request blocks restore of that artifact. **This release does not physically delete files**;
-a separate deletion executor must revalidate approval and file digest immediately before unlinking.
+An approved request blocks restore of that artifact. Physical deletion is a separate, explicit operation:
+`POST /api/v1/developer/backup-artifacts/quarantine-deletion-requests/{id}/execute`.
+The executor rechecks the approved request, quarantine state, active reservation, 30-day age,
+fresh integrity evidence, absence of restore history, safe path containment, regular-file status,
+SHA-256 and exact size immediately before unlinking. It records a separate immutable execution
+attempt and releases the retention reservation only after the file is unlinked.
+
+Execution history is available at
+`GET /api/v1/developer/backup-artifacts/quarantine-deletion-executions`.
+A successful deletion leaves the quarantine manifest, approval, execution evidence, backup
+artifact metadata and append-only audit event in the database; only the quarantined file bytes
+are removed. Failed or ambiguous attempts move the quarantine record to `DELETE_FAILED`,
+block restore, retain the reservation and require operator review. A missing file is never
+silently treated as a successful deletion. A retry creates a new execution attempt and still
+requires a present file whose digest matches the immutable manifest.

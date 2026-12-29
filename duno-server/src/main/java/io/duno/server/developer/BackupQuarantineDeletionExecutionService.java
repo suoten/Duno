@@ -1,0 +1,292 @@
+package io.duno.server.developer;
+
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.List;
+
+/**
+ * Executes an already approved quarantine deletion.
+ * Database state is committed before unlink; ambiguous/missing files fail closed for manual review.
+ */
+@Service
+public class BackupQuarantineDeletionExecutionService {
+    private static final String QUARANTINE_DIRECTORY = ".duno-quarantine";
+    private final JdbcTemplate jdbc;
+    private final PermissionAuthorizationService authorization;
+    private final String storageRoot;
+    private final Duration integrityMaxAge;
+    private final TransactionTemplate transactions;
+
+    public BackupQuarantineDeletionExecutionService(JdbcTemplate jdbc,
+            PermissionAuthorizationService authorization,
+            @Value("${duno.backup.local-storage-root:}") String storageRoot,
+            @Value("${duno.backup.quarantine-integrity-max-age:PT24H}") Duration integrityMaxAge,
+            PlatformTransactionManager transactionManager) {
+        this.jdbc = jdbc;
+        this.authorization = authorization;
+        this.storageRoot = storageRoot;
+        this.integrityMaxAge = integrityMaxAge;
+        this.transactions = new TransactionTemplate(transactionManager);
+    }
+
+    public Execution execute(long requestId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (requestId < 1) throw new IllegalArgumentException("删除申请 ID 无效");
+        validateConfiguration();
+        if (storageRoot == null || storageRoot.isBlank()) {
+            throw new IllegalStateException("尚未配置本地备份存储根目录，拒绝物理删除");
+        }
+        long actor = actorId();
+        Prepared prepared = transactions.execute(status -> prepare(requestId, actor));
+        if (prepared == null) throw new IllegalStateException("无法建立物理删除执行记录");
+        try {
+            Path file = verifiedQuarantineFile(prepared);
+            Files.delete(file);
+            return transactions.execute(status -> finish(prepared, actor));
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException failure) {
+            markFailed(prepared, safeError(failure));
+            throw new IllegalStateException("物理删除未能确认完成；隔离记录已保留为待人工核查状态", failure);
+        }
+    }
+
+    public List<Execution> list(int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        return jdbc.query("""
+            SELECT id, deletion_request_id, quarantine_id, backup_artifact_id, status,
+                   verified_sha256, verified_size_bytes, started_at, completed_at,
+                   executed_by, error_code
+              FROM duno_backup_quarantine_deletion_execution
+             ORDER BY id DESC LIMIT ?
+            """, MAPPER, limit);
+    }
+
+    private Prepared prepare(long requestId, long actor) {
+        Request request;
+        try {
+            request = jdbc.queryForObject("""
+                SELECT r.id AS request_id, r.quarantine_id, r.backup_artifact_id, r.status AS request_status,
+                       q.status AS quarantine_status, q.quarantine_relative_path, q.sha256, q.size_bytes,
+                       q.integrity_status, q.last_integrity_check_at, q.completed_at AS quarantined_at,
+                       q.retention_reservation_id, tr.status AS reservation_status
+                  FROM duno_backup_quarantine_deletion_request r
+                  JOIN duno_backup_quarantine q ON q.id = r.quarantine_id
+                  JOIN duno_backup_retention_reservation tr ON tr.id = q.retention_reservation_id
+                 WHERE r.id = ?
+                 FOR UPDATE OF r, q, tr
+                """, (rs, row) -> new Request(
+                    rs.getLong("request_id"), rs.getLong("quarantine_id"), rs.getLong("backup_artifact_id"),
+                    rs.getString("request_status"), rs.getString("quarantine_status"),
+                    rs.getString("quarantine_relative_path"), rs.getString("sha256"), rs.getLong("size_bytes"),
+                    rs.getString("integrity_status"), instant(rs.getTimestamp("last_integrity_check_at")),
+                    instant(rs.getTimestamp("quarantined_at")), rs.getLong("retention_reservation_id"),
+                    rs.getString("reservation_status")), requestId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("删除申请或对应隔离记录不存在");
+        }
+        if (!"APPROVED".equals(request.requestStatus())) {
+            throw new IllegalStateException("只有双人审批通过的删除申请可以执行");
+        }
+        if (!"QUARANTINED".equals(request.quarantineStatus())
+                && !"DELETE_FAILED".equals(request.quarantineStatus())) {
+            throw new IllegalStateException("隔离文件当前状态不允许执行删除");
+        }
+        if (!"RESERVED".equals(request.reservationStatus())) {
+            throw new IllegalStateException("清理预留已释放或状态异常，拒绝删除");
+        }
+        if (!"MATCH".equals(request.integrityStatus()) || request.lastIntegrityCheckAt() == null
+                || request.lastIntegrityCheckAt().isBefore(Instant.now().minus(integrityMaxAge))) {
+            throw new IllegalStateException("最近一次文件完整性证据缺失或已过期，拒绝删除");
+        }
+        if (request.quarantinedAt() == null
+                || request.quarantinedAt().isAfter(Instant.now().minus(Duration.ofDays(30)))) {
+            throw new IllegalStateException("隔离期限不足30天，拒绝删除");
+        }
+        Boolean restoreExists = jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM duno_backup_restore_execution WHERE backup_artifact_id = ?)
+            """, Boolean.class, request.artifactId());
+        if (Boolean.TRUE.equals(restoreExists)) {
+            throw new IllegalStateException("备份存在恢复执行历史，拒绝物理删除");
+        }
+        int changed = jdbc.update("""
+            UPDATE duno_backup_quarantine SET status = 'DELETING', last_error = NULL
+             WHERE id = ? AND status IN ('QUARANTINED', 'DELETE_FAILED')
+            """, request.quarantineId());
+        if (changed != 1) throw new IllegalStateException("隔离记录状态已变化，拒绝并发删除");
+        Execution execution = jdbc.queryForObject("""
+            INSERT INTO duno_backup_quarantine_deletion_execution
+                (deletion_request_id, quarantine_id, backup_artifact_id, status,
+                 verified_sha256, verified_size_bytes, executed_by)
+            VALUES (?, ?, ?, 'PREPARING', ?, ?, ?)
+            RETURNING id, deletion_request_id, quarantine_id, backup_artifact_id, status,
+                      verified_sha256, verified_size_bytes, started_at, completed_at, executed_by, error_code
+            """, MAPPER, request.id(), request.quarantineId(), request.artifactId(),
+            request.sha256(), request.sizeBytes(), actor);
+        return new Prepared(execution.id(), request.id(), request.quarantineId(), request.artifactId(),
+            request.relativePath(), request.sha256(), request.sizeBytes(), request.reservationId());
+    }
+
+    private Path verifiedQuarantineFile(Prepared prepared) throws IOException, NoSuchAlgorithmException {
+        Path root = Path.of(storageRoot).toRealPath();
+        Path directory = root.resolve(QUARANTINE_DIRECTORY);
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(directory)
+                || !directory.toRealPath().equals(directory)) {
+            throw new IllegalStateException("隔离目录不是安全的本地目录");
+        }
+        Path relative = Path.of(prepared.relativePath());
+        if (relative.isAbsolute() || relative.getNameCount() != 2
+                || !QUARANTINE_DIRECTORY.equals(relative.getName(0).toString())
+                || prepared.relativePath().indexOf('\\') >= 0) {
+            throw new IllegalStateException("隔离文件路径不符合受控目录规则");
+        }
+        Path file = root.resolve(relative).normalize();
+        if (!file.startsWith(directory) || Files.isSymbolicLink(file)
+                || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("隔离文件缺失或不是安全的普通文件");
+        }
+        if (Files.size(file) != prepared.sizeBytes()) {
+            throw new IllegalStateException("隔离文件大小与不可变清单不一致");
+        }
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = Files.newInputStream(file)) {
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+        }
+        String actual = HexFormat.of().formatHex(digest.digest());
+        if (!actual.equalsIgnoreCase(prepared.sha256())) {
+            throw new IllegalStateException("隔离文件 SHA-256 与不可变清单不一致");
+        }
+        return file;
+    }
+
+    private Execution finish(Prepared prepared, long actor) {
+        int q = jdbc.update("""
+            UPDATE duno_backup_quarantine
+               SET status = 'DELETED', last_error = NULL
+             WHERE id = ? AND status = 'DELETING'
+            """, prepared.quarantineId());
+        if (q != 1) throw new IllegalStateException("文件已删除，但隔离状态提交失败，需要人工核查");
+        int reservation = jdbc.update("""
+            UPDATE duno_backup_retention_reservation
+               SET status = 'RELEASED', released_by = ?, released_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND status = 'RESERVED'
+            """, actor, prepared.reservationId());
+        if (reservation != 1) throw new IllegalStateException("文件已删除，但清理预留释放失败，需要人工核查");
+        int execution = jdbc.update("""
+            UPDATE duno_backup_quarantine_deletion_execution
+               SET status = 'SUCCEEDED', completed_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND status = 'PREPARING'
+            """, prepared.executionId());
+        if (execution != 1) throw new IllegalStateException("文件已删除，但执行记录提交失败，需要人工核查");
+        jdbc.update("""
+            INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+            VALUES ('BACKUP_QUARANTINE_FILE_DELETED', ?, ?, jsonb_build_object(
+                'deletionRequestId', ?, 'deletionExecutionId', ?, 'quarantineId', ?,
+                'backupArtifactId', ?, 'sha256', ?, 'sizeBytes', ?))
+            """, actor, actor, prepared.requestId(), prepared.executionId(),
+                prepared.quarantineId(), prepared.artifactId(), prepared.sha256(), prepared.sizeBytes());
+        return jdbc.queryForObject("""
+            SELECT id, deletion_request_id, quarantine_id, backup_artifact_id, status,
+                   verified_sha256, verified_size_bytes, started_at, completed_at,
+                   executed_by, error_code
+              FROM duno_backup_quarantine_deletion_execution WHERE id = ?
+            """, MAPPER, prepared.executionId());
+    }
+
+    private void markFailed(Prepared prepared, String errorCode) {
+        transactions.executeWithoutResult(status -> {
+            jdbc.update("""
+                UPDATE duno_backup_quarantine SET status = 'DELETE_FAILED', last_error = ?
+                 WHERE id = ? AND status = 'DELETING'
+                """, errorCode, prepared.quarantineId());
+            jdbc.update("""
+                UPDATE duno_backup_quarantine_deletion_execution
+                   SET status = 'FAILED', completed_at = CURRENT_TIMESTAMP, error_code = ?
+                 WHERE id = ? AND status = 'PREPARING'
+                """, errorCode, prepared.executionId());
+            jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('BACKUP_QUARANTINE_FILE_DELETE_FAILED', ?, ?, jsonb_build_object(
+                    'deletionRequestId', ?, 'deletionExecutionId', ?, 'quarantineId', ?, 'reason', ?))
+                """, actorId(), actorId(), prepared.requestId(), prepared.executionId(),
+                    prepared.quarantineId(), errorCode);
+        });
+    }
+
+    private void validateConfiguration() {
+        if (integrityMaxAge == null || integrityMaxAge.isNegative() || integrityMaxAge.isZero()
+                || integrityMaxAge.compareTo(Duration.ofDays(1)) > 0) {
+            throw new IllegalStateException("隔离文件完整性证据有效期配置无效，拒绝删除");
+        }
+    }
+
+    private long actorId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth instanceof AnonymousAuthenticationToken || !auth.isAuthenticated()
+                || auth.getName() == null || auth.getName().isBlank() || "anonymousUser".equals(auth.getName())) {
+            throw new IdentityAccessDeniedException("需要有效的登录身份");
+        }
+        try {
+            Long id = jdbc.queryForObject(
+                "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'", Long.class, auth.getName());
+            if (id == null) throw new IdentityAccessDeniedException("当前操作者账户不可用");
+            return id;
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("当前操作者账户不可用");
+        }
+    }
+
+    private static Instant instant(java.sql.Timestamp value) {
+        return value == null ? null : value.toInstant();
+    }
+
+    private static String safeError(Throwable failure) {
+        if (failure instanceof NoSuchAlgorithmException) return "SHA256_UNAVAILABLE";
+        if (failure instanceof IOException) return "FILESYSTEM_DELETE_FAILED";
+        String message = failure.getMessage();
+        if (message == null || message.isBlank()) return "DELETE_VALIDATION_FAILED";
+        if (message.contains("SHA-256")) return "DIGEST_MISMATCH";
+        if (message.contains("大小")) return "SIZE_MISMATCH";
+        if (message.contains("缺失")) return "FILE_MISSING_OR_UNSAFE";
+        return "DELETE_VALIDATION_FAILED";
+    }
+
+    private static final RowMapper<Execution> MAPPER = (rs, row) -> new Execution(
+        rs.getLong("id"), rs.getLong("deletion_request_id"), rs.getLong("quarantine_id"),
+        rs.getLong("backup_artifact_id"), rs.getString("status"), rs.getString("verified_sha256"),
+        rs.getLong("verified_size_bytes"), rs.getTimestamp("started_at").toInstant(),
+        instant(rs.getTimestamp("completed_at")), rs.getLong("executed_by"), rs.getString("error_code"));
+
+    private record Request(long id, long quarantineId, long artifactId, String requestStatus,
+            String quarantineStatus, String relativePath, String sha256, long sizeBytes,
+            String integrityStatus, Instant lastIntegrityCheckAt, Instant quarantinedAt,
+            long reservationId, String reservationStatus) { }
+    private record Prepared(long executionId, long requestId, long quarantineId, long artifactId,
+            String relativePath, String sha256, long sizeBytes, long reservationId) { }
+    public record Execution(long id, long deletionRequestId, long quarantineId, long artifactId,
+            String status, String verifiedSha256, long verifiedSizeBytes, Instant startedAt,
+            Instant completedAt, long executedBy, String errorCode) { }
+}

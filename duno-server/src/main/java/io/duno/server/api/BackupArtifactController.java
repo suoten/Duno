@@ -12,6 +12,7 @@ import io.duno.server.developer.BackupRetentionService;
 import io.duno.server.developer.BackupRetentionReservationService;
 import io.duno.server.developer.BackupQuarantineService;
 import io.duno.server.developer.BackupQuarantineDeletionApprovalService;
+import io.duno.server.developer.BackupQuarantineDeletionExecutionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -39,6 +40,7 @@ public class BackupArtifactController {
     private final BackupRetentionReservationService retentionReservations;
     private final BackupQuarantineService quarantine;
     private final BackupQuarantineDeletionApprovalService deletionApprovals;
+    private final BackupQuarantineDeletionExecutionService deletionExecutions;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
                                     BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
@@ -46,7 +48,8 @@ public class BackupArtifactController {
                                     RestoreReportService restoreReports, BackupRetentionService retention,
                                     BackupRetentionReservationService retentionReservations,
                                     BackupQuarantineService quarantine,
-                                    BackupQuarantineDeletionApprovalService deletionApprovals) {
+                                    BackupQuarantineDeletionApprovalService deletionApprovals,
+                                    BackupQuarantineDeletionExecutionService deletionExecutions) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
@@ -58,6 +61,7 @@ public class BackupArtifactController {
         this.retentionReservations = retentionReservations;
         this.quarantine = quarantine;
         this.deletionApprovals = deletionApprovals;
+        this.deletionExecutions = deletionExecutions;
     }
 
     @GetMapping
@@ -147,6 +151,18 @@ public class BackupArtifactController {
     public ApiResponse<BackupQuarantineDeletionApprovalService.DeletionRequest> cancelQuarantineDeletion(
             @PathVariable long requestId, HttpServletRequest request) {
         return ApiResponse.ok(deletionApprovals.cancel(requestId), traceId(request));
+    }
+
+    @PostMapping("/quarantine-deletion-requests/{requestId}/execute")
+    public ApiResponse<BackupQuarantineDeletionExecutionService.Execution> executeQuarantineDeletion(
+            @PathVariable long requestId, HttpServletRequest request) {
+        return ApiResponse.ok(deletionExecutions.execute(requestId), traceId(request));
+    }
+
+    @GetMapping("/quarantine-deletion-executions")
+    public ApiResponse<List<BackupQuarantineDeletionExecutionService.Execution>> quarantineDeletionExecutions(
+            @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(deletionExecutions.list(limit), traceId(request));
     }
 
     @GetMapping("/executions")
