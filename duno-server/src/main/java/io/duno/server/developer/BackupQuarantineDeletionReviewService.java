@@ -208,4 +208,12 @@ public class BackupQuarantineDeletionReviewService {
 
     public record Review(long id, long executionId, long quarantineId, String disposition,
             String reason, long reviewedBy, Instant reviewedAt) { }
+
+    public record PendingReview(long executionId, long deletionRequestId, long quarantineId,
+            long artifactId, String recoveryAssessment, Instant checkedAt, String expectedSha256,
+            long expectedSizeBytes, String observedSha256, Long observedSizeBytes,
+            boolean retryEligible, String recommendedAction) { }
+
+    public record ReviewQueueSummary(long totalPending, long presentMatch, long presentMismatch,
+            long missing, long unsafePath, long unavailable) { }
 }
