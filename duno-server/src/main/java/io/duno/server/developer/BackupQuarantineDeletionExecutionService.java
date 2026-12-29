@@ -391,7 +391,8 @@ public class BackupQuarantineDeletionExecutionService {
                  verified_sha256, verified_size_bytes, executed_by)
             VALUES (?, ?, ?, ?, 'PREPARING', ?, ?, ?)
             RETURNING id, deletion_request_id, quarantine_id, backup_artifact_id, evaluation_id, status,
-                      verified_sha256, verified_size_bytes, started_at, last_heartbeat_at, completed_at, executed_by, error_code
+                      verified_sha256, verified_size_bytes, started_at, last_heartbeat_at, completed_at, executed_by, error_code,
+                      recovery_assessment, recovery_checked_at, recovery_observed_sha256, recovery_observed_size_bytes
             """, MAPPER, request.id(), request.quarantineId(), request.artifactId(), request.evaluationId(),
             request.sha256(), request.sizeBytes(), actor);
         return new Prepared(execution.id(), request.id(), request.quarantineId(), request.artifactId(),
