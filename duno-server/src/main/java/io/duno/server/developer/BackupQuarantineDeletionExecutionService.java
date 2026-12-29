@@ -363,6 +363,25 @@ public class BackupQuarantineDeletionExecutionService {
                 && !"DELETE_FAILED".equals(request.quarantineStatus())) {
             throw new IllegalStateException("隔离文件当前状态不允许执行删除");
         }
+        if ("DELETE_FAILED".equals(request.quarantineStatus())) {
+            Boolean reviewed = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1
+                      FROM duno_backup_quarantine_deletion_execution e
+                      JOIN duno_backup_quarantine_deletion_review r
+                        ON r.deletion_execution_id = e.id AND r.disposition = 'RETRY_APPROVED'
+                     WHERE e.quarantine_id = ? AND e.status = 'FAILED'
+                       AND e.error_code = 'EXECUTION_INTERRUPTED'
+                       AND e.recovery_assessment = 'PRESENT_MATCH'
+                       AND e.id = (SELECT MAX(latest.id)
+                                     FROM duno_backup_quarantine_deletion_execution latest
+                                    WHERE latest.quarantine_id = e.quarantine_id)
+                )
+                """, Boolean.class, request.quarantineId());
+            if (!Boolean.TRUE.equals(reviewed)) {
+                throw new IllegalStateException("中断删除任务必须先由独立审核人确认文件摘要匹配并批准重试");
+            }
+        }
         if (!"RESERVED".equals(request.reservationStatus())) {
             throw new IllegalStateException("清理预留已释放或状态异常，拒绝删除");
         }

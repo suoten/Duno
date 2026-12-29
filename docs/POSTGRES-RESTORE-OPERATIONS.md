@@ -369,3 +369,13 @@ the deletion execution history API. It is evidence for an operator, not an
 automatic retry or a success signal: even `PRESENT_MATCH` remains
 `FAILED / EXECUTION_INTERRUPTED`, and a missing file is never treated as
 proof that deletion completed.
+
+
+### Manual review and retry authorization for interrupted deletion
+
+Manual review is available at POST /api/v1/developer/backup-artifacts/quarantine-deletion-executions/{executionId}/review with a disposition and a required 1–500 character reason. Review history is available at GET /api/v1/developer/backup-artifacts/quarantine-deletion-reviews.
+
+- RETRY_APPROVED is permitted only for PRESENT_MATCH, when the quarantined file exists and its SHA-256 and size match the immutable execution manifest. The reviewer must differ from the original executor, deletion requester and approver. Only after this independent review can the existing approved deletion request be executed again; the retry still rechecks policy provenance, retention reservation, restore history, file path, digest and size.
+- ESCALATED records that the evidence requires out-of-band operator or storage-administrator investigation. It never enables retry.
+
+Each failed interrupted execution accepts one immutable review record. Missing, mismatched, unsafe or unavailable files can only be escalated; they cannot be approved for deletion retry. Review records are append-only and also emit a security audit event.

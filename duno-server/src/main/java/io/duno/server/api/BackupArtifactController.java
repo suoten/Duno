@@ -16,6 +16,7 @@ import io.duno.server.developer.BackupRetentionReservationService;
 import io.duno.server.developer.BackupQuarantineService;
 import io.duno.server.developer.BackupQuarantineDeletionApprovalService;
 import io.duno.server.developer.BackupQuarantineDeletionExecutionService;
+import io.duno.server.developer.BackupQuarantineDeletionReviewService;
 import io.duno.server.developer.BackupStorageCapacityService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -45,6 +46,7 @@ public class BackupArtifactController {
     private final BackupQuarantineService quarantine;
     private final BackupQuarantineDeletionApprovalService deletionApprovals;
     private final BackupQuarantineDeletionExecutionService deletionExecutions;
+    private final BackupQuarantineDeletionReviewService deletionReviews;
     private final BackupStorageCapacityService storageCapacity;
     private final BackupRetentionEvaluationService retentionEvaluations;
     private final BackupOperationalAlertService operationalAlerts;
@@ -58,6 +60,7 @@ public class BackupArtifactController {
                                     BackupQuarantineService quarantine,
                                     BackupQuarantineDeletionApprovalService deletionApprovals,
                                     BackupQuarantineDeletionExecutionService deletionExecutions,
+                                    BackupQuarantineDeletionReviewService deletionReviews,
                                     BackupStorageCapacityService storageCapacity,
                                     BackupRetentionEvaluationService retentionEvaluations,
                                     BackupOperationalAlertService operationalAlerts,
@@ -74,6 +77,7 @@ public class BackupArtifactController {
         this.quarantine = quarantine;
         this.deletionApprovals = deletionApprovals;
         this.deletionExecutions = deletionExecutions;
+        this.deletionReviews = deletionReviews;
         this.storageCapacity = storageCapacity;
         this.retentionEvaluations = retentionEvaluations;
         this.operationalAlerts = operationalAlerts;
@@ -219,6 +223,20 @@ public class BackupArtifactController {
         return ApiResponse.ok(deletionExecutions.list(limit), traceId(request));
     }
 
+    @PostMapping("/quarantine-deletion-executions/{executionId}/review")
+    public ApiResponse<BackupQuarantineDeletionReviewService.Review> reviewQuarantineDeletionExecution(
+            @PathVariable long executionId, @Valid @RequestBody DeletionReviewRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(deletionReviews.review(executionId, body.disposition(), body.reason()),
+                traceId(request));
+    }
+
+    @GetMapping("/quarantine-deletion-reviews")
+    public ApiResponse<List<BackupQuarantineDeletionReviewService.Review>> quarantineDeletionReviews(
+            @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(deletionReviews.list(limit), traceId(request));
+    }
+
     @GetMapping("/executions")
     public ApiResponse<List<PostgresBackupExecutionService.ExecutionHistory>> executions(
             @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
@@ -301,6 +319,9 @@ public class BackupArtifactController {
                                   @NotBlank @Size(min = 64, max = 64) String sha256,
                                   @Min(1) long sizeBytes, @NotBlank String backupKind) { }
     public record RetentionPolicyUpdateRequest(@Valid List<BackupRetentionPolicyService.PolicyRule> rules,
+            @NotBlank @Size(max = 500) String reason) { }
+
+    public record DeletionReviewRequest(@NotBlank String disposition,
             @NotBlank @Size(max = 500) String reason) { }
 
     public record AttestRequest(@NotBlank @Size(min = 64, max = 64) String observedSha256,
