@@ -49,7 +49,8 @@ test "$lock_result" = "f"
 echo "PostgreSQL quarantine deletion concurrency primitives passed."
 
 # Kill a real PostgreSQL client while it owns both an advisory lock and an
-# uncommitted row. PostgreSQL must release the session lock and roll back.
+# uncommitted row. PostgreSQL releases the lock and rolls back when its active
+# statement returns and the server observes the disconnected client.
 crash_app="ci-quarantine-crash-${BASHPID}"
 crash_log="$(mktemp)"
 crash_lock=880042
@@ -58,7 +59,7 @@ crash_lock=880042
     BEGIN;
     INSERT INTO public.$probe VALUES (9001, 9001, 'PREPARING');
     SELECT pg_advisory_lock($crash_lock);
-    SELECT pg_sleep(60);
+    SELECT pg_sleep(3);
     COMMIT
   "
 ) >"$crash_log" 2>&1 &
