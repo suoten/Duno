@@ -11,6 +11,7 @@ import io.duno.server.developer.RestoreReportService;
 import io.duno.server.developer.BackupRetentionService;
 import io.duno.server.developer.BackupRetentionReservationService;
 import io.duno.server.developer.BackupQuarantineService;
+import io.duno.server.developer.BackupQuarantineDeletionApprovalService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
