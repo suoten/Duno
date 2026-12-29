@@ -95,6 +95,14 @@ public class BackupRetentionReservationService {
         if (!"RESERVED".equals(current.status())) {
             throw new IllegalStateException("清理预留已经释放，不能重复变更");
         }
+        Boolean quarantineActive = jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM duno_backup_quarantine
+                            WHERE retention_reservation_id = ?
+                              AND status IN ('PENDING', 'QUARANTINED', 'RESTORING'))
+            """, Boolean.class, reservationId);
+        if (Boolean.TRUE.equals(quarantineActive)) {
+            throw new IllegalStateException("备份文件正在隔离或处于隔离状态，不能单独释放清理预留");
+        }
         int updated = jdbc.update("""
             UPDATE duno_backup_retention_reservation
                SET status = 'RELEASED', released_by = ?, released_at = CURRENT_TIMESTAMP
