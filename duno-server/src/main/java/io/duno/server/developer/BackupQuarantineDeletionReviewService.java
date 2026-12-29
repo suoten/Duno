@@ -165,6 +165,8 @@ public class BackupQuarantineDeletionReviewService {
             SELECT COUNT(*) AS total_pending,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'PRESENT_MATCH') AS present_match,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'PRESENT_MISMATCH') AS present_mismatch,
+                   COUNT(*) FILTER (WHERE e.recovery_assessment = 'STAGED_MATCH') AS staged_match,
+                   COUNT(*) FILTER (WHERE e.recovery_assessment = 'STAGED_MISMATCH') AS staged_mismatch,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'MISSING') AS missing,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'UNSAFE_PATH') AS unsafe_path,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'UNAVAILABLE') AS unavailable
@@ -173,7 +175,8 @@ public class BackupQuarantineDeletionReviewService {
                 ON r.deletion_execution_id = e.id
              WHERE e.status = 'FAILED' AND e.recovery_assessment IS NOT NULL AND r.id IS NULL
             """, (rs, row) -> new ReviewQueueSummary(rs.getLong("total_pending"),
-                rs.getLong("present_match"), rs.getLong("present_mismatch"), rs.getLong("missing"),
+                rs.getLong("present_match"), rs.getLong("present_mismatch"),
+                rs.getLong("staged_match"), rs.getLong("staged_mismatch"), rs.getLong("missing"),
                 rs.getLong("unsafe_path"), rs.getLong("unavailable")));
     }
 
@@ -276,5 +279,5 @@ public class BackupQuarantineDeletionReviewService {
             boolean retryEligible, String recommendedAction) { }
 
     public record ReviewQueueSummary(long totalPending, long presentMatch, long presentMismatch,
-            long missing, long unsafePath, long unavailable) { }
+            long stagedMatch, long stagedMismatch, long missing, long unsafePath, long unavailable) { }
 }

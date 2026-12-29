@@ -31,6 +31,20 @@ class BackupQuarantineDeletionReviewServiceTest {
     }
 
     @Test
+    void stagedEvidenceCategoriesAreVisibleAndNeverRetryEligible() {
+        for (String assessment : new String[] {"STAGED_MATCH", "STAGED_MISMATCH"}) {
+            assertEquals(assessment,
+                    BackupQuarantineDeletionReviewService.validateAssessmentFilter(assessment.toLowerCase()));
+            assertFalse(BackupQuarantineDeletionReviewService.isRetryEligible(
+                    "EXECUTION_INTERRUPTED", assessment));
+        }
+        assertTrue(BackupQuarantineDeletionReviewService.recommendedAction(
+                "EXECUTION_INTERRUPTED", "STAGED_MATCH").contains("RESTORE_STAGED"));
+        assertTrue(BackupQuarantineDeletionReviewService.recommendedAction(
+                "EXECUTION_INTERRUPTED", "STAGED_MISMATCH").contains("禁止"));
+    }
+
+    @Test
     void reviewReasonMustBePresentAndBounded() {
         assertThrows(IllegalArgumentException.class, () ->
                 BackupQuarantineDeletionReviewService.validateDecision("ESCALATED", " "));

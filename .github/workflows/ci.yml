@@ -126,6 +126,17 @@ jobs:
           test "$terminal_trigger" -eq 1
           test "$terminal_transition" = "t"
           test "$terminal_fk" -eq 1
+      - name: Verify reviewed staged quarantine restore database guard
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          disposition_constraint=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_constraint WHERE conrelid='duno_backup_quarantine_deletion_review'::regclass AND conname='ck_duno_backup_quarantine_delete_review_disposition' AND pg_get_constraintdef(oid) LIKE '%RESTORE_STAGED%'")
+          review_trigger=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_trigger WHERE tgrelid='duno_backup_quarantine_deletion_review'::regclass AND tgname='trg_duno_backup_quarantine_deletion_review_guard' AND NOT tgisinternal")
+          restore_guard=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT position('STAGED_MATCH' in pg_get_functiondef('duno_guard_backup_quarantine_deletion_review()'::regprocedure)) > 0 AND position('RESTORE_STAGED' in pg_get_functiondef('duno_guard_backup_quarantine_deletion_review()'::regprocedure)) > 0 AND position('recovery_observed_sha256' in pg_get_functiondef('duno_guard_backup_quarantine_deletion_review()'::regprocedure)) > 0 AND position('recovery_observed_size_bytes' in pg_get_functiondef('duno_guard_backup_quarantine_deletion_review()'::regprocedure)) > 0"
+          test "$disposition_constraint" -eq 1
+          test "$review_trigger" -eq 1
+          test "$restore_guard" = "t"
       - name: Verify single active quarantine deletion execution indexes
         env:
           PGPASSWORD: duno_ci_only
