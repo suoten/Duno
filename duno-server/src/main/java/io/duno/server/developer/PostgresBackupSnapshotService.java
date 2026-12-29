@@ -2,6 +2,8 @@ package io.duno.server.developer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
+import java.time.Duration;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -18,6 +20,8 @@ public class PostgresBackupSnapshotService {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final DataSource dataSource;
     private final PostgresTableDigestService tableDigests;
+    @Value("${duno.backup.snapshot-max-idle:PT2H5M}")
+    private Duration snapshotMaxIdle = Duration.ofMinutes(125);
 
     public PostgresBackupSnapshotService(DataSource dataSource, PostgresTableDigestService tableDigests) {
         this.dataSource = dataSource;
@@ -49,6 +53,14 @@ public class PostgresBackupSnapshotService {
                 throw new SQLException("PostgreSQL returned an invalid exported snapshot identifier");
             if (migrationVersion == null || migrationVersion.isBlank())
                 throw new SQLException("No successful Flyway migration version is available for backup baseline");
+            if (snapshotMaxIdle == null || snapshotMaxIdle.compareTo(Duration.ofMinutes(1)) < 0
+                    || snapshotMaxIdle.compareTo(Duration.ofHours(24)) > 0)
+                throw new IllegalStateException("DUNO_BACKUP_SNAPSHOT_MAX_IDLE must be between PT1M and PT24H");
+            try (Statement settings = connection.createStatement()) {
+                settings.execute("SET LOCAL application_name = 'duno-backup-snapshot'");
+                settings.execute("SET LOCAL idle_in_transaction_session_timeout = '"
+                        + snapshotMaxIdle.toMillis() + "ms'");
+            }
             tableDigests.normalizeSession(connection);
             Map<String, Long> counts = new LinkedHashMap<>();
             Map<String, String> hashes = new LinkedHashMap<>();
@@ -65,7 +77,7 @@ public class PostgresBackupSnapshotService {
             counts.forEach(tableCounts::put);
             var tableHashes = manifest.putObject("tableRowSha256");
             hashes.forEach(tableHashes::put);
-            return new SnapshotSession(connection, snapshotId, JSON.writeValueAsString(manifest));
+            return new SnapshotSession(connection, snapshotId, capturedAt, JSON.writeValueAsString(manifest));
         } catch (Exception failure) {
             try { connection.rollback(); } catch (SQLException cleanup) { failure.addSuppressed(cleanup); }
             try { connection.close(); } catch (SQLException cleanup) { failure.addSuppressed(cleanup); }
@@ -77,14 +89,18 @@ public class PostgresBackupSnapshotService {
     public static final class SnapshotSession implements AutoCloseable {
         private final Connection connection;
         private final String snapshotId;
+        private final Instant capturedAt;
         private final String manifestJson;
-        SnapshotSession(Connection connection, String snapshotId, String manifestJson) {
+        SnapshotSession(Connection connection, String snapshotId, Instant capturedAt, String manifestJson) {
             this.connection = connection;
             this.snapshotId = snapshotId;
+            this.capturedAt = capturedAt;
             this.manifestJson = manifestJson;
         }
         public String snapshotId() { return snapshotId; }
         public String manifestJson() { return manifestJson; }
+        public Instant capturedAt() { return capturedAt; }
+        public Duration age() { return Duration.between(capturedAt, Instant.now()); }
         @Override public void close() throws SQLException {
             if (connection == null) return;
             try { connection.rollback(); } finally { connection.close(); }
