@@ -73,7 +73,7 @@ public class BackupRetentionService {
                    retention_rank, latest_verification_status, latest_archive_status,
                    restore_execution_count, retention_reason
               FROM classified
-             ORDER BY created_at DESC, id DESC
+             ORDER BY (retention_reason = 'ELIGIBLE_PREVIEW_ONLY') DESC, created_at DESC, id DESC
              LIMIT ?
             """, (rs, rowNum) -> new RetentionCandidate(
                 rs.getLong("id"), rs.getString("storage_reference"), rs.getString("sha256"),

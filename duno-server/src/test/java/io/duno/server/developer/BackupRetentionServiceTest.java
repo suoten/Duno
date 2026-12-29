@@ -53,7 +53,7 @@ class BackupRetentionServiceTest {
         assertEquals(3, plan.retainLatestPerKind());
         assertEquals(1, plan.evaluatedArtifacts());
         assertEquals(1, plan.eligibleCandidateCount());
-        assertTrue(plan.candidates().getFirst().eligible());
+        assertTrue(plan.candidates().get(0).eligible());
         verify(jdbc).query(contains("duno_backup_verification"), any(RowMapper.class), eq(3), eq(30), eq(100));
     }
 
@@ -70,6 +70,7 @@ class BackupRetentionServiceTest {
         assertTrue(sql.getValue().contains("latest_archive_status"));
         assertTrue(sql.getValue().contains("restore_execution_count > 0"));
         assertTrue(sql.getValue().contains("storage_reference NOT LIKE 'local://%'"));
+        assertTrue(sql.getValue().contains("ORDER BY (retention_reason = 'ELIGIBLE_PREVIEW_ONLY') DESC"));
         assertFalse(sql.getValue().toUpperCase().contains("DELETE FROM"));
     }
 }
