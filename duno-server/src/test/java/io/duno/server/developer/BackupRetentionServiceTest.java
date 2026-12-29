@@ -72,7 +72,7 @@ class BackupRetentionServiceTest {
         assertEquals("ELIGIBLE_PREVIEW_ONLY", plan.reasonBreakdown().get(0).reason());
         assertTrue(plan.candidates().get(0).eligible());
         verify(jdbc).queryForObject("SELECT COUNT(*) FROM duno_backup_artifact", Long.class);
-        verify(jdbc).query(contains("duno_backup_verification"), any(RowMapper.class), eq(3), eq(30), eq(100));
+        verify(jdbc).query(contains("duno_backup_verification"), any(RowMapper.class), isNull(), isNull(), eq(3), eq(30), eq(100));
     }
 
     @Test
@@ -124,7 +124,7 @@ class BackupRetentionServiceTest {
         service().preview(45, 5, 50);
 
         var sql = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(jdbc).query(sql.capture(), any(RowMapper.class), eq(5), eq(45), eq(50));
+        verify(jdbc).query(sql.capture(), any(RowMapper.class), isNull(), isNull(), eq(5), eq(45), eq(50));
         assertTrue(sql.getValue().contains("retention_rank <= ?"));
         assertTrue(sql.getValue().contains("status <> 'ATTESTED'"));
         assertTrue(sql.getValue().contains("latest_verification_status"));
