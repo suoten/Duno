@@ -38,7 +38,7 @@ For operational inspection, query PostgreSQL `pg_stat_activity` for the executio
 
 The database backup execution history exposes a stage, last heartbeat, elapsed duration, and database-calculated `heartbeatAgeMs`. Stages are `PREPARING`, `SNAPSHOTTING`, `DUMPING`, and `FINALIZING`; terminal stages are `COMPLETED` and `FAILED`. While `pg_dump` is running, Duno refreshes the heartbeat every 10 seconds. The execution history endpoint `GET /api/v1/developer/backup-artifacts/executions` returns these fields so operators can distinguish snapshot capture, archive generation, and final artifact registration.
 
-`heartbeatAgeMs` is calculated by PostgreSQL at query time and reports the age of the last recorded heartbeat in milliseconds. It is telemetry, not a stale-task verdict; operators should interpret it together with status and PostgreSQL activity. The restore history and consolidated restore report expose the same field.
+`heartbeatAgeMs` is calculated by PostgreSQL at query time and reports the age of the last recorded heartbeat in milliseconds. It is populated only for `RUNNING` records; terminal records return `null`. It is telemetry, not a stale-task verdict; operators should interpret it together with status and PostgreSQL activity. The restore history and consolidated restore report expose the same field.
 
 The heartbeat is an execution-progress signal, not a database liveness guarantee. A stale heartbeat should be investigated together with the execution status and PostgreSQL activity; it must not be treated as proof that a backup process is safe to terminate.
 

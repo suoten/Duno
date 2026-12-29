@@ -211,8 +211,8 @@ public class PostgresBackupExecutionService {
 
     /**
      * Reclaims only stale executions whose pg_dump connection is no longer visible.
-     * A live exported-snapshot transaction also blocks reclamation because snapshot capture
-     * precedes pg_dump and currently uses a shared application_name.
+     * Snapshot capture and pg_dump use the same execution-specific application_name.
+     * The shared legacy name is also checked during rolling upgrades from older instances.
      */
     public int reconcileAbandonedExecutions() {
         long staleAfterMillis = staleAfterMillis();
@@ -254,6 +254,7 @@ public class PostgresBackupExecutionService {
                 EXISTS (SELECT 1 FROM pg_stat_activity
                          WHERE application_name = ? AND datname = current_database())
                 OR
+                -- Compatibility guard for snapshot sessions opened by pre-upgrade instances.
                 EXISTS (SELECT 1 FROM pg_stat_activity
                          WHERE application_name = 'duno-backup-snapshot'
                            AND datname = current_database())

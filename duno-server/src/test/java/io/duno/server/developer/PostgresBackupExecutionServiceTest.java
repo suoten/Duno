@@ -14,6 +14,20 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 class PostgresBackupExecutionServiceTest {
+
+ @Test void executionHistoryCalculatesHeartbeatAgeOnlyForRunningRows() {
+  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
+    root.toString(), "pg_dump", "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
+    1024, Duration.ofMinutes(10));
+  doReturn(java.util.List.of()).when(jdbc).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(20));
+  service.listExecutions(20);
+  org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+  verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), eq(20));
+  assertTrue(sql.getValue().contains("CASE WHEN status = 'RUNNING'"));
+  assertTrue(sql.getValue().contains("AS heartbeat_age_ms"));
+  assertTrue(sql.getValue().contains("ELSE NULL END"));
+ }
+
  @Test void assignsStablePostgresApplicationNamesToBackupExecutions() {
   assertEquals("duno-backup-1", PostgresBackupExecutionService.backupApplicationName(1));
   assertEquals("duno-backup-987654", PostgresBackupExecutionService.backupApplicationName(987654));
