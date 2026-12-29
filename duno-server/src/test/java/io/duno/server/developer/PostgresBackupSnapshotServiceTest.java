@@ -35,9 +35,13 @@ class PostgresBackupSnapshotServiceTest {
                 new PostgresTableDigestService.TableDigest(4L, "a".repeat(64)));
         var session = new PostgresBackupSnapshotService(dataSource, tableDigests).capture();
         assertEquals("00000003-0000001B-1", session.snapshotId());
+        assertEquals(Instant.parse("2026-12-29T00:00:00Z"), session.capturedAt());
+        assertTrue(session.age().toMillis() >= 0);
         assertTrue(session.manifestJson().contains("\"formatVersion\":2"));
         assertTrue(session.manifestJson().contains("\"migrationVersion\":\"35\""));
         assertTrue(session.manifestJson().contains("\"tableRowSha256\""));
+        verify(statement).execute("SET LOCAL application_name = 'duno-backup-snapshot'");
+        verify(statement).execute(contains("idle_in_transaction_session_timeout"));
         verify(tableDigests).normalizeSession(connection);
         verify(tableDigests, times(PostgresRestoreValidationService.REQUIRED_TABLES.size()))
                 .digest(eq(connection), anyString());
