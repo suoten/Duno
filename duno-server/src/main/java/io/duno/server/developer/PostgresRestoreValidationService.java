@@ -238,9 +238,16 @@ public class PostgresRestoreValidationService {
         return checkStatus(name, passed ? "PASSED" : "FAILED", observedValue, detail);
     }
     private static String checkStatus(String name, String status, Object observedValue, String detail) {
-        return "{\\"name\\":\\"" + json(name) + "\\",\\"status\\":\\"" + json(status)
-                + "\\",\\"observedValue\\":\\"" + json(String.valueOf(observedValue))
-                + "\\",\\"detail\\":\\"" + json(detail) + "\\"}";
+        var evidence = JSON.createObjectNode();
+        evidence.put("name", name);
+        evidence.put("status", status);
+        evidence.put("observedValue", String.valueOf(observedValue));
+        evidence.put("detail", detail);
+        try {
+            return JSON.writeValueAsString(evidence);
+        } catch (JsonProcessingException failure) {
+            throw new IllegalStateException("Could not serialize restore validation evidence", failure);
+        }
     }
     private static String checksJson(List<String> checks) { return "[" + String.join(",", checks) + "]"; }
     private static String json(String value) {
