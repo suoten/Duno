@@ -30,6 +30,7 @@ public class PostgresTableDigestService {
     private int timeoutSeconds = 1800;
 
     public void normalizeSession(Connection connection) throws SQLException {
+        requireStreamingTransaction(connection);
         validateConfiguration();
         try (var statement = connection.createStatement()) {
             statement.execute("SET LOCAL TIME ZONE 'UTC'");
@@ -48,6 +49,7 @@ public class PostgresTableDigestService {
     public TableDigest digest(Connection connection, String table) throws SQLException {
         if (table == null || !IDENTIFIER.matcher(table).matches())
             throw new IllegalArgumentException("Invalid Duno table identifier");
+        requireStreamingTransaction(connection);
         validateConfiguration();
         List<String> primaryKey = primaryKeyColumns(connection, table);
         String orderBy = primaryKey.isEmpty() ? "to_jsonb(t)::text"
@@ -79,6 +81,12 @@ public class PostgresTableDigestService {
         return new TableDigest(rowCount, HexFormat.of().formatHex(digest.digest()));
     }
 
+
+    private static void requireStreamingTransaction(Connection connection) throws SQLException {
+        if (connection.getAutoCommit()) {
+            throw new SQLException("Table digests require an open transaction so PostgreSQL JDBC can stream rows with a bounded fetch size");
+        }
+    }
 
     private void validateConfiguration() {
         if (fetchSize < 1 || fetchSize > 10_000)
