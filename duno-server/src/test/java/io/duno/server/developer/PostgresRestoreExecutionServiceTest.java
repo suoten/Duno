@@ -2,9 +2,30 @@ package io.duno.server.developer;
 
 import org.junit.jupiter.api.Test;
 import java.time.Duration;
+import io.duno.server.identity.PermissionAuthorizationService;
+import org.springframework.jdbc.core.JdbcTemplate;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PostgresRestoreExecutionServiceTest {
+
+    @Test void restoreHistoryCalculatesHeartbeatAgeOnlyForRunningRows() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+        PostgresRestoreExecutionService service = new PostgresRestoreExecutionService(
+                jdbc, authorization, mock(PostgresRestoreValidationService.class),
+                "", "pg_restore", "", "", "", "app", "app-secret", Duration.ofMinutes(10), 1024);
+        doReturn(java.util.List.of()).when(jdbc).query(
+                anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(20));
+        service.list(20);
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), eq(20));
+        assertTrue(sql.getValue().contains("CASE WHEN status = 'RUNNING'"));
+        assertTrue(sql.getValue().contains("AS heartbeat_age_ms"));
+        assertTrue(sql.getValue().contains("ELSE NULL END"));
+    }
+
     @Test void acceptsOnlyDedicatedRestoreDatabaseNames() {
         assertDoesNotThrow(() -> PostgresRestoreExecutionService.validateTargetDatabase("duno_restore_ci"));
         assertDoesNotThrow(() -> PostgresRestoreExecutionService.validateTargetDatabase("duno_restore_test_01"));
