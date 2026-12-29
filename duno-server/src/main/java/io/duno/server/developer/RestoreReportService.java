@@ -86,7 +86,9 @@ public class RestoreReportService {
                 rs.getTimestamp("last_heartbeat_at").toInstant(), nullableLong(rs, "duration_ms"),
                 rs.getString("verification_status"), instant(rs.getTimestamp("verification_completed_at")),
                 nullableInteger(rs, "verified_table_count"), rs.getString("verified_migration_version"),
-                rs.getString("verification_detail"), readVerificationChecks(rs)), artifactId, limit);
+                rs.getString("verification_detail"), readVerificationChecks(rs),
+                failureDiagnosis(rs.getString("status"), rs.getString("progress_stage"),
+                        rs.getString("verification_status"), readVerificationChecks(rs))), artifactId, limit);
 
         List<OperatorRehearsalEvidence> rehearsals = jdbc.query("""
                 SELECT id, environment_name, reported_result, evidence_reference, notes,
@@ -138,7 +140,50 @@ public class RestoreReportService {
                                            String progressStage, Instant lastHeartbeatAt, Long durationMs,
                                            String verificationStatus, Instant verificationCompletedAt,
                                            Integer verifiedTableCount, String verifiedMigrationVersion,
-                                           String verificationDetail, JsonNode verificationChecks) { }
+                                           String verificationDetail, JsonNode verificationChecks,
+                                           FailureDiagnosis failureDiagnosis) { }
+    public record FailureDiagnosis(String category, String recommendedAction) { }
+
+    static FailureDiagnosis failureDiagnosis(String status, String stage,
+                                              String verificationStatus, JsonNode checks) {
+        if (!"FAILED".equals(status)) return null;
+        if ("FAILED".equals(verificationStatus) && checks != null && checks.isArray()) {
+            for (JsonNode check : checks) {
+                if (!"FAILED".equals(check.path("status").asText())) continue;
+                String name = check.path("name").asText("");
+                if ("migration_version".equals(name))
+                    return new FailureDiagnosis("MIGRATION_VERSION_MISMATCH",
+                            "核对应用与备份的 Flyway 迁移版本；使用与当前应用版本兼容的完整备份后重新恢复。");
+                if ("required_tables".equals(name))
+                    return new FailureDiagnosis("REQUIRED_TABLE_MISSING",
+                            "检查备份是否完整以及 PostgreSQL 恢复日志；确认目标库包含当前版本要求的核心表。");
+                if ("validated_foreign_keys".equals(name))
+                    return new FailureDiagnosis("FOREIGN_KEY_VALIDATION_FAILED",
+                            "检查恢复目标中的外键约束定义及数据完整性；不要通过禁用约束来绕过验证。");
+                if ("audit_hash_chain".equals(name))
+                    return new FailureDiagnosis("AUDIT_CHAIN_INTEGRITY_FAILED",
+                            "隔离该恢复结果并调查审计链完整性；不要修改或重建审计哈希来掩盖差异。");
+                if (name.startsWith("business_snapshot_"))
+                    return new FailureDiagnosis("BACKUP_SNAPSHOT_MISMATCH",
+                            "确认使用了正确的备份对象和快照基线；重新执行文件校验及隔离恢复。");
+                if (name.startsWith("required_table_"))
+                    return new FailureDiagnosis("BUSINESS_INTEGRITY_FAILED",
+                            "检查报告中的失败检查项，并从可信备份重新恢复到新的隔离目标后复验。");
+            }
+            return new FailureDiagnosis("POST_RESTORE_VALIDATION_FAILED",
+                    "查看逐项验证证据，修复数据库结构或数据完整性问题后，在新的隔离目标重新恢复验证。");
+        }
+        return switch (stage == null ? "" : stage) {
+            case "PREPARING" -> new FailureDiagnosis("RESTORE_PREPARATION_FAILED",
+                    "检查备份文件可读性、SHA-256 与大小见证、存储目录权限及隔离恢复连接配置。");
+            case "RESTORING" -> new FailureDiagnosis("PG_RESTORE_FAILED",
+                    "检查 PostgreSQL 客户端与服务端版本、目标库权限和磁盘空间；确认失败事务已回滚后重试。");
+            case "VERIFYING" -> new FailureDiagnosis("POST_RESTORE_VALIDATION_FAILED",
+                    "检查隔离目标的迁移版本、核心表、约束及业务快照比较结果。");
+            default -> new FailureDiagnosis("RESTORE_FAILED",
+                    "查看执行阶段与验证证据，确认目标数据库状态后再发起新的隔离恢复任务。");
+        };
+    }
     public record OperatorRehearsalEvidence(long id, String environmentName, String reportedResult,
                                             String evidenceReference, String notes, long recordedBy,
                                             Instant recordedAt) { }
