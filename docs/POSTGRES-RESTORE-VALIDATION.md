@@ -76,3 +76,10 @@ Migration `V36__postgres_backup_business_snapshot.sql` stores the JSONB baseline
 The backend CI starts a real PostgreSQL 16 service. It holds a repeatable-read, read-only transaction open after exporting a snapshot, updates a probe row through a separate connection, then runs `pg_dump --snapshot` and restores the archive into a separate database. The test asserts that the restored row contains the value visible at snapshot export while the source database contains the later value. This exercises PostgreSQL's exported-snapshot import path rather than only invoking ordinary archive dump/restore commands.
 
 The backend test suite also connects `PostgresTableDigestService` to the CI PostgreSQL instance. It verifies that inserting the same rows in a different order yields the same primary-key-ordered digest and that changing a row value changes the digest. These CI integration checks validate the PostgreSQL mechanics and Java digest implementation; they do not constitute a production disaster-recovery exercise or a full-scale performance benchmark.
+
+
+## Per-table restore comparison evidence
+
+For version 2 same-snapshot manifests, each required table now contributes a structured `business_snapshot_table_comparison` item in the restore execution's existing `verificationChecks` JSON array. Each item identifies the table and includes the baseline/restored row counts, a `rowCountMatches` flag, the baseline/restored SHA-256 values, a `sha256Matches` flag, and an overall `PASSED` or `FAILED` status. The existing restore-report endpoint exposes these items without a separate endpoint or schema migration. Operators can identify whether a table differs by count, content, or both; no row-level business data is exposed.
+
+Version 1 manifests retain count-only evidence: the baseline digest and digest-match fields are explicitly JSON null, rather than being represented as a successful content comparison. Missing/invalid version 2 digests fail validation. The report remains read-only and keeps platform-observed results separate from operator-reported restore rehearsals.
