@@ -326,9 +326,7 @@ public class BackupQuarantineDeletionExecutionService {
             String location = classifyRecoveryLocation(originalExists, stagedExists);
             if ("STAGED".equals(location)) {
                 RecoveryEvidence evidence = inspectEvidenceFile(staged, candidate);
-                return new RecoveryEvidence(
-                        evidence.assessment().equals("PRESENT_MATCH") ? "STAGED_MATCH" : "STAGED_MISMATCH",
-                        evidence.observedSha256(), evidence.observedSizeBytes());
+                return classifyStagedEvidence(evidence);
             }
             if ("ORIGINAL".equals(location)) {
                 return inspectEvidenceFile(original, candidate);
@@ -344,6 +342,17 @@ public class BackupQuarantineDeletionExecutionService {
                     "Could not inspect quarantined or staged file after interrupted deletion; executionId={0}", executionId);
             return new RecoveryEvidence("UNAVAILABLE", null, null);
         }
+    }
+
+    static RecoveryEvidence classifyStagedEvidence(RecoveryEvidence evidence) {
+        if ("PRESENT_MATCH".equals(evidence.assessment())) {
+            return new RecoveryEvidence("STAGED_MATCH", evidence.observedSha256(), evidence.observedSizeBytes());
+        }
+        if ("PRESENT_MISMATCH".equals(evidence.assessment())) {
+            return new RecoveryEvidence("STAGED_MISMATCH", evidence.observedSha256(), evidence.observedSizeBytes());
+        }
+        // Preserve UNSAFE_PATH and UNAVAILABLE; never disguise an unsafe entry as a digest mismatch.
+        return evidence;
     }
 
     static String classifyRecoveryLocation(boolean originalExists, boolean stagedExists) {

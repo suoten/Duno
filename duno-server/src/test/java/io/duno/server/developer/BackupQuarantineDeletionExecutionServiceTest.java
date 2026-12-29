@@ -106,6 +106,25 @@ class BackupQuarantineDeletionExecutionServiceTest {
     }
 
     @Test
+    void stagedEvidencePreservesUnsafeAndUnavailableClassifications() {
+        var match = BackupQuarantineDeletionExecutionService.classifyStagedEvidence(
+                new BackupQuarantineDeletionExecutionService.RecoveryEvidence(
+                        "PRESENT_MATCH", "a".repeat(64), 10L));
+        assertEquals("STAGED_MATCH", match.assessment());
+
+        var mismatch = BackupQuarantineDeletionExecutionService.classifyStagedEvidence(
+                new BackupQuarantineDeletionExecutionService.RecoveryEvidence(
+                        "PRESENT_MISMATCH", "b".repeat(64), 10L));
+        assertEquals("STAGED_MISMATCH", mismatch.assessment());
+
+        for (String assessment : new String[] {"UNSAFE_PATH", "UNAVAILABLE"}) {
+            var preserved = BackupQuarantineDeletionExecutionService.classifyStagedEvidence(
+                    new BackupQuarantineDeletionExecutionService.RecoveryEvidence(assessment, null, null));
+            assertEquals(assessment, preserved.assessment());
+        }
+    }
+
+    @Test
     void recoveryLocationDetectsBothOriginalAndStagedCopiesAsAmbiguous() {
         assertEquals("AMBIGUOUS_COPIES",
                 BackupQuarantineDeletionExecutionService.classifyRecoveryLocation(true, true));
