@@ -4,6 +4,11 @@ import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.security.NoSuchAlgorithmException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -13,10 +18,13 @@ import java.util.List;
 public class BackupRetentionService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final String storageRoot;
 
-    public BackupRetentionService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public BackupRetentionService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+            @Value("${duno.backup.local-storage-root:}") String storageRoot) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.storageRoot = storageRoot;
     }
 
     /**
@@ -84,6 +92,8 @@ public class BackupRetentionService {
                 "ELIGIBLE_PREVIEW_ONLY".equals(rs.getString("retention_reason"))
             ), retainLatestPerKind, minimumAgeDays, limit);
 
+        candidates = candidates.stream().map(this::revalidateCandidateFile).toList();
+
         Long totalArtifacts = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM duno_backup_artifact", Long.class);
         long eligible = candidates.stream().filter(RetentionCandidate::eligible).count();
@@ -91,6 +101,21 @@ public class BackupRetentionService {
                 totalArtifacts == null ? 0 : totalArtifacts, candidates.size(), eligible,
                 Instant.now(), candidates,
                 "仅为清理候选预览，不会删除备份文件或审计记录。只有本地文件、完整性校验 MATCH、归档检查 ARCHIVE_VALID、已提交见证且没有恢复历史的旧备份才会列为候选。");
+    }
+
+    private RetentionCandidate revalidateCandidateFile(RetentionCandidate candidate) {
+        if (!candidate.eligible()) return candidate;
+        if (storageRoot == null || storageRoot.isBlank()) return candidate.withReason("FILE_UNAVAILABLE", false);
+        try {
+            Path root = Path.of(storageRoot).toRealPath();
+            if (!candidate.storageReference().startsWith("local://")) return candidate.withReason("UNSUPPORTED_STORAGE", false);
+            Path target = BackupArtifactVerificationService.resolveTarget(root, candidate.storageReference().substring("local://".length()));
+            BackupArtifactVerificationService.FileDigest digest = BackupArtifactVerificationService.digest(target);
+            if (digest.sizeBytes() != candidate.sizeBytes() || !digest.sha256().equalsIgnoreCase(candidate.sha256())) return candidate.withReason("FILE_CONTENT_MISMATCH", false);
+            return candidate;
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException unavailable) {
+            return candidate.withReason("FILE_UNAVAILABLE", false);
+        }
     }
 
     public record RetentionPlan(int minimumAgeDays, int retainLatestPerKind, long totalArtifacts,
@@ -101,5 +126,11 @@ public class BackupRetentionService {
                                      long sizeBytes, String backupKind, String artifactStatus,
                                      Instant createdAt, long retentionRank,
                                      String latestVerificationStatus, String latestArchiveStatus,
-                                     long restoreExecutionCount, String reason, boolean eligible) { }
+                                     long restoreExecutionCount, String reason, boolean eligible) {
+        private RetentionCandidate withReason(String nextReason, boolean nextEligible) {
+            return new RetentionCandidate(artifactId, storageReference, sha256, sizeBytes, backupKind,
+                    artifactStatus, createdAt, retentionRank, latestVerificationStatus,
+                    latestArchiveStatus, restoreExecutionCount, nextReason, nextEligible);
+        }
+    }
 }
