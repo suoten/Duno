@@ -1,5 +1,6 @@
 package io.duno.server.security;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -22,6 +23,7 @@ public class MfaEnrollmentService {
     private final MfaRecoveryCodeService recoveryCodes;
     private final Clock clock;
 
+    @Autowired
     public MfaEnrollmentService(JdbcTemplate jdbc, TotpService totp, MfaSecretEncryptionService encryption,
                                 MfaEnrollmentAttemptService attempts, MfaRecoveryCodeService recoveryCodes) {
         this(jdbc, totp, encryption, attempts, recoveryCodes, Clock.systemUTC());
