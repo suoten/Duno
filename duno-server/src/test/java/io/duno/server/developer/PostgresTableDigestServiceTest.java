@@ -87,4 +87,15 @@ class PostgresTableDigestServiceTest {
         when(rows.getString(1)).thenReturn(rowJson);
         return new PostgresTableDigestService().digest(connection, "duno_user");
     }
+
+    @Test
+    void refusesAutocommitBecauseFetchSizeWouldNotGuaranteeStreaming() throws Exception {
+        Connection connection = mock(Connection.class);
+        when(connection.getAutoCommit()).thenReturn(true);
+        var failure = assertThrows(java.sql.SQLException.class,
+                () -> new PostgresTableDigestService().digest(connection, "duno_user"));
+        assertTrue(failure.getMessage().contains("open transaction"));
+        verify(connection).getAutoCommit();
+        verify(connection, never()).prepareStatement(anyString());
+    }
 }
