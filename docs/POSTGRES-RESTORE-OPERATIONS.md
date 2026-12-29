@@ -406,3 +406,15 @@ enforced both by the authenticated service lookup and by the database trigger,
 so direct database writes cannot create a review attributed to an inactive user.
 The trigger uses null-safe comparisons for execution status, interruption code,
 and quarantine identity, and rejects a missing execution row.
+
+
+### Physical deletion request terminal state
+
+A deletion request now moves through PENDING, APPROVED, and finally EXECUTED
+(or CANCELLED before approval). Successful unlink is not considered a completed
+request until the execution row is SUCCEEDED, the quarantine row is DELETED,
+and the retention reservation is RELEASED in the same database transaction.
+The request stores the terminal execution ID and completion timestamp. Database
+constraints and a transition trigger reject manual EXECUTED updates, mismatched
+execution IDs, or attempts to mark a request complete before all three conditions
+hold. This keeps approval history distinct from actual physical completion.

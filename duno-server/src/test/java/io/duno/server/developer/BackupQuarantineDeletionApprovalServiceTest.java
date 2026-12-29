@@ -54,8 +54,10 @@ class BackupQuarantineDeletionApprovalServiceTest {
     void deletionRequestExposesEvaluationProvenance() {
         BackupQuarantineDeletionApprovalService.DeletionRequest request =
                 new BackupQuarantineDeletionApprovalService.DeletionRequest(1, 2, 3, 44L, 5,
-                        Instant.EPOCH, Instant.EPOCH.plusSeconds(1), "PENDING", null, null, null, null);
+                        Instant.EPOCH, Instant.EPOCH.plusSeconds(1), "PENDING", null, null, null, null, null, null);
         assertEquals(44L, request.evaluationId());
+        assertNull(request.executedAt());
+        assertNull(request.executedExecutionId());
     }
 
     @Test

@@ -80,7 +80,7 @@ public class BackupQuarantineDeletionApprovalService {
                    AND NOT EXISTS (SELECT 1 FROM duno_backup_restore_execution x
                                     WHERE x.backup_artifact_id = q.backup_artifact_id)
                 RETURNING id, quarantine_id, backup_artifact_id, evaluation_id, requested_by, requested_at,
-                          not_before, status, approved_by, approved_at, cancelled_by, cancelled_at
+                          not_before, status, approved_by, approved_at, cancelled_by, cancelled_at, executed_at, executed_execution_id
                 """, MAPPER, actor, approvalCoolingPeriod.toMillis(), quarantineId,
                 integrityMaxAge.toMillis(), minimumQuarantineAge.toMillis());
         } catch (EmptyResultDataAccessException ineligible) {
@@ -139,7 +139,7 @@ public class BackupQuarantineDeletionApprovalService {
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
             SELECT id, quarantine_id, backup_artifact_id, evaluation_id, requested_by, requested_at,
-                   not_before, status, approved_by, approved_at, cancelled_by, cancelled_at
+                   not_before, status, approved_by, approved_at, cancelled_by, cancelled_at, executed_at, executed_execution_id
               FROM duno_backup_quarantine_deletion_request
              ORDER BY id DESC LIMIT ?
             """, MAPPER, limit);
@@ -149,7 +149,7 @@ public class BackupQuarantineDeletionApprovalService {
         try {
             return jdbc.queryForObject("""
                 SELECT id, quarantine_id, backup_artifact_id, evaluation_id, requested_by, requested_at,
-                       not_before, status, approved_by, approved_at, cancelled_by, cancelled_at
+                       not_before, status, approved_by, approved_at, cancelled_by, cancelled_at, executed_at, executed_execution_id
                   FROM duno_backup_quarantine_deletion_request WHERE id = ?
                 """, MAPPER, id);
         } catch (EmptyResultDataAccessException missing) {
@@ -228,14 +228,16 @@ public class BackupQuarantineDeletionApprovalService {
         long canceller = rs.getLong("cancelled_by");
         Long cancelledBy = rs.wasNull() ? null : canceller;
         java.sql.Timestamp cancelledAt = rs.getTimestamp("cancelled_at");
+        java.sql.Timestamp executedAt = rs.getTimestamp("executed_at");
         return new DeletionRequest(rs.getLong("id"), rs.getLong("quarantine_id"),
             rs.getLong("backup_artifact_id"), nullableLong(rs, "evaluation_id"), rs.getLong("requested_by"),
             rs.getTimestamp("requested_at").toInstant(), rs.getTimestamp("not_before").toInstant(),
             rs.getString("status"), approvedBy, approvedAt == null ? null : approvedAt.toInstant(),
-            cancelledBy, cancelledAt == null ? null : cancelledAt.toInstant());
+            cancelledBy, cancelledAt == null ? null : cancelledAt.toInstant(),
+            executedAt == null ? null : executedAt.toInstant(), nullableLong(rs, "executed_execution_id"));
     };
 
     public record DeletionRequest(long id, long quarantineId, long artifactId, Long evaluationId, long requestedBy,
             Instant requestedAt, Instant notBefore, String status, Long approvedBy, Instant approvedAt,
-            Long cancelledBy, Instant cancelledAt) { }
+            Long cancelledBy, Instant cancelledAt, Instant executedAt, Long executedExecutionId) { }
 }

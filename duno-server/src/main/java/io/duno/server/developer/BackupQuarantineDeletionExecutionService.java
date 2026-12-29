@@ -471,6 +471,12 @@ public class BackupQuarantineDeletionExecutionService {
              WHERE id = ? AND status = 'RESERVED'
             """, actor, prepared.reservationId());
         if (reservation != 1) throw new IllegalStateException("文件已删除，但清理预留释放失败，需要人工核查");
+        int request = jdbc.update("""
+            UPDATE duno_backup_quarantine_deletion_request
+               SET status = 'EXECUTED', executed_at = CURRENT_TIMESTAMP, executed_execution_id = ?
+             WHERE id = ? AND status = 'APPROVED'
+            """, prepared.executionId(), prepared.requestId());
+        if (request != 1) throw new IllegalStateException("文件已删除，但删除申请终态提交失败，需要人工核查");
         jdbc.update("""
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES ('BACKUP_QUARANTINE_FILE_DELETED', ?, ?, jsonb_build_object(
