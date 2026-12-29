@@ -531,6 +531,10 @@ The PostgreSQL 16 CI probe exercises the deletion concurrency indexes and adviso
 These tests cover the filesystem move boundary and the database transaction boundary independently. They do not yet simulate a complete Spring service process crash with a live production deletion request and a real mounted backup volume.
 
 
+### Concurrent staged-file cleanup
+
+The committed-file cleanup is intentionally idempotent across scheduler instances. Each cleaner checks the durable execution status before unlinking, then uses `Files.deleteIfExists`; when two independent cleaner instances observe the same committed file concurrently, at most one reports a deletion and the other records that the file is already absent. This protects the filesystem cleanup step from duplicate scheduler work. It does not replace the execution session advisory lock used to protect the actual deletion workflow.
+
 ### Quarantine deletion reconciliation observability
 
 Each scheduler cycle emits a structured summary when there is work or an unresolved execution. The fields are:

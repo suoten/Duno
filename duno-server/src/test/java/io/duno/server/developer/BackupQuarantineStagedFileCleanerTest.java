@@ -6,6 +6,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -82,6 +87,50 @@ class BackupQuarantineStagedFileCleanerTest {
         assertEquals(0, result.preserved());
         assertEquals(1, result.failures());
         assertTrue(Files.exists(staged));
+    }
+
+    @Test
+    void twoIndependentCleanersRacingForOneCommittedFileDeleteItExactlyOnce() throws Exception {
+        Path staging = Files.createDirectories(root.resolve(".duno-quarantine-pending"));
+        Path staged = Files.writeString(staging.resolve("106.pending"), "committed-once");
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        CountDownLatch bothLookupsStarted = new CountDownLatch(2);
+        CountDownLatch allowLookupsToFinish = new CountDownLatch(1);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(106L))).thenAnswer(invocation -> {
+            bothLookupsStarted.countDown();
+            if (!allowLookupsToFinish.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out synchronizing concurrent cleaner instances");
+            }
+            return true;
+        });
+
+        BackupQuarantineStagedFileCleaner firstInstance =
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString());
+        BackupQuarantineStagedFileCleaner secondInstance =
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString());
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            Future<BackupQuarantineStagedFileCleaner.CleanupResult> first =
+                    workers.submit(firstInstance::cleanupCommittedStagedFiles);
+            Future<BackupQuarantineStagedFileCleaner.CleanupResult> second =
+                    workers.submit(secondInstance::cleanupCommittedStagedFiles);
+            assertTrue(bothLookupsStarted.await(5, TimeUnit.SECONDS),
+                    "both independent cleaner instances must reach the database check");
+            allowLookupsToFinish.countDown();
+
+            var firstResult = first.get(5, TimeUnit.SECONDS);
+            var secondResult = second.get(5, TimeUnit.SECONDS);
+            assertEquals(2, firstResult.scanned() + secondResult.scanned());
+            assertEquals(1, firstResult.deleted() + secondResult.deleted(),
+                    "Files.deleteIfExists must ensure only one instance reports a deletion");
+            assertEquals(1, firstResult.preserved() + secondResult.preserved(),
+                    "the losing cleanup race must be recorded as already absent");
+            assertEquals(0, firstResult.failures() + secondResult.failures());
+            assertFalse(Files.exists(staged));
+        } finally {
+            allowLookupsToFinish.countDown();
+            workers.shutdownNow();
+        }
     }
 
     @Test
