@@ -51,3 +51,12 @@ If PostgreSQL activity cannot be inspected, reconciliation fails closed and leav
 The snapshot connection receives its execution-scoped name using a validated PostgreSQL application-name value; callers cannot inject SQL through this setting. Activity inspection uses the application's configured JDBC connection, so it does not introduce a second credential path. Reconciliation tests cover active connections, confirmed absence, and database-inspection failures.
 
 The process is also forcibly terminated from the execution method's `finally` path if a stage update or another operation fails after `pg_dump` has started. This prevents an in-process worker from leaving an untracked child process behind.
+
+
+## Backup retention preview
+
+The developer backup workspace exposes `GET /api/v1/developer/backup-artifacts/retention-plan`. Its default preview policy keeps at least 30 days of backups and the newest three artifacts of each backup kind. Operators may request another preview using `minimumAgeDays` (1–3650), `retainLatestPerKind` (1–100), and `limit` (1–200).
+
+A backup is listed as a cleanup candidate only when it is older than the minimum age, outside the newest retained set for its kind, has an `ATTESTED` manifest, its latest platform file verification is `MATCH`, its latest archive inspection is `ARCHIVE_VALID`, it has no restore execution history, and it uses the configured local `local://` storage scheme. The preview also reports why other artifacts are retained.
+
+This endpoint is deliberately read-only. It does not delete files, alter append-only artifact manifests, or remove audit evidence. The candidate list is a safety assessment, not authorization to delete. Physical cleanup requires a separate audited lifecycle design that coordinates with restore execution and preserves historical evidence.

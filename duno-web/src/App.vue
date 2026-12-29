@@ -1480,12 +1480,16 @@ async function loadAuditEvents(resetPage = false) {
 type BackupArtifact = { id: number; storageReference: string; sha256: string; sizeBytes: number; backupKind: string; status: string; createdBy: number; createdAt: string; attestedBy: number | null; attestedAt: string | null }
 type BackupExecution = { executionId: number; status: string; backupArtifactId: number | null; startedBy: number; startedAt: string; completedAt: string | null; detail: string | null; progressStage: string; lastHeartbeatAt: string | null; durationMs: number | null; heartbeatAgeMs: number | null }
 type RestoreExecution = { executionId: number; backupArtifactId: number; status: string; startedBy: number; startedAt: string; completedAt: string | null; targetDatabase: string; detail: string | null; progressStage: string; lastHeartbeatAt: string | null; durationMs: number | null; heartbeatAgeMs: number | null; verificationStatus: string | null; verificationCompletedAt: string | null; verifiedTableCount: number | null; verifiedMigrationVersion: string | null; verificationDetail: string | null }
+type RetentionCandidate = { artifactId: number; storageReference: string; sha256: string; sizeBytes: number; backupKind: string; artifactStatus: string; createdAt: string; retentionRank: number; latestVerificationStatus: string | null; latestArchiveStatus: string | null; restoreExecutionCount: number; reason: string; eligible: boolean }
+type RetentionPlan = { minimumAgeDays: number; retainLatestPerKind: number; evaluatedArtifacts: number; eligibleCandidateCount: number; evaluatedAt: string; candidates: RetentionCandidate[]; safetyNote: string }
 type RestoreVerificationCheck = { name: string; status: string; detail?: string; table?: string; baselineRowCount?: number; restoredRowCount?: number; rowCountMatches?: boolean; baselineSha256?: string | null; restoredSha256?: string | null; sha256Matches?: boolean | null }
 type RestoreReport = { artifact: { id: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<Omit<RestoreExecution, 'executionId' | 'backupArtifactId' | 'startedBy'> & { id: number; startedBy: number; verificationChecks: RestoreVerificationCheck[]; failureDiagnosis: { category: string; recommendedAction: string } | null }>; evidenceInterpretation: string }
 const backupArtifacts = ref<BackupArtifact[]>([])
 const backupExecutions = ref<BackupExecution[]>([])
 const restoreExecutions = ref<RestoreExecution[]>([])
 const restoreReport = ref<RestoreReport | null>(null)
+const retentionPlan = ref<RetentionPlan | null>(null)
+const retentionPlanLoading = ref(false)
 const backupLoading = ref(false)
 const backupBusy = ref(false)
 const backupError = ref('')
@@ -1508,26 +1512,45 @@ function formatBytes(value: number) {
 function executionStatusLabel(value: string) {
   return ({ RUNNING: '运行中', SUCCEEDED: '成功', FAILED: '失败', PREPARING: '准备中', SNAPSHOTTING: '创建快照', DUMPING: '导出中', FINALIZING: '收尾中', RESTORING: '恢复中', VERIFYING: '验证中', COMPLETED: '已完成' } as Record<string, string>)[value] ?? value
 }
+async function loadRetentionPlan() {
+  retentionPlanLoading.value = true
+  try {
+    const response = await fetch('/api/v1/developer/backup-artifacts/retention-plan?minimumAgeDays=30&retainLatestPerKind=3&limit=200', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RetentionPlan>
+    if (!response.ok || !body.success) throw new Error(body.message || '备份保留策略预览读取失败。')
+    retentionPlan.value = body.data
+  } catch (cause) {
+    backupError.value = cause instanceof Error ? cause.message : '备份保留策略预览读取失败。'
+  } finally {
+    retentionPlanLoading.value = false
+  }
+}
 async function loadBackupWorkspace() {
   backupLoading.value = true
   backupError.value = ''
   try {
-    const [artifactResponse, executionResponse, restoreResponse] = await Promise.all([
+    const [artifactResponse, executionResponse, restoreResponse, retentionResponse] = await Promise.all([
       fetch('/api/v1/developer/backup-artifacts?limit=100', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
       fetch('/api/v1/developer/backup-artifacts/executions?limit=50', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
       fetch('/api/v1/developer/backup-artifacts/restores?limit=50', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
+      fetch('/api/v1/developer/backup-artifacts/retention-plan?minimumAgeDays=30&retainLatestPerKind=3&limit=200', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
     ])
-    const [artifactBody, executionBody, restoreBody] = await Promise.all([
+    const [artifactBody, executionBody, restoreBody, retentionBody] = await Promise.all([
       artifactResponse.json() as Promise<ApiEnvelope<BackupArtifact[]>>,
       executionResponse.json() as Promise<ApiEnvelope<BackupExecution[]>>,
       restoreResponse.json() as Promise<ApiEnvelope<RestoreExecution[]>>,
+      retentionResponse.json() as Promise<ApiEnvelope<RetentionPlan>>,
     ])
     if (!artifactResponse.ok || !artifactBody.success) throw new Error(artifactBody.message || '备份目录读取失败。')
     if (!executionResponse.ok || !executionBody.success) throw new Error(executionBody.message || '备份执行历史读取失败。')
     if (!restoreResponse.ok || !restoreBody.success) throw new Error(restoreBody.message || '恢复执行历史读取失败。')
+    if (!retentionResponse.ok || !retentionBody.success) throw new Error(retentionBody.message || '备份保留策略预览读取失败。')
     backupArtifacts.value = artifactBody.data
     backupExecutions.value = executionBody.data
     restoreExecutions.value = restoreBody.data
+    retentionPlan.value = retentionBody.data
     backupLoaded.value = true
   } catch (cause) {
     backupError.value = cause instanceof Error ? cause.message : '备份与恢复信息暂时不可用。'
@@ -2204,6 +2227,30 @@ watch(securityTab, (tab) => {
                 <tr v-if="!backupLoading && backupArtifacts.length === 0"><td colspan="6" class="empty-state">暂无备份文件。可以通过“执行完整备份”创建第一份备份。</td></tr>
               </tbody>
             </table></div>
+          </section>
+          <section class="permission-panel">
+            <div class="permission-heading">
+              <div><span class="detail-kicker">RETENTION POLICY PREVIEW</span><h2>备份保留策略</h2>
+                <p>默认规则：至少保留 30 天，并为每种备份类型保留最新 3 份。</p></div>
+              <button class="back-button" type="button" :disabled="retentionPlanLoading" @click="loadRetentionPlan">{{ retentionPlanLoading ? '正在评估…' : '重新评估' }}</button>
+            </div>
+            <div v-if="retentionPlan" class="model-workspace">
+              <div class="security-note">已评估 {{ retentionPlan.evaluatedArtifacts }} 份备份 · {{ retentionPlan.eligibleCandidateCount }} 份满足候选条件 · 评估时间 {{ formatDate(retentionPlan.evaluatedAt) }}</div>
+              <div class="table-scroll"><table class="data-table"><thead><tr><th>备份</th><th>类型</th><th>创建时间</th><th>文件校验</th><th>归档检查</th><th>恢复历史</th><th>评估</th></tr></thead><tbody>
+                <tr v-for="candidate in retentionPlan.candidates" :key="'retention-' + candidate.artifactId">
+                  <td>#{{ candidate.artifactId }}<small class="table-subtitle">{{ formatBytes(candidate.sizeBytes) }}</small></td>
+                  <td>{{ candidate.backupKind }} · 第 {{ candidate.retentionRank }} 新</td>
+                  <td>{{ formatDate(candidate.createdAt) }}</td>
+                  <td>{{ candidate.latestVerificationStatus || '无记录' }}</td>
+                  <td>{{ candidate.latestArchiveStatus || '无记录' }}</td>
+                  <td>{{ candidate.restoreExecutionCount }}</td>
+                  <td><strong>{{ candidate.eligible ? '候选' : '保留' }}</strong><small class="table-subtitle">{{ ({ KEEP_LATEST: '保留最新份数', MINIMUM_AGE_NOT_REACHED: '未达到最小保存期', NOT_ATTESTED: '缺少完整性见证', VERIFICATION_NOT_MATCH: '文件校验未匹配', ARCHIVE_NOT_VALID: '归档检查未通过', RESTORE_HISTORY_EXISTS: '存在恢复历史', UNSUPPORTED_STORAGE: '暂不支持该存储类型', ELIGIBLE_PREVIEW_ONLY: '满足预览条件' } as Record<string, string>)[candidate.reason] || candidate.reason }}</small></td>
+                </tr>
+                <tr v-if="retentionPlan.candidates.length === 0"><td colspan="7" class="empty-state">暂无备份记录，暂时没有可评估的保留对象。</td></tr>
+              </tbody></table></div>
+              <p class="security-note">{{ retentionPlan.safetyNote }}</p>
+            </div>
+            <p v-else class="security-note">保留策略评估暂不可用，请重试或检查读取权限。</p>
           </section>
           <div class="model-workspace">
             <section class="permission-panel">

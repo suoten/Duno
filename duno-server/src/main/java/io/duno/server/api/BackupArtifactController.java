@@ -8,6 +8,7 @@ import io.duno.server.developer.PostgresBackupExecutionService;
 import io.duno.server.developer.BackupArchiveInspectionService;
 import io.duno.server.developer.PostgresRestoreExecutionService;
 import io.duno.server.developer.RestoreReportService;
+import io.duno.server.developer.BackupRetentionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -31,11 +32,12 @@ public class BackupArtifactController {
     private final RestoreReportService restoreReports;
     private final BackupArtifactStorageService storage;
     private final BackupArtifactVerificationService verification;
+    private final BackupRetentionService retention;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
                                     BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
                                     BackupArchiveInspectionService archiveInspection, PostgresRestoreExecutionService restoreExecution,
-                                    RestoreReportService restoreReports) {
+                                    RestoreReportService restoreReports, BackupRetentionService retention) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
@@ -43,6 +45,7 @@ public class BackupArtifactController {
         this.archiveInspection = archiveInspection;
         this.restoreExecution = restoreExecution;
         this.restoreReports = restoreReports;
+        this.retention = retention;
     }
 
     @GetMapping
@@ -56,6 +59,14 @@ public class BackupArtifactController {
             @Valid @RequestBody RegisterRequest body, HttpServletRequest request) {
         return ApiResponse.ok(backups.register(body.storageReference(), body.sha256(),
                 body.sizeBytes(), body.backupKind()), traceId(request));
+    }
+
+    @GetMapping("/retention-plan")
+    public ApiResponse<BackupRetentionService.RetentionPlan> retentionPlan(
+            @RequestParam(defaultValue = "30") @Min(1) int minimumAgeDays,
+            @RequestParam(defaultValue = "3") @Min(1) int retainLatestPerKind,
+            @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(retention.preview(minimumAgeDays, retainLatestPerKind, limit), traceId(request));
     }
 
     @GetMapping("/executions")
