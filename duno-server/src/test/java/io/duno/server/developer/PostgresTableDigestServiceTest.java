@@ -30,6 +30,7 @@ class PostgresTableDigestServiceTest {
         assertEquals(2, result.rowCount());
         assertTrue(result.sha256().matches("[0-9a-f]{64}"));
         verify(rowQuery).setFetchSize(1000);
+        verify(rowQuery).setQueryTimeout(1800);
         verify(primaryKeyQuery).setString(1, "public." + '"' + "duno_user" + '"');
         org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(connection, times(2)).prepareStatement(sql.capture());
@@ -49,6 +50,25 @@ class PostgresTableDigestServiceTest {
         var first = digestWithRows("{\"id\":1,\"status\":\"ACTIVE\"}");
         var changed = digestWithRows("{\"id\":1,\"status\":\"DISABLED\"}");
         assertNotEquals(first.sha256(), changed.sha256());
+    }
+
+
+    @Test
+    void rejectsUnsafeResourceLimitsBeforeOpeningDatabaseStatements() throws Exception {
+        Connection connection = mock(Connection.class);
+        PostgresTableDigestService service = new PostgresTableDigestService();
+        var fetchSize = PostgresTableDigestService.class.getDeclaredField("fetchSize");
+        fetchSize.setAccessible(true);
+        fetchSize.setInt(service, 0);
+        assertThrows(IllegalStateException.class, () -> service.digest(connection, "duno_user"));
+        verifyNoInteractions(connection);
+
+        fetchSize.setInt(service, 1000);
+        var timeout = PostgresTableDigestService.class.getDeclaredField("timeoutSeconds");
+        timeout.setAccessible(true);
+        timeout.setInt(service, 86_401);
+        assertThrows(IllegalStateException.class, () -> service.digest(connection, "duno_user"));
+        verifyNoInteractions(connection);
     }
 
     private static PostgresTableDigestService.TableDigest digestWithRows(String rowJson) throws Exception {
