@@ -95,7 +95,7 @@ public class PostgresBackupSnapshotService {
             throw new IllegalStateException("DUNO_BACKUP_EXECUTION_TIMEOUT is too large", overflow);
         }
         if (snapshotMaxIdle.compareTo(required) < 0)
-            throw new IllegalStateException("DUNO_BACKUP_SNAPSHOT_MAX_IDLE must exceed DUNO_BACKUP_EXECUTION_TIMEOUT by at least PT5M");
+            throw new IllegalStateException("DUNO_BACKUP_SNAPSHOT_MAX_IDLE must be at least PT5M longer than DUNO_BACKUP_EXECUTION_TIMEOUT");
     }
 
     private void validateSnapshotMaxIdle() {
