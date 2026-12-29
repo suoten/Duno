@@ -166,3 +166,19 @@ records `EXECUTION_INTERRUPTED`. An operator must inspect whether the file still
 and whether its digest matches before initiating a new approved execution. If the file
 was unlinked before the process stopped, the missing file is not silently accepted as
 success; the record remains a manual-review case.
+
+
+## Retention plan interpretation
+
+The `GET /api/v1/developer/backup-artifacts/retention-plan` response includes a
+full-dataset `reasonBreakdown`, `databaseEligibleCandidateCount` and
+`databaseEligibleBytes`. These values are computed across all backup artifacts,
+not just the bounded `candidates` page. Existing active retention reservations and
+quarantine records are excluded from new candidates.
+
+`databaseEligibleBytes` is a database-evidence estimate, not confirmed reclaimable
+filesystem capacity. The service re-reads and hashes files only for candidates included
+in the requested page. `eligibleCandidateCount` therefore describes file-verified
+eligible entries in that page, while `databaseEligibleCandidateCount` describes all
+database-qualified entries before per-file revalidation. The endpoint remains preview-only
+and never deletes files.

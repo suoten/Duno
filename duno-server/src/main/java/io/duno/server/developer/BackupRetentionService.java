@@ -58,7 +58,14 @@ public class BackupRetentionService {
                          WHERE i.backup_artifact_id = a.id ORDER BY i.id DESC LIMIT 1)
                            AS latest_archive_status,
                        (SELECT COUNT(*) FROM duno_backup_restore_execution r
-                         WHERE r.backup_artifact_id = a.id) AS restore_execution_count
+                         WHERE r.backup_artifact_id = a.id) AS restore_execution_count,
+                       EXISTS (SELECT 1 FROM duno_backup_retention_reservation rr
+                                WHERE rr.backup_artifact_id = a.id AND rr.status = 'RESERVED')
+                           AS active_reservation,
+                       EXISTS (SELECT 1 FROM duno_backup_quarantine q
+                                WHERE q.backup_artifact_id = a.id
+                                  AND q.status IN ('PENDING','QUARANTINED','RESTORING','DELETING','DELETE_FAILED'))
+                           AS active_quarantine
                   FROM duno_backup_artifact a
             ), classified AS (
                 SELECT *,
@@ -72,6 +79,8 @@ public class BackupRetentionService {
                            WHEN COALESCE(latest_archive_status, '') <> 'ARCHIVE_VALID'
                                THEN 'ARCHIVE_NOT_VALID'
                            WHEN restore_execution_count > 0 THEN 'RESTORE_HISTORY_EXISTS'
+                           WHEN active_reservation THEN 'ALREADY_RESERVED'
+                           WHEN active_quarantine THEN 'QUARANTINE_ALREADY_EXISTS'
                            WHEN storage_reference NOT LIKE 'local://%' THEN 'UNSUPPORTED_STORAGE'
                            ELSE 'ELIGIBLE_PREVIEW_ONLY'
                        END AS retention_reason
@@ -94,13 +103,56 @@ public class BackupRetentionService {
 
         candidates = candidates.stream().map(this::revalidateCandidateFile).toList();
 
+        List<RetentionReasonCount> reasonBreakdown = jdbc.query("""
+            WITH artifact_evidence AS (
+                SELECT a.id, a.storage_reference, a.size_bytes, a.backup_kind, a.status, a.created_at,
+                       ROW_NUMBER() OVER (PARTITION BY a.backup_kind ORDER BY a.created_at DESC, a.id DESC) AS retention_rank,
+                       (SELECT v.status FROM duno_backup_verification v
+                         WHERE v.backup_artifact_id = a.id ORDER BY v.id DESC LIMIT 1) AS latest_verification_status,
+                       (SELECT i.status FROM duno_backup_archive_inspection i
+                         WHERE i.backup_artifact_id = a.id ORDER BY i.id DESC LIMIT 1) AS latest_archive_status,
+                       EXISTS (SELECT 1 FROM duno_backup_restore_execution r WHERE r.backup_artifact_id = a.id) AS has_restore_history,
+                       EXISTS (SELECT 1 FROM duno_backup_retention_reservation rr
+                                WHERE rr.backup_artifact_id = a.id AND rr.status = 'RESERVED') AS active_reservation,
+                       EXISTS (SELECT 1 FROM duno_backup_quarantine q
+                                WHERE q.backup_artifact_id = a.id
+                                  AND q.status IN ('PENDING','QUARANTINED','RESTORING','DELETING','DELETE_FAILED')) AS active_quarantine
+                  FROM duno_backup_artifact a
+            ), classified AS (
+                SELECT *, CASE
+                    WHEN retention_rank <= ? THEN 'KEEP_LATEST'
+                    WHEN created_at > CURRENT_TIMESTAMP - (? * INTERVAL '1 day') THEN 'MINIMUM_AGE_NOT_REACHED'
+                    WHEN status <> 'ATTESTED' THEN 'NOT_ATTESTED'
+                    WHEN COALESCE(latest_verification_status, '') <> 'MATCH' THEN 'VERIFICATION_NOT_MATCH'
+                    WHEN COALESCE(latest_archive_status, '') <> 'ARCHIVE_VALID' THEN 'ARCHIVE_NOT_VALID'
+                    WHEN has_restore_history THEN 'RESTORE_HISTORY_EXISTS'
+                    WHEN active_reservation THEN 'ALREADY_RESERVED'
+                    WHEN active_quarantine THEN 'QUARANTINE_ALREADY_EXISTS'
+                    WHEN storage_reference NOT LIKE 'local://%' THEN 'UNSUPPORTED_STORAGE'
+                    ELSE 'ELIGIBLE_PREVIEW_ONLY'
+                END AS retention_reason FROM artifact_evidence
+            )
+            SELECT retention_reason, COUNT(*) AS artifact_count,
+                   COALESCE(SUM(size_bytes), 0) AS total_size_bytes
+              FROM classified GROUP BY retention_reason ORDER BY retention_reason
+            """, (rs, rowNum) -> new RetentionReasonCount(
+                rs.getString("retention_reason"), rs.getLong("artifact_count"),
+                rs.getLong("total_size_bytes")), retainLatestPerKind, minimumAgeDays);
+
         Long totalArtifacts = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM duno_backup_artifact", Long.class);
         long eligible = candidates.stream().filter(RetentionCandidate::eligible).count();
+        long databaseEligible = reasonBreakdown.stream()
+                .filter(item -> "ELIGIBLE_PREVIEW_ONLY".equals(item.reason()))
+                .mapToLong(RetentionReasonCount::artifactCount).sum();
+        long databaseEligibleBytes = reasonBreakdown.stream()
+                .filter(item -> "ELIGIBLE_PREVIEW_ONLY".equals(item.reason()))
+                .mapToLong(RetentionReasonCount::totalSizeBytes).sum();
         return new RetentionPlan(minimumAgeDays, retainLatestPerKind,
                 totalArtifacts == null ? 0 : totalArtifacts, candidates.size(), eligible,
+                databaseEligible, databaseEligibleBytes, reasonBreakdown,
                 Instant.now(), candidates,
-                "仅为清理候选预览，不会删除备份文件或审计记录。只有本地文件、完整性校验 MATCH、归档检查 ARCHIVE_VALID、已提交见证且没有恢复历史的旧备份才会列为候选。");
+                "databaseEligibleBytes 是数据库证据筛选后的理论文件字节数，不代表文件系统已逐个复核或可实际释放的容量。只有返回候选中的文件还会执行实时 SHA-256/大小复核；本接口不会删除文件或审计记录。");
     }
 
     private RetentionCandidate revalidateCandidateFile(RetentionCandidate candidate) {
@@ -119,8 +171,12 @@ public class BackupRetentionService {
     }
 
     public record RetentionPlan(int minimumAgeDays, int retainLatestPerKind, long totalArtifacts,
-                                int returnedArtifacts, long eligibleCandidateCount, Instant evaluatedAt,
+                                int returnedArtifacts, long eligibleCandidateCount,
+                                long databaseEligibleCandidateCount, long databaseEligibleBytes,
+                                List<RetentionReasonCount> reasonBreakdown, Instant evaluatedAt,
                                 List<RetentionCandidate> candidates, String safetyNote) { }
+
+    public record RetentionReasonCount(String reason, long artifactCount, long totalSizeBytes) { }
 
     public record RetentionCandidate(long artifactId, String storageReference, String sha256,
                                      long sizeBytes, String backupKind, String artifactStatus,
