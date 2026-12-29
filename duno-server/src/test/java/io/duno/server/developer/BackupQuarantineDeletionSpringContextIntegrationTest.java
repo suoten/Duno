@@ -4,6 +4,8 @@ import io.duno.server.DunoApplication;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.WebApplicationType;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -56,6 +58,7 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             assertNotEquals(firstPort, secondPort);
             assertHealthyHttpEndpoint(firstPort);
             assertHealthyHttpEndpoint(secondPort);
+            assertInterruptedAuditUniqueness(first.getBean(JdbcTemplate.class));
             assertNotSame(first.getBean(BackupQuarantineDeletionExecutionService.class),
                     second.getBean(BackupQuarantineDeletionExecutionService.class));
             assertNotSame(first.getBean(BackupQuarantineDeletionReconciliationScheduler.class),
@@ -95,6 +98,33 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
         assertEquals(200, response.statusCode(), "health endpoint must be reachable over HTTP");
         assertTrue(response.body().contains("\"status\":\"UP\""),
                 "health endpoint must report UP, including the configured PostgreSQL health check");
+    }
+
+
+    private static void assertInterruptedAuditUniqueness(JdbcTemplate jdbc) {
+        String executionId = java.util.UUID.randomUUID().toString();
+        String insert = """
+            INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+            VALUES ('BACKUP_QUARANTINE_FILE_DELETE_INTERRUPTED', NULL, NULL,
+                    jsonb_build_object('deletionExecutionId', ?))
+            """;
+        assertEquals(1, jdbc.update(insert, executionId),
+                "the first interruption event must be appended to the audit chain");
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(insert, executionId),
+                "the database unique index must reject a duplicate event for the same execution");
+        var evidence = jdbc.queryForObject("""
+            SELECT COUNT(*) AS event_count,
+                   COUNT(*) FILTER (WHERE actor_user_id IS NULL AND subject_user_id IS NULL) AS system_count,
+                   COUNT(*) FILTER (WHERE event_hash IS NOT NULL AND chain_position IS NOT NULL) AS chained_count
+              FROM duno_security_event
+             WHERE event_type = 'BACKUP_QUARANTINE_FILE_DELETE_INTERRUPTED'
+               AND detail_json ->> 'deletionExecutionId' = ?
+            """, (rs, row) -> new long[] {
+                rs.getLong("event_count"), rs.getLong("system_count"), rs.getLong("chained_count")
+            }, executionId);
+        assertNotNull(evidence);
+        assertArrayEquals(new long[] {1, 1, 1}, evidence,
+                "exactly one system-originated event must exist and be hash-chained");
     }
 
     private ConfigurableApplicationContext boot(String url, String user, String password, String instanceId) {
