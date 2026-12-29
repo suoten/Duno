@@ -24,6 +24,8 @@ import java.util.HexFormat;
 import java.util.UUID;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 
 @Service
 public class PostgresBackupExecutionService {
@@ -80,6 +82,12 @@ public class PostgresBackupExecutionService {
         PostgresBackupSnapshotService.SnapshotSession snapshotSession = null;
         boolean artifactRegistered = false;
         Process process = null;
+        ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "duno-backup-heartbeat-" + executionId);
+            thread.setDaemon(true);
+            return thread;
+        });
+        heartbeat.scheduleWithFixedDelay(() -> refreshHeartbeat(executionId), 10, 10, TimeUnit.SECONDS);
         try {
             updateProgress(executionId, "PREPARING");
             Path root = Path.of(storageRoot).toRealPath();
@@ -178,6 +186,7 @@ public class PostgresBackupExecutionService {
             fail(executionId, safeDetail(failure));
             throw failure;
         } finally {
+            heartbeat.shutdownNow();
             if (process != null && process.isAlive()) terminate(process);
             deleteQuietly(temporary);
             deleteQuietly(errorLog);
@@ -232,7 +241,8 @@ public class PostgresBackupExecutionService {
                                (CURRENT_TIMESTAMP - started_at)) * 1000)::BIGINT),
                            detail = '备份任务超过超时与宽限期限，且未发现对应 PostgreSQL 活动连接；已回收遗留执行状态'
                      WHERE id = ? AND status = 'RUNNING'
-                    """, executionId);
+                       AND last_heartbeat_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
+                    """, executionId, staleAfterMillis);
             }
         }
         return recovered;
@@ -250,6 +260,24 @@ public class PostgresBackupExecutionService {
             """, Boolean.class, applicationName);
         if (active == null) throw new IllegalStateException("PostgreSQL activity inspection returned no result");
         return active;
+    }
+
+    private void refreshHeartbeat(long executionId) {
+        try {
+            int updated = jdbc.update("""
+                UPDATE duno_backup_execution
+                   SET last_heartbeat_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND status = 'RUNNING'
+                """, executionId);
+            if (updated == 0) {
+                LOGGER.log(System.Logger.Level.DEBUG,
+                        "Backup heartbeat stopped because execution is no longer RUNNING; executionId={0}",
+                        executionId);
+            }
+        } catch (RuntimeException unavailable) {
+            LOGGER.log(System.Logger.Level.WARNING,
+                    "Could not refresh PostgreSQL backup execution heartbeat; executionId={0}", executionId);
+        }
     }
 
     private long staleAfterMillis() {
