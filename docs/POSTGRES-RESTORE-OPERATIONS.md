@@ -217,3 +217,25 @@ stored. Samples older than 90 days are pruned during a successful sampling cycle
 Configure the schedule with `DUNO_BACKUP_STORAGE_SAMPLE_INTERVAL_MS` and
 `DUNO_BACKUP_STORAGE_SAMPLE_INITIAL_DELAY_MS`. If a sample fails, the scheduler logs
 the failure and retries on its next cycle; it does not alter backups.
+
+
+## Scheduled backup retention evaluations
+
+Duno evaluates the default retention policy every six hours (first run two minutes
+after startup): minimum artifact age 30 days, retain the newest three artifacts per
+backup kind, and inspect at most 200 file candidates per run. The history endpoint is
+`GET /api/v1/developer/backup-artifacts/retention-evaluations?limit=50`.
+
+Each successful run stores its policy, full-database eligibility count and estimated
+bytes, reason breakdown, file-verified eligible candidates from the bounded page, and
+the candidate IDs added to or removed from the previous successful page snapshot.
+The candidate delta is deliberately scoped to the returned 200-item page; it must not
+be interpreted as a complete inventory delta when more candidates exist. The
+database-wide eligible byte count remains an estimate and does not prove files are
+present or reclaimable.
+
+Failed runs are recorded with a bounded exception class code. The scheduler logs the
+failure and retries on the next interval. Evaluation does not create reservations,
+quarantines, approvals, or file deletions. Change the schedule with
+`DUNO_BACKUP_RETENTION_EVALUATION_INTERVAL_MS` and
+`DUNO_BACKUP_RETENTION_EVALUATION_INITIAL_DELAY_MS`.

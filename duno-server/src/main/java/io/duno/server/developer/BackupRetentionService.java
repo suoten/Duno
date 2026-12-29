@@ -34,6 +34,15 @@ public class BackupRetentionService {
     @Transactional(readOnly = true)
     public RetentionPlan preview(int minimumAgeDays, int retainLatestPerKind, int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        return previewInternal(minimumAgeDays, retainLatestPerKind, limit);
+    }
+
+    @Transactional(readOnly = true)
+    public RetentionPlan previewForSystem(int minimumAgeDays, int retainLatestPerKind, int limit) {
+        return previewInternal(minimumAgeDays, retainLatestPerKind, limit);
+    }
+
+    private RetentionPlan previewInternal(int minimumAgeDays, int retainLatestPerKind, int limit) {
         if (minimumAgeDays < 1 || minimumAgeDays > 3650) {
             throw new IllegalArgumentException("minimumAgeDays 必须在1到3650之间");
         }

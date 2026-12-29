@@ -105,6 +105,19 @@ class BackupRetentionServiceTest {
         assertEquals("FILE_UNAVAILABLE", plan.candidates().get(0).reason());
     }
     @Test
+    void systemPreviewUsesSamePolicyWithoutRequiringInteractiveIdentity() {
+        when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any())).thenReturn(List.of());
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact", Long.class)).thenReturn(0L);
+        when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), eq(3), eq(30)))
+                .thenReturn(List.of());
+
+        var plan = service().previewForSystem(30, 3, 200);
+
+        assertEquals(0, plan.totalArtifacts());
+        verifyNoInteractions(authorization);
+    }
+
+    @Test
     void sqlRequiresAllIndependentSafetyEvidenceBeforeEligibility() {
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any())).thenReturn(List.of());
         when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact", Long.class)).thenReturn(0L);

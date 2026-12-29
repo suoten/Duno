@@ -26,6 +26,8 @@ duno:
     storage-low-space-threshold-percent: ${DUNO_BACKUP_STORAGE_LOW_SPACE_THRESHOLD_PERCENT:15}
     storage-sample-interval-ms: ${DUNO_BACKUP_STORAGE_SAMPLE_INTERVAL_MS:900000}
     storage-sample-initial-delay-ms: ${DUNO_BACKUP_STORAGE_SAMPLE_INITIAL_DELAY_MS:60000}
+    retention-evaluation-interval-ms: ${DUNO_BACKUP_RETENTION_EVALUATION_INTERVAL_MS:21600000}
+    retention-evaluation-initial-delay-ms: ${DUNO_BACKUP_RETENTION_EVALUATION_INITIAL_DELAY_MS:120000}
     pg-dump-path: ${DUNO_PG_DUMP_PATH:pg_dump}
     pg-restore-path: ${DUNO_PG_RESTORE_PATH:pg_restore}
     inspection-timeout: ${DUNO_BACKUP_INSPECTION_TIMEOUT:PT2M}

@@ -9,6 +9,7 @@ import io.duno.server.developer.BackupArchiveInspectionService;
 import io.duno.server.developer.PostgresRestoreExecutionService;
 import io.duno.server.developer.RestoreReportService;
 import io.duno.server.developer.BackupRetentionService;
+import io.duno.server.developer.BackupRetentionEvaluationService;
 import io.duno.server.developer.BackupRetentionReservationService;
 import io.duno.server.developer.BackupQuarantineService;
 import io.duno.server.developer.BackupQuarantineDeletionApprovalService;
@@ -43,6 +44,7 @@ public class BackupArtifactController {
     private final BackupQuarantineDeletionApprovalService deletionApprovals;
     private final BackupQuarantineDeletionExecutionService deletionExecutions;
     private final BackupStorageCapacityService storageCapacity;
+    private final BackupRetentionEvaluationService retentionEvaluations;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
                                     BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
@@ -52,7 +54,8 @@ public class BackupArtifactController {
                                     BackupQuarantineService quarantine,
                                     BackupQuarantineDeletionApprovalService deletionApprovals,
                                     BackupQuarantineDeletionExecutionService deletionExecutions,
-                                    BackupStorageCapacityService storageCapacity) {
+                                    BackupStorageCapacityService storageCapacity,
+                                    BackupRetentionEvaluationService retentionEvaluations) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
@@ -66,6 +69,7 @@ public class BackupArtifactController {
         this.deletionApprovals = deletionApprovals;
         this.deletionExecutions = deletionExecutions;
         this.storageCapacity = storageCapacity;
+        this.retentionEvaluations = retentionEvaluations;
     }
 
     @GetMapping
@@ -90,6 +94,12 @@ public class BackupArtifactController {
     public ApiResponse<List<BackupStorageCapacityService.CapacitySample>> storageCapacityHistory(
             @RequestParam(defaultValue = "96") @Min(1) int limit, HttpServletRequest request) {
         return ApiResponse.ok(storageCapacity.history(limit), traceId(request));
+    }
+
+    @GetMapping("/retention-evaluations")
+    public ApiResponse<List<BackupRetentionEvaluationService.EvaluationRun>> retentionEvaluations(
+            @RequestParam(defaultValue = "50") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(retentionEvaluations.history(limit), traceId(request));
     }
 
     @GetMapping("/retention-plan")
