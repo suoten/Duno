@@ -34,6 +34,9 @@ duno:
     restore-reconciliation-initial-delay-ms: ${DUNO_BACKUP_RESTORE_RECONCILIATION_INITIAL_DELAY_MS:30000}
     execution-timeout: ${DUNO_BACKUP_EXECUTION_TIMEOUT:PT2H}
     snapshot-max-idle: ${DUNO_BACKUP_SNAPSHOT_MAX_IDLE:PT2H5M}
+    quarantine-integrity-max-age: ${DUNO_BACKUP_QUARANTINE_INTEGRITY_MAX_AGE:PT24H}
+    quarantine-integrity-interval-ms: ${DUNO_BACKUP_QUARANTINE_INTEGRITY_INTERVAL_MS:900000}
+    quarantine-integrity-initial-delay-ms: ${DUNO_BACKUP_QUARANTINE_INTEGRITY_INITIAL_DELAY_MS:60000}
     digest-fetch-size: ${DUNO_BACKUP_DIGEST_FETCH_SIZE:1000}
     digest-timeout-seconds: ${DUNO_BACKUP_DIGEST_TIMEOUT_SECONDS:1800}
 

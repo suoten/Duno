@@ -33,13 +33,16 @@ public class BackupQuarantineService {
     private final PermissionAuthorizationService authorization;
     private final String storageRoot;
     private final TransactionTemplate transactions;
+    private final java.time.Duration integrityMaxAge;
 
     public BackupQuarantineService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
             @Value("${duno.backup.local-storage-root:}") String storageRoot,
+            @Value("${duno.backup.quarantine-integrity-max-age:PT24H}") java.time.Duration integrityMaxAge,
             PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
         this.authorization = authorization;
         this.storageRoot = storageRoot;
+        this.integrityMaxAge = integrityMaxAge;
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
@@ -82,16 +85,92 @@ public class BackupQuarantineService {
         return jdbc.query("""
             SELECT id, backup_artifact_id, retention_reservation_id, original_storage_reference,
                    quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
-                   completed_at, restored_by, restored_at, last_error
+                   completed_at, restored_by, restored_at, last_error,
+                   integrity_status, last_integrity_check_at, integrity_error
               FROM duno_backup_quarantine ORDER BY id DESC LIMIT ?
             """, RECORD_MAPPER, limit);
+    }
+
+
+    /** Recomputes the quarantined file digest; never changes or removes the file. */
+    public QuarantineRecord verifyIntegrity(long quarantineId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (quarantineId < 1) throw new IllegalArgumentException("隔离记录 ID 无效");
+        return verifyIntegrityInternal(quarantineId);
+    }
+
+    /** Bounded, read-only file verification invoked by the scheduler. */
+    public int verifyStaleQuarantinedFiles() {
+        if (integrityMaxAge == null || integrityMaxAge.isNegative() || integrityMaxAge.isZero()) {
+            throw new IllegalStateException("DUNO_BACKUP_QUARANTINE_INTEGRITY_MAX_AGE 配置必须为正值");
+        }
+        if (storageRoot == null || storageRoot.isBlank()) return 0;
+        Instant cutoff = Instant.now().minus(integrityMaxAge);
+        List<Long> ids = jdbc.query("""
+            SELECT id FROM duno_backup_quarantine
+             WHERE status = 'QUARANTINED'
+               AND (last_integrity_check_at IS NULL OR last_integrity_check_at < ?)
+             ORDER BY COALESCE(last_integrity_check_at, initiated_at), id
+             LIMIT 100
+            """, (rs, row) -> rs.getLong(1), java.sql.Timestamp.from(cutoff));
+        int checked = 0;
+        for (Long id : ids) {
+            try {
+                verifyIntegrityInternal(id);
+                checked++;
+            } catch (RuntimeException failure) {
+                // One damaged/unavailable file must not block checks for other quarantined artifacts.
+                System.getLogger(BackupQuarantineService.class.getName()).log(
+                    System.Logger.Level.WARNING, "Quarantine integrity check failed for record " + id, failure);
+            }
+        }
+        return checked;
+    }
+
+    private QuarantineRecord verifyIntegrityInternal(long quarantineId) {
+        QuarantineRecord record = findRecord(quarantineId);
+        if (!"QUARANTINED".equals(record.status())) {
+            throw new IllegalStateException("只有已完成隔离的文件可以执行完整性巡检");
+        }
+        String result = "MATCH";
+        String error = null;
+        try {
+            Path root = storageRootPath();
+            Path file = resolveDestination(root, record.quarantineRelativePath());
+            verifyDigest(file, record.sha256(), record.sizeBytes());
+        } catch (NoSuchAlgorithmException unavailable) {
+            result = "UNAVAILABLE";
+            error = "SHA256_UNAVAILABLE";
+        } catch (IOException unavailable) {
+            result = "UNAVAILABLE";
+            error = "FILESYSTEM_UNAVAILABLE";
+        } catch (RuntimeException mismatch) {
+            result = "MISMATCH";
+            error = safeMessage(mismatch);
+        }
+        int updated = jdbc.update("""
+            UPDATE duno_backup_quarantine
+               SET integrity_status = ?, last_integrity_check_at = CURRENT_TIMESTAMP,
+                   integrity_error = ?
+             WHERE id = ? AND status = 'QUARANTINED'
+            """, result, error, quarantineId);
+        if (updated == 1 && !"MATCH".equals(result)) {
+            jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('BACKUP_QUARANTINE_INTEGRITY_FAILED', ?, ?, jsonb_build_object(
+                    'quarantineId', ?, 'backupArtifactId', ?, 'integrityStatus', ?, 'reason', ?))
+                """, record.initiatedBy(), record.initiatedBy(), record.id(),
+                    record.artifactId(), result, error);
+        }
+        return findRecord(quarantineId);
     }
 
     private QuarantineRecord prepareQuarantine(long artifactId, long actor) {
         QuarantineRecord existing = jdbc.query("""
             SELECT id, backup_artifact_id, retention_reservation_id, original_storage_reference,
                    quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
-                   completed_at, restored_by, restored_at, last_error
+                   completed_at, restored_by, restored_at, last_error,
+                   integrity_status, last_integrity_check_at, integrity_error
               FROM duno_backup_quarantine
              WHERE backup_artifact_id = ? AND status IN ('PENDING', 'QUARANTINED', 'RESTORING')
              ORDER BY id DESC LIMIT 1 FOR UPDATE
@@ -139,7 +218,8 @@ public class BackupQuarantineService {
             VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)
             RETURNING id, backup_artifact_id, retention_reservation_id, original_storage_reference,
                       quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
-                      completed_at, restored_by, restored_at, last_error
+                      completed_at, restored_by, restored_at, last_error,
+                   integrity_status, last_integrity_check_at, integrity_error
             """, RECORD_MAPPER, artifactId, artifact.reservationId(), artifact.reference(),
                 relative, artifact.sha256(), artifact.sizeBytes(), actor);
     }
@@ -252,7 +332,8 @@ public class BackupQuarantineService {
             return jdbc.queryForObject("""
                 SELECT id, backup_artifact_id, retention_reservation_id, original_storage_reference,
                        quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
-                       completed_at, restored_by, restored_at, last_error
+                       completed_at, restored_by, restored_at, last_error,
+                   integrity_status, last_integrity_check_at, integrity_error
                   FROM duno_backup_quarantine WHERE id = ?
                 """, RECORD_MAPPER, id);
         } catch (EmptyResultDataAccessException missing) {
@@ -265,7 +346,8 @@ public class BackupQuarantineService {
             return jdbc.queryForObject("""
                 SELECT id, backup_artifact_id, retention_reservation_id, original_storage_reference,
                        quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
-                       completed_at, restored_by, restored_at, last_error
+                       completed_at, restored_by, restored_at, last_error,
+                   integrity_status, last_integrity_check_at, integrity_error
                   FROM duno_backup_quarantine WHERE id = ? FOR UPDATE
                 """, RECORD_MAPPER, id);
         } catch (EmptyResultDataAccessException missing) {
@@ -361,7 +443,9 @@ public class BackupQuarantineService {
             rs.getTimestamp("completed_at") == null ? null : rs.getTimestamp("completed_at").toInstant(),
             nullableLong(rs, "restored_by"),
             rs.getTimestamp("restored_at") == null ? null : rs.getTimestamp("restored_at").toInstant(),
-            rs.getString("last_error"));
+            rs.getString("last_error"), rs.getString("integrity_status"),
+            rs.getTimestamp("last_integrity_check_at") == null ? null : rs.getTimestamp("last_integrity_check_at").toInstant(),
+            rs.getString("integrity_error"));
 
     private static Long nullableLong(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
         long value = rs.getLong(column);
@@ -373,5 +457,6 @@ public class BackupQuarantineService {
     public record QuarantineRecord(long id, long artifactId, long reservationId,
             String originalStorageReference, String quarantineRelativePath, String sha256,
             long sizeBytes, String status, long initiatedBy, Instant initiatedAt,
-            Instant completedAt, Long restoredBy, Instant restoredAt, String lastError) { }
+            Instant completedAt, Long restoredBy, Instant restoredAt, String lastError,
+            String integrityStatus, Instant lastIntegrityCheckAt, String integrityError) { }
 }

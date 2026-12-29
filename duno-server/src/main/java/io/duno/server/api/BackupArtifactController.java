@@ -115,6 +115,12 @@ public class BackupArtifactController {
         return ApiResponse.ok(quarantine.restore(quarantineId), traceId(request));
     }
 
+    @PostMapping("/quarantines/{quarantineId}/verify-integrity")
+    public ApiResponse<BackupQuarantineService.QuarantineRecord> verifyQuarantinedFileIntegrity(
+            @PathVariable long quarantineId, HttpServletRequest request) {
+        return ApiResponse.ok(quarantine.verifyIntegrity(quarantineId), traceId(request));
+    }
+
     @GetMapping("/executions")
     public ApiResponse<List<PostgresBackupExecutionService.ExecutionHistory>> executions(
             @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
