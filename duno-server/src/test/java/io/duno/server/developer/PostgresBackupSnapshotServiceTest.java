@@ -57,4 +57,16 @@ class PostgresBackupSnapshotServiceTest {
         verify(connection).close();
         verify(statement).executeQuery(contains("pg_export_snapshot"));
     }
+
+    @Test
+    void rejectsUnsafeSnapshotIdleTimeoutBeforeOpeningDatabaseConnection() throws Exception {
+        DataSource dataSource = mock(DataSource.class);
+        PostgresTableDigestService digests = mock(PostgresTableDigestService.class);
+        PostgresBackupSnapshotService service = new PostgresBackupSnapshotService(dataSource, digests);
+        var field = PostgresBackupSnapshotService.class.getDeclaredField("snapshotMaxIdle");
+        field.setAccessible(true);
+        field.set(service, java.time.Duration.ofSeconds(30));
+        assertThrows(IllegalStateException.class, service::capture);
+        verifyNoInteractions(dataSource, digests);
+    }
 }
