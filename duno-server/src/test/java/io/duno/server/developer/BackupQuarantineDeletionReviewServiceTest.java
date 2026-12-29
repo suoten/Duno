@@ -23,6 +23,20 @@ class BackupQuarantineDeletionReviewServiceTest {
     }
 
     @Test
+    void reviewerMustBeIndependentFromAllThreeDeletionActors() {
+        assertDoesNotThrow(() ->
+                BackupQuarantineDeletionReviewService.validateIndependentReviewer(40, 10, 20, 30));
+        assertThrows(IllegalStateException.class, () ->
+                BackupQuarantineDeletionReviewService.validateIndependentReviewer(10, 10, 20, 30));
+        assertThrows(IllegalStateException.class, () ->
+                BackupQuarantineDeletionReviewService.validateIndependentReviewer(20, 10, 20, 30));
+        assertThrows(IllegalStateException.class, () ->
+                BackupQuarantineDeletionReviewService.validateIndependentReviewer(30, 10, 20, 30));
+        assertThrows(IllegalStateException.class, () ->
+                BackupQuarantineDeletionReviewService.validateIndependentReviewer(0, 10, 20, 30));
+    }
+
+    @Test
     void pendingQueueAcceptsOnlyKnownEvidenceFilters() {
         assertNull(BackupQuarantineDeletionReviewService.validateAssessmentFilter(null));
         assertEquals("PRESENT_MATCH",

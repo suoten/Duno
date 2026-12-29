@@ -58,9 +58,7 @@ public class BackupQuarantineDeletionReviewService {
                 || target.assessment() == null) {
             throw new IllegalStateException("只有已完成中断取证的失败执行记录可以进入人工核查");
         }
-        if (actor == target.executedBy() || actor == target.requestedBy() || actor == target.approvedBy()) {
-            throw new IllegalStateException("人工核查人必须独立于执行人、申请人和审批人");
-        }
+        validateIndependentReviewer(actor, target.executedBy(), target.requestedBy(), target.approvedBy());
         if ("RETRY_APPROVED".equals(decision) && !"PRESENT_MATCH".equals(target.assessment())) {
             throw new IllegalStateException("只有文件存在且 SHA-256 与大小均匹配时才允许批准重试");
         }
@@ -171,6 +169,12 @@ public class BackupQuarantineDeletionReviewService {
     private static Long nullableLong(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
         long value = rs.getLong(column);
         return rs.wasNull() ? null : value;
+    }
+
+    static void validateIndependentReviewer(long reviewer, long executor, long requester, long approver) {
+        if (reviewer < 1 || reviewer == executor || reviewer == requester || reviewer == approver) {
+            throw new IllegalStateException("人工核查人必须独立于执行人、申请人和审批人");
+        }
     }
 
     static void validateDecision(String disposition, String reason) {

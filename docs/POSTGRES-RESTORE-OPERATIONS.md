@@ -399,3 +399,10 @@ delete. A separate reviewer must still submit RETRY_APPROVED, and the execution
 path independently rechecks the current request, reservation, policy provenance,
 restore history, path safety, digest, and size. Every other evidence category is
 explicitly non-retryable and receives an investigation-oriented recommendation.
+
+
+Manual deletion review also requires the reviewer account to be ACTIVE. This is
+enforced both by the authenticated service lookup and by the database trigger,
+so direct database writes cannot create a review attributed to an inactive user.
+The trigger uses null-safe comparisons for execution status, interruption code,
+and quarantine identity, and rejects a missing execution row.
