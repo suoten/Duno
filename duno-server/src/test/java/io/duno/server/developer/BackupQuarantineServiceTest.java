@@ -1,0 +1,73 @@
+package io.duno.server.developer;
+
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class BackupQuarantineServiceTest {
+    @TempDir Path root;
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+
+    private BackupQuarantineService service() {
+        return new BackupQuarantineService(jdbc, authorization, root.toString(), transactions);
+    }
+
+    @Test
+    void quarantineRequiresManagePermissionBeforeDatabaseAccess() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        assertThrows(IdentityAccessDeniedException.class, () -> service().quarantine(12));
+        verifyNoInteractions(jdbc);
+        verifyNoInteractions(transactions);
+    }
+
+    @Test
+    void rejectsInvalidArtifactIdBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service().quarantine(0));
+        verifyNoInteractions(jdbc);
+        verifyNoInteractions(transactions);
+    }
+
+    @Test
+    void rejectsMissingStorageRootBeforeDatabaseAccess() {
+        BackupQuarantineService unconfigured =
+                new BackupQuarantineService(jdbc, authorization, "", transactions);
+        assertThrows(IllegalStateException.class, () -> unconfigured.quarantine(12));
+        verifyNoInteractions(jdbc);
+        verifyNoInteractions(transactions);
+    }
+
+    @Test
+    void fileRestoreRequiresManagePermissionBeforeDatabaseAccess() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        assertThrows(IdentityAccessDeniedException.class, () -> service().restore(7));
+        verifyNoInteractions(jdbc);
+        verifyNoInteractions(transactions);
+    }
+
+    @Test
+    void historyRequiresReadPermissionBeforeQuerying() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        assertThrows(IdentityAccessDeniedException.class, () -> service().list(20));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void historyLimitIsBoundedAfterAuthorization() {
+        assertThrows(IllegalArgumentException.class, () -> service().list(201));
+        verifyNoInteractions(jdbc);
+    }
+}

@@ -195,6 +195,7 @@ public class BackupQuarantineService {
 
     private void moveBackFromQuarantine(QuarantineRecord record) throws IOException, NoSuchAlgorithmException {
         Path root = storageRootPath();
+        Files.createDirectories(root.resolve(QUARANTINE_DIRECTORY));
         Path original = resolveDestination(root,
                 record.originalStorageReference().substring("local://".length()));
         Path quarantined = resolveDestination(root, record.quarantineRelativePath());
