@@ -531,6 +531,16 @@ The PostgreSQL 16 CI probe exercises the deletion concurrency indexes and adviso
 These tests cover the filesystem move boundary and the database transaction boundary independently. They do not yet simulate a complete Spring service process crash with a live production deletion request and a real mounted backup volume.
 
 
+### Quarantine deletion reconciliation observability
+
+Each scheduler cycle emits a structured summary when there is work or an unresolved execution. The fields are:
+
+- `staleCandidates`, `recovered`, `skipped`, and `failures`: stale execution candidates and their outcomes. A skipped candidate commonly means another live instance still owns its session advisory lock or the conditional state transition no longer matched.
+- `stagedScanned`, `stagedDeleted`, `stagedPreserved`, and `stagedCleanupFailures`: filesystem reconciliation counts. A database lookup or filesystem error increments the failure count and leaves the file in place.
+- `pendingExecutions` and `oldestPendingHeartbeat`: all still-`PREPARING` deletion executions, including those not yet stale. The oldest heartbeat is an operational age indicator, not proof that a worker is dead; the advisory lock remains authoritative.
+
+A quiet scheduler cycle with no pending work does not emit a summary log. Repeated failures or an increasing oldest-heartbeat age should be investigated before any manual filesystem intervention.
+
 ### Committed staged-file cleanup
 
 The reconciliation worker scans the deterministic staging directory rather than relying on a recent-execution time window. For each strictly parsed `{executionId}.pending` entry, it deletes the file only when the matching database execution is `SUCCEEDED`. Files belonging to `PREPARING`, `FAILED`, unknown, or malformed entries are preserved for recovery or manual investigation. This also catches staged files left behind by a crash after the success transaction committed, regardless of how old the execution record is.

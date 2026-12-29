@@ -25,9 +25,18 @@ public class BackupQuarantineDeletionReconciliationScheduler {
     )
     public void reconcileAbandonedExecutions() {
         try {
-            int recovered = deletionExecutionService.reconcileAbandonedExecutions();
-            if (recovered > 0) {
-                log.warn("Marked {} interrupted quarantine deletion execution(s) for manual review", recovered);
+            BackupQuarantineDeletionExecutionService.ReconciliationReport report =
+                    deletionExecutionService.reconcileAbandonedExecutionsWithReport();
+            if (report.staleCandidates() > 0 || report.stagedFileCleanup().scanned() > 0
+                    || report.pendingExecutions() > 0 || report.stagedFileCleanup().failures() > 0) {
+                log.info("Quarantine deletion reconciliation: staleCandidates={}, recovered={}, skipped={}, "
+                                + "failures={}, stagedScanned={}, stagedDeleted={}, stagedPreserved={}, "
+                                + "stagedCleanupFailures={}, pendingExecutions={}, oldestPendingHeartbeat={}",
+                        report.staleCandidates(), report.recoveredExecutions(), report.skippedExecutions(),
+                        report.failedExecutions(), report.stagedFileCleanup().scanned(),
+                        report.stagedFileCleanup().deleted(), report.stagedFileCleanup().preserved(),
+                        report.stagedFileCleanup().failures(), report.pendingExecutions(),
+                        report.oldestPendingHeartbeat());
             }
         } catch (RuntimeException failure) {
             log.warn("Quarantine deletion reconciliation failed; unresolved deletion attempts remain protected",

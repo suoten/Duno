@@ -22,21 +22,31 @@ final class BackupQuarantineStagedFileCleaner {
         this.storageRoot = storageRoot;
     }
 
-    int cleanupCommittedStagedFiles() {
-        if (storageRoot == null || storageRoot.isBlank()) return 0;
+    CleanupResult cleanupCommittedStagedFiles() {
+        if (storageRoot == null || storageRoot.isBlank()) return new CleanupResult(0, 0, 0, 0);
         BackupQuarantineFileStager stager =
                 new BackupQuarantineFileStager(Path.of(storageRoot));
+        AtomicInteger scanned = new AtomicInteger();
         AtomicInteger deleted = new AtomicInteger();
+        AtomicInteger preserved = new AtomicInteger();
+        AtomicInteger failures = new AtomicInteger();
         try {
             Path stagingDirectory = stager.stagingDirectoryPath();
-            if (Files.notExists(stagingDirectory, LinkOption.NOFOLLOW_LINKS)) return 0;
+            if (Files.notExists(stagingDirectory, LinkOption.NOFOLLOW_LINKS)) {
+                return new CleanupResult(0, 0, 0, 0);
+            }
             try (Stream<Path> stagedFiles = Files.list(stagingDirectory)) {
                 stagedFiles.forEach(staged -> {
+                    scanned.incrementAndGet();
                     Long executionId = executionIdFromStagedFileName(staged.getFileName().toString());
-                    if (executionId == null) return;
+                    if (executionId == null) {
+                        preserved.incrementAndGet();
+                        return;
+                    }
                     try {
                         if (Files.isSymbolicLink(staged)
                                 || !Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS)) {
+                            preserved.incrementAndGet();
                             System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
                                     "Quarantine staging entry is not a regular file; executionId={0}", executionId);
                             return;
@@ -47,10 +57,14 @@ final class BackupQuarantineStagedFileCleaner {
                                  WHERE id = ? AND status = 'SUCCEEDED'
                             )
                             """, Boolean.class, executionId);
-                        if (Boolean.TRUE.equals(committed) && Files.deleteIfExists(staged)) {
-                            deleted.incrementAndGet();
+                        if (Boolean.TRUE.equals(committed)) {
+                            if (Files.deleteIfExists(staged)) deleted.incrementAndGet();
+                            else preserved.incrementAndGet();
+                        } else {
+                            preserved.incrementAndGet();
                         }
                     } catch (IOException | RuntimeException unavailable) {
+                        failures.incrementAndGet();
                         System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
                                 "Could not reconcile committed quarantine staging file; executionId={0}",
                                 executionId);
@@ -58,12 +72,15 @@ final class BackupQuarantineStagedFileCleaner {
                 });
             }
         } catch (IOException | RuntimeException unavailable) {
+            failures.incrementAndGet();
             System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
                     "Could not enumerate committed quarantine staging directory; next reconciliation will retry",
                     unavailable);
         }
-        return deleted.get();
+        return new CleanupResult(scanned.get(), deleted.get(), preserved.get(), failures.get());
     }
+
+    record CleanupResult(int scanned, int deleted, int preserved, int failures) { }
 
     static Long executionIdFromStagedFileName(String fileName) {
         if (fileName == null || !fileName.matches("[1-9][0-9]*\\.pending")) return null;

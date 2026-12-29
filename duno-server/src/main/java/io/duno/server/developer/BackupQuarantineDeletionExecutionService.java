@@ -207,6 +207,10 @@ public class BackupQuarantineDeletionExecutionService {
     }
 
     public int reconcileAbandonedExecutions() {
+        return reconcileAbandonedExecutionsWithReport().recoveredExecutions();
+    }
+
+    public ReconciliationReport reconcileAbandonedExecutionsWithReport() {
         long staleAfterMillis = staleAfterMillis(executionTimeout);
         List<Long> staleIds = jdbc.query("""
             SELECT id FROM duno_backup_quarantine_deletion_execution
@@ -215,6 +219,8 @@ public class BackupQuarantineDeletionExecutionService {
              ORDER BY id
             """, (rs, row) -> rs.getLong(1), staleAfterMillis);
         int recovered = 0;
+        int skipped = 0;
+        int failures = 0;
         for (Long executionId : staleIds) {
             try {
                 Boolean recoveredOne = jdbc.execute((ConnectionCallback<Boolean>) connection -> {
@@ -251,26 +257,27 @@ public class BackupQuarantineDeletionExecutionService {
                     }
                 });
                 if (Boolean.TRUE.equals(recoveredOne)) recovered++;
+                else skipped++;
             } catch (RuntimeException failure) {
-                // One corrupt or concurrently transitioned row must not starve unrelated stale executions.
+                failures++;
                 System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
                         "Could not reconcile interrupted quarantine deletion; executionId={0}. "
                                 + "The row remains protected for a later retry or manual investigation.",
                         executionId);
             }
         }
-        try {
-            cleanupCommittedStagedFiles();
-        } catch (RuntimeException cleanupFailure) {
-            System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
-                    "Could not clean committed quarantine deletion staging files; next reconciliation will retry",
-                    cleanupFailure);
-        }
-        return recovered;
-    }
-
-    private void cleanupCommittedStagedFiles() {
-        stagedFileCleaner.cleanupCommittedStagedFiles();
+        BackupQuarantineStagedFileCleaner.CleanupResult cleanup =
+                stagedFileCleaner.cleanupCommittedStagedFiles();
+        PendingExecutionSummary pending = jdbc.queryForObject("""
+            SELECT COUNT(*) AS pending_count, MIN(last_heartbeat_at) AS oldest_heartbeat
+              FROM duno_backup_quarantine_deletion_execution
+             WHERE status = 'PREPARING'
+            """, (rs, row) -> new PendingExecutionSummary(
+                rs.getLong("pending_count"),
+                rs.getTimestamp("oldest_heartbeat") == null
+                        ? null : rs.getTimestamp("oldest_heartbeat").toInstant()));
+        return new ReconciliationReport(staleIds.size(), recovered, skipped, failures,
+                cleanup, pending.pendingCount(), pending.oldestHeartbeat());
     }
 
     private RecoveryEvidence inspectInterruptedFile(long executionId) {
@@ -657,6 +664,13 @@ public class BackupQuarantineDeletionExecutionService {
             long reservationId, String reservationStatus, long evaluationId) { }
     private record Prepared(long executionId, long requestId, long quarantineId, long artifactId,
             String relativePath, String sha256, long sizeBytes, long reservationId, long evaluationId) { }
+    public record PendingExecutionSummary(long pendingCount, Instant oldestHeartbeat) { }
+
+    public record ReconciliationReport(int staleCandidates, int recoveredExecutions,
+            int skippedExecutions, int failedExecutions,
+            BackupQuarantineStagedFileCleaner.CleanupResult stagedFileCleanup,
+            long pendingExecutions, Instant oldestPendingHeartbeat) { }
+
     public record Execution(long id, long deletionRequestId, long quarantineId, long artifactId, Long evaluationId,
             String status, String verifiedSha256, long verifiedSizeBytes, Instant startedAt,
             Instant lastHeartbeatAt, Instant completedAt, long executedBy, String errorCode,

@@ -60,6 +60,24 @@ class BackupQuarantineStagedFileCleanerTest {
     }
 
     @Test
+    void recordsDatabaseLookupFailuresWithoutDeletingOrHidingTheStagedFile() throws Exception {
+        Path staging = Files.createDirectories(root.resolve(".duno-quarantine-pending"));
+        Path staged = Files.writeString(staging.resolve("105.pending"), "preserve-on-db-error");
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(105L)))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("database unavailable"));
+
+        BackupQuarantineStagedFileCleaner.CleanupResult result =
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString()).cleanupCommittedStagedFiles();
+
+        assertEquals(1, result.scanned());
+        assertEquals(0, result.deleted());
+        assertEquals(0, result.preserved());
+        assertEquals(1, result.failures());
+        assertTrue(Files.exists(staged));
+    }
+
+    @Test
     void strictFileNameParserRejectsMalformedAndOverflowingExecutionIds() {
         assertEquals(101L, BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName("101.pending"));
         assertNull(BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName("0.pending"));
