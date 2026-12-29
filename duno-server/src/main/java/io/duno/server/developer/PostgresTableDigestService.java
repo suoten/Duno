@@ -25,9 +25,9 @@ import java.util.regex.Pattern;
 public class PostgresTableDigestService {
     private static final Pattern IDENTIFIER = Pattern.compile("[a-z][a-z0-9_]{0,62}");
     @Value("${duno.backup.digest-fetch-size:1000}")
-    private int fetchSize;
+    private int fetchSize = 1000;
     @Value("${duno.backup.digest-timeout-seconds:1800}")
-    private int timeoutSeconds;
+    private int timeoutSeconds = 1800;
 
     public void normalizeSession(Connection connection) throws SQLException {
         validateConfiguration();
