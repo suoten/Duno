@@ -164,11 +164,14 @@ jobs:
           );
           CREATE TEMP TABLE duno_backup_quarantine_deletion_request (
               id BIGINT PRIMARY KEY, quarantine_id BIGINT, status VARCHAR(16),
-              executed_execution_id BIGINT
+              executed_execution_id BIGINT, cancelled_by BIGINT DEFAULT NULL
           );
           CREATE TEMP TABLE duno_backup_quarantine_deletion_execution (
               id BIGINT PRIMARY KEY, quarantine_id BIGINT, deletion_request_id BIGINT,
               status VARCHAR(16)
+          );
+          CREATE TEMP TABLE duno_backup_quarantine_deletion_review (
+              deletion_execution_id BIGINT, disposition VARCHAR(24), reviewed_by BIGINT
           );
           INSERT INTO duno_backup_quarantine VALUES (1, 'DELETING', 10);
           INSERT INTO duno_backup_retention_reservation VALUES (10, 'RESERVED');
@@ -181,7 +184,8 @@ jobs:
           CREATE CONSTRAINT TRIGGER ci_delete_consistency_quarantine
               AFTER UPDATE ON duno_backup_quarantine
               DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
-              WHEN (NEW.status IN ('DELETING', 'DELETE_FAILED', 'DELETED'))
+              WHEN (NEW.status IN ('DELETING', 'DELETE_FAILED', 'DELETED')
+                    OR (OLD.status = 'DELETE_FAILED' AND NEW.status = 'QUARANTINED'))
               EXECUTE FUNCTION duno_assert_backup_quarantine_deletion_consistency();
           CREATE CONSTRAINT TRIGGER ci_delete_consistency_reservation
               AFTER UPDATE ON duno_backup_retention_reservation
@@ -191,7 +195,8 @@ jobs:
           CREATE CONSTRAINT TRIGGER ci_delete_consistency_request
               AFTER UPDATE ON duno_backup_quarantine_deletion_request
               DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
-              WHEN (NEW.status = 'EXECUTED')
+              WHEN (NEW.status = 'EXECUTED'
+                    OR (OLD.status = 'APPROVED' AND NEW.status = 'CANCELLED'))
               EXECUTE FUNCTION duno_assert_backup_quarantine_deletion_consistency();
           DO $test$
           BEGIN
@@ -241,6 +246,37 @@ jobs:
                     AND dr.status = 'EXECUTED' AND e.status = 'SUCCEEDED'
               ) THEN
                   RAISE EXCEPTION 'complete deletion lifecycle was not committed consistently';
+              END IF;
+          END
+          $test$;
+          -- A separately reviewed staged-file restoration returns the quarantine to service
+          -- and cancels the approved request without releasing its retention reservation.
+          INSERT INTO duno_backup_quarantine VALUES (2, 'DELETE_FAILED', 11);
+          INSERT INTO duno_backup_retention_reservation VALUES (11, 'RESERVED');
+          INSERT INTO duno_backup_quarantine_deletion_request
+              (id, quarantine_id, status, executed_execution_id, cancelled_by)
+              VALUES (21, 2, 'APPROVED', NULL, NULL);
+          INSERT INTO duno_backup_quarantine_deletion_execution VALUES (32, 2, 21, 'FAILED');
+          INSERT INTO duno_backup_quarantine_deletion_review
+              VALUES (32, 'RESTORE_STAGED', 40);
+          BEGIN;
+          UPDATE duno_backup_quarantine SET status = 'QUARANTINED' WHERE id = 2;
+          UPDATE duno_backup_quarantine_deletion_request
+             SET status = 'CANCELLED', cancelled_by = 40 WHERE id = 21;
+          COMMIT;
+          DO $test$
+          BEGIN
+              IF NOT EXISTS (
+                  SELECT 1 FROM duno_backup_quarantine q
+                  JOIN duno_backup_retention_reservation r ON r.id = q.retention_reservation_id
+                  JOIN duno_backup_quarantine_deletion_request dr ON dr.quarantine_id = q.id
+                  JOIN duno_backup_quarantine_deletion_execution e ON e.deletion_request_id = dr.id
+                  JOIN duno_backup_quarantine_deletion_review rv ON rv.deletion_execution_id = e.id
+                  WHERE q.id = 2 AND q.status = 'QUARANTINED' AND r.status = 'RESERVED'
+                    AND dr.status = 'CANCELLED' AND dr.cancelled_by = rv.reviewed_by
+                    AND rv.disposition = 'RESTORE_STAGED' AND e.status = 'FAILED'
+              ) THEN
+                  RAISE EXCEPTION 'reviewed staged restoration lifecycle was not committed consistently';
               END IF;
           END
           $test$;
