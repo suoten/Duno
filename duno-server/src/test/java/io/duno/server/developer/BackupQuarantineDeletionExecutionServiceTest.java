@@ -73,7 +73,7 @@ class BackupQuarantineDeletionExecutionServiceTest {
         BackupQuarantineDeletionExecutionService.Execution execution =
                 new BackupQuarantineDeletionExecutionService.Execution(1, 2, 3, 4, 44L,
                         "SUCCEEDED", "a".repeat(64), 10, Instant.EPOCH, Instant.EPOCH,
-                        Instant.EPOCH.plusSeconds(1), 5, null);
+                        Instant.EPOCH.plusSeconds(1), 5, null, null, null, null, null);
         assertEquals(44L, execution.evaluationId());
     }
 
