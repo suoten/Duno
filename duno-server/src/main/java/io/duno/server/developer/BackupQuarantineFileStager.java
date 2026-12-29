@@ -34,13 +34,7 @@ final class BackupQuarantineFileStager {
                 || !Files.isRegularFile(normalizedSource, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("source is outside the managed quarantine directory");
         }
-        Path staging = root.resolve(STAGING_DIRECTORY);
-        Files.createDirectories(staging);
-        if (Files.isSymbolicLink(staging)
-                || !Files.isDirectory(staging, LinkOption.NOFOLLOW_LINKS)
-                || !staging.toRealPath().equals(staging)) {
-            throw new IOException("quarantine staging directory is unsafe");
-        }
+        Path staging = stagingDirectory(root, true);
         if (!Files.getFileStore(normalizedSource).equals(Files.getFileStore(staging))) {
             throw new IOException("quarantine staging must be on the same filesystem");
         }
@@ -55,10 +49,27 @@ final class BackupQuarantineFileStager {
     Path stagedPath(long executionId) throws IOException {
         if (executionId < 1) throw new IllegalArgumentException("executionId must be positive");
         Path root = configuredRoot.toRealPath();
-        return stagedPath(root, executionId);
+        Path staging = stagingDirectory(root, false);
+        return stagedPath(staging, executionId);
     }
 
-    private static Path stagedPath(Path root, long executionId) {
-        return root.resolve(STAGING_DIRECTORY).resolve(executionId + ".pending");
+    private Path stagingDirectory(Path root, boolean create) throws IOException {
+        Path staging = root.resolve(STAGING_DIRECTORY);
+        if (create && Files.notExists(staging, LinkOption.NOFOLLOW_LINKS)) {
+            Files.createDirectory(staging);
+        }
+        if (Files.notExists(staging, LinkOption.NOFOLLOW_LINKS)) {
+            return staging;
+        }
+        if (Files.isSymbolicLink(staging)
+                || !Files.isDirectory(staging, LinkOption.NOFOLLOW_LINKS)
+                || !staging.toRealPath().equals(staging)) {
+            throw new IOException("quarantine staging directory is unsafe");
+        }
+        return staging;
+    }
+
+    private static Path stagedPath(Path staging, long executionId) {
+        return staging.resolve(executionId + ".pending");
     }
 }

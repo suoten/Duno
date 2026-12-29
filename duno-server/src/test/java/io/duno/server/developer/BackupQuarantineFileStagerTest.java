@@ -60,6 +60,27 @@ class BackupQuarantineFileStagerTest {
     }
 
     @Test
+    void refusesSymbolicLinkStagingDirectoryWithoutTouchingExternalFiles() throws Exception {
+        Path external = root.resolve("external");
+        Files.createDirectories(external);
+        Path protectedFile = external.resolve("99.pending");
+        Files.writeString(protectedFile, "must survive");
+        Path stagingLink = root.resolve(".duno-quarantine-pending");
+        try {
+            Files.createSymbolicLink(stagingLink, external);
+        } catch (UnsupportedOperationException | IOException | SecurityException unavailable) {
+            org.junit.jupiter.api.Assumptions.abort("symbolic links are unavailable on this filesystem");
+        }
+        BackupQuarantineFileStager stager = stager();
+        assertThrows(IOException.class, () -> stager.stagedPath(99));
+        Path source = root.resolve(".duno-quarantine").resolve("backup.dump");
+        Files.writeString(source, "content");
+        assertThrows(IOException.class, () -> stager.stage(source, 100));
+        assertEquals("must survive", Files.readString(protectedFile));
+        assertTrue(Files.exists(source));
+    }
+
+    @Test
     void rejectsNonPositiveExecutionIds() throws Exception {
         Path source = root.resolve(".duno-quarantine").resolve("backup.dump");
         Files.writeString(source, "content");
