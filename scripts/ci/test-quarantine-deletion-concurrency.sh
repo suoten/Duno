@@ -47,7 +47,7 @@ echo "PostgreSQL quarantine deletion concurrency primitives passed."
 
 # Kill a real PostgreSQL client while it owns both an advisory lock and an
 # uncommitted row. PostgreSQL must release the session lock and roll back.
-crash_app="ci-quarantine-crash-$"
+crash_app="ci-quarantine-crash-${BASHPID}"
 crash_log="$(mktemp)"
 crash_lock=880042
 PGAPPNAME="$crash_app" "${PSQL[@]}" --command "
