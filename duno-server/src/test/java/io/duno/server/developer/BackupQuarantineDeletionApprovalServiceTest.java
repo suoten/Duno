@@ -58,6 +58,14 @@ class BackupQuarantineDeletionApprovalServiceTest {
         assertEquals(44L, request.evaluationId());
         assertNull(request.executedAt());
         assertNull(request.executedExecutionId());
+
+        var completed = new BackupQuarantineDeletionApprovalService.DeletionRequest(
+                2, 3, 4, 45L, 6, Instant.EPOCH, Instant.EPOCH.plusSeconds(1),
+                "EXECUTED", 7L, Instant.EPOCH.plusSeconds(2), null, null,
+                Instant.EPOCH.plusSeconds(3), 88L);
+        assertEquals("EXECUTED", completed.status());
+        assertEquals(88L, completed.executedExecutionId());
+        assertEquals(Instant.EPOCH.plusSeconds(3), completed.executedAt());
     }
 
     @Test

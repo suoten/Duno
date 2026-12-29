@@ -111,6 +111,21 @@ jobs:
             echo "Applying $migration"
             psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --file "$migration"
           done < <(find duno-server/src/main/resources/db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
+      - name: Verify terminal quarantine deletion request lifecycle schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          terminal_columns=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='duno_backup_quarantine_deletion_request' AND column_name IN ('executed_at', 'executed_execution_id')")
+          terminal_constraints=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_constraint WHERE conrelid='duno_backup_quarantine_deletion_request'::regclass AND conname IN ('ck_duno_backup_quarantine_deletion_status', 'ck_duno_backup_quarantine_deletion_approval')")
+          terminal_trigger=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_trigger WHERE tgrelid='duno_backup_quarantine_deletion_request'::regclass AND tgname='trg_duno_backup_quarantine_deletion_guard' AND NOT tgisinternal")
+          terminal_transition=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT position('NEW.status = ''EXECUTED''' in pg_get_functiondef('duno_guard_backup_quarantine_deletion_request()'::regprocedure)) > 0")
+          terminal_fk=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_constraint WHERE conrelid='duno_backup_quarantine_deletion_request'::regclass AND contype='f' AND conname LIKE '%executed_execution_id%'")
+          test "$terminal_columns" -eq 2
+          test "$terminal_constraints" -eq 2
+          test "$terminal_trigger" -eq 1
+          test "$terminal_transition" = "t"
+          test "$terminal_fk" -eq 1
       - name: Verify PostgreSQL restore verification report schema
         env:
           PGPASSWORD: duno_ci_only
