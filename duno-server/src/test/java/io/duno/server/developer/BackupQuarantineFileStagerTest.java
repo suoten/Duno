@@ -1,5 +1,6 @@
 package io.duno.server.developer;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -12,6 +13,11 @@ import static org.junit.jupiter.api.Assertions.*;
 class BackupQuarantineFileStagerTest {
     @TempDir
     Path root;
+
+    @BeforeEach
+    void createQuarantineDirectory() throws IOException {
+        Files.createDirectories(root.resolve(".duno-quarantine"));
+    }
 
     private BackupQuarantineFileStager stager() throws IOException {
         Files.createDirectories(root.resolve(".duno-quarantine"));
