@@ -144,7 +144,7 @@ public class PostgresBackupExecutionService {
             Thread.currentThread().interrupt();
             fail(executionId, "备份执行被中断");
             throw new IllegalStateException("备份执行被中断", interrupted);
-        } catch (IOException | NoSuchAlgorithmException failure) {
+        } catch (IOException | NoSuchAlgorithmException | java.sql.SQLException failure) {
             fail(executionId, "备份文件无法安全写入或计算摘要");
             throw new IllegalStateException("备份执行失败，请检查存储目录和 pg_dump 配置", failure);
         } catch (RuntimeException failure) {
