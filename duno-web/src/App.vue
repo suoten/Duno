@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 type User = {
   id: number
@@ -1480,7 +1480,8 @@ async function loadAuditEvents(resetPage = false) {
 type BackupArtifact = { id: number; storageReference: string; sha256: string; sizeBytes: number; backupKind: string; status: string; createdBy: number; createdAt: string; attestedBy: number | null; attestedAt: string | null }
 type BackupExecution = { executionId: number; status: string; backupArtifactId: number | null; startedBy: number; startedAt: string; completedAt: string | null; detail: string | null; progressStage: string; lastHeartbeatAt: string | null; durationMs: number | null; heartbeatAgeMs: number | null }
 type RestoreExecution = { executionId: number; backupArtifactId: number; status: string; startedBy: number; startedAt: string; completedAt: string | null; targetDatabase: string; detail: string | null; progressStage: string; lastHeartbeatAt: string | null; durationMs: number | null; heartbeatAgeMs: number | null; verificationStatus: string | null; verificationCompletedAt: string | null; verifiedTableCount: number | null; verifiedMigrationVersion: string | null; verificationDetail: string | null }
-type RestoreReport = { artifact: { artifactId: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<RestoreExecution & { failureDiagnosis: { category: string; recommendedAction: string } | null }>; evidenceInterpretation: string }
+type RestoreVerificationCheck = { name: string; status: string; detail?: string; table?: string; baselineRowCount?: number; restoredRowCount?: number; rowCountMatches?: boolean; baselineSha256?: string | null; restoredSha256?: string | null; sha256Matches?: boolean | null }
+type RestoreReport = { artifact: { id: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<Omit<RestoreExecution, 'executionId' | 'backupArtifactId' | 'startedBy'> & { id: number; startedBy: number; verificationChecks: RestoreVerificationCheck[]; failureDiagnosis: { category: string; recommendedAction: string } | null }>; evidenceInterpretation: string }
 const backupArtifacts = ref<BackupArtifact[]>([])
 const backupExecutions = ref<BackupExecution[]>([])
 const restoreExecutions = ref<RestoreExecution[]>([])
@@ -1492,6 +1493,12 @@ const backupMessage = ref('')
 const restoreReportArtifactId = ref<number | null>(null)
 const restoreReportLoading = ref(false)
 const backupLoaded = ref(false)
+const selectedBackupExecutionId = ref<number | null>(null)
+const selectedRestoreExecutionId = ref<number | null>(null)
+let backupRefreshTimer: ReturnType<typeof window.setInterval> | null = null
+const selectedBackupExecution = computed(() => backupExecutions.value.find((item) => item.executionId === selectedBackupExecutionId.value) ?? null)
+const selectedRestoreExecution = computed(() => restoreExecutions.value.find((item) => item.executionId === selectedRestoreExecutionId.value) ?? null)
+
 function formatBytes(value: number) {
   if (value < 1024) return value + ' B'
   if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' KB'
@@ -1610,9 +1617,17 @@ watch(activeSection, (section) => {
     if (securityTab.value === 'mfa' && !mfaStatus.value) void loadMfaStatus()
   }
   if (section === 'developer' && !dataModelLoaded.value) void loadDataModels()
-  if (section === 'backups' && !backupLoaded.value) void loadBackupWorkspace()
+  if (backupRefreshTimer !== null) { window.clearInterval(backupRefreshTimer); backupRefreshTimer = null }
+  if (section === 'backups') {
+    if (!backupLoaded.value) void loadBackupWorkspace()
+    backupRefreshTimer = window.setInterval(() => {
+      if (!backupLoading.value && !backupBusy.value) void loadBackupWorkspace()
+    }, 15000)
+  }
   if (section === 'audit' && !auditLoaded.value) void loadAuditEvents()
 })
+onUnmounted(() => { if (backupRefreshTimer !== null) window.clearInterval(backupRefreshTimer) })
+
 watch(securityTab, (tab) => {
   if (activeSection.value === 'security' && tab === 'mfa') void loadMfaStatus()
 })
@@ -2193,35 +2208,61 @@ watch(securityTab, (tab) => {
           <div class="model-workspace">
             <section class="permission-panel">
               <div class="permission-heading"><div><span class="detail-kicker">BACKUP EXECUTIONS</span><h2>备份执行历史</h2><p>进度阶段、最后心跳和执行耗时</p></div></div>
-              <div class="table-scroll"><table class="data-table"><thead><tr><th>任务</th><th>状态 / 阶段</th><th>最后心跳</th><th>心跳年龄</th><th>耗时</th></tr></thead><tbody>
+              <div class="table-scroll"><table class="data-table"><thead><tr><th>任务</th><th>状态 / 阶段</th><th>最后心跳</th><th>心跳年龄</th><th>耗时</th><th>详情</th></tr></thead><tbody>
                 <tr v-for="execution in backupExecutions" :key="execution.executionId"><td>#{{ execution.executionId }}<small class="table-subtitle">{{ execution.backupArtifactId ? '备份 #' + execution.backupArtifactId : '尚未生成文件' }}</small></td>
                   <td>{{ executionStatusLabel(execution.status) }} · {{ execution.progressStage }}</td><td>{{ execution.lastHeartbeatAt ? formatDate(execution.lastHeartbeatAt) : '—' }}</td>
                   <td>{{ execution.heartbeatAgeMs === null ? '—' : Math.floor(execution.heartbeatAgeMs / 1000) + ' 秒' }}</td>
-                  <td>{{ execution.durationMs === null ? '进行中' : (execution.durationMs / 1000).toFixed(1) + ' 秒' }}</td></tr>
-                <tr v-if="!backupLoading && backupExecutions.length === 0"><td colspan="5" class="empty-state">暂无备份执行记录。</td></tr>
+                  <td>{{ execution.durationMs === null ? '进行中' : (execution.durationMs / 1000).toFixed(1) + ' 秒' }}</td>
+                  <td><button class="text-button" type="button" @click="selectedBackupExecutionId = selectedBackupExecutionId === execution.executionId ? null : execution.executionId; selectedRestoreExecutionId = null">详情</button></td></tr>
+                <tr v-if="!backupLoading && backupExecutions.length === 0"><td colspan="6" class="empty-state">暂无备份执行记录。</td></tr>
               </tbody></table></div>
             </section>
             <section class="permission-panel">
               <div class="permission-heading"><div><span class="detail-kicker">RESTORE EXECUTIONS</span><h2>恢复执行历史</h2><p>恢复阶段、验证状态与心跳</p></div></div>
-              <div class="table-scroll"><table class="data-table"><thead><tr><th>任务</th><th>状态 / 阶段</th><th>目标数据库</th><th>验证</th><th>心跳年龄</th></tr></thead><tbody>
+              <div class="table-scroll"><table class="data-table"><thead><tr><th>任务</th><th>状态 / 阶段</th><th>目标数据库</th><th>验证</th><th>心跳年龄</th><th>详情</th></tr></thead><tbody>
                 <tr v-for="execution in restoreExecutions" :key="execution.executionId"><td>#{{ execution.executionId }}<small class="table-subtitle">备份 #{{ execution.backupArtifactId }}</small></td>
                   <td>{{ executionStatusLabel(execution.status) }} · {{ execution.progressStage }}</td><td><code>{{ execution.targetDatabase }}</code></td>
                   <td>{{ execution.verificationStatus || '尚未验证' }}<small v-if="execution.verifiedTableCount !== null" class="table-subtitle">{{ execution.verifiedTableCount }} 张表</small></td>
-                  <td>{{ execution.heartbeatAgeMs === null ? '—' : Math.floor(execution.heartbeatAgeMs / 1000) + ' 秒' }}</td></tr>
-                <tr v-if="!backupLoading && restoreExecutions.length === 0"><td colspan="5" class="empty-state">暂无恢复执行记录。</td></tr>
+                  <td>{{ execution.heartbeatAgeMs === null ? '—' : Math.floor(execution.heartbeatAgeMs / 1000) + ' 秒' }}</td>
+                  <td><button class="text-button" type="button" @click="selectedRestoreExecutionId = selectedRestoreExecutionId === execution.executionId ? null : execution.executionId; selectedBackupExecutionId = null">详情</button></td></tr>
+                <tr v-if="!backupLoading && restoreExecutions.length === 0"><td colspan="6" class="empty-state">暂无恢复执行记录。</td></tr>
               </tbody></table></div>
             </section>
           </div>
+          <section v-if="selectedBackupExecution || selectedRestoreExecution" class="permission-panel">
+            <div class="permission-heading"><div><span class="detail-kicker">EXECUTION DETAILS</span><h2>任务详情</h2></div><button class="text-button" type="button" @click="selectedBackupExecutionId = null; selectedRestoreExecutionId = null">关闭</button></div>
+            <template v-if="selectedBackupExecution">
+              <strong>备份任务 #{{ selectedBackupExecution.executionId }} · {{ executionStatusLabel(selectedBackupExecution.status) }}</strong>
+              <p class="security-note">{{ selectedBackupExecution.detail || '暂无附加执行详情。' }}</p>
+              <p class="security-note">开始：{{ formatDate(selectedBackupExecution.startedAt) }} · 结束：{{ selectedBackupExecution.completedAt ? formatDate(selectedBackupExecution.completedAt) : '尚未结束' }}</p>
+            </template>
+            <template v-else-if="selectedRestoreExecution">
+              <strong>恢复任务 #{{ selectedRestoreExecution.executionId }} · {{ executionStatusLabel(selectedRestoreExecution.status) }}</strong>
+              <p class="security-note">{{ selectedRestoreExecution.detail || '暂无附加执行详情。' }}</p>
+              <p class="security-note">开始：{{ formatDate(selectedRestoreExecution.startedAt) }} · 结束：{{ selectedRestoreExecution.completedAt ? formatDate(selectedRestoreExecution.completedAt) : '尚未结束' }}</p>
+              <p class="security-note">验证详情：{{ selectedRestoreExecution.verificationDetail || '尚无验证详情。' }}</p>
+              <p class="security-note">Flyway 版本：{{ selectedRestoreExecution.verifiedMigrationVersion || '—' }} · 已验证表数：{{ selectedRestoreExecution.verifiedTableCount ?? '—' }}</p>
+            </template>
+          </section>
           <section v-if="restoreReportArtifactId !== null" class="permission-panel">
             <div class="permission-heading"><div><span class="detail-kicker">RESTORE EVIDENCE</span><h2>备份 #{{ restoreReportArtifactId }} 的恢复报告</h2></div><button class="text-button" type="button" @click="restoreReport = null; restoreReportArtifactId = null">关闭</button></div>
             <p v-if="restoreReportLoading" class="security-note">正在读取恢复证据…</p>
             <template v-else-if="restoreReport">
               <p class="security-note">{{ restoreReport.evidenceInterpretation }}</p>
-              <div v-for="execution in restoreReport.restoreExecutions" :key="execution.executionId" class="model-migration-change">
-                <strong>恢复任务 #{{ execution.executionId }} · {{ executionStatusLabel(execution.status) }}</strong>
+              <div v-for="execution in restoreReport.restoreExecutions" :key="execution.id" class="model-migration-change">
+                <strong>恢复任务 #{{ execution.id }} · {{ executionStatusLabel(execution.status) }}</strong>
                 <span>{{ execution.progressStage }} · {{ execution.verificationStatus || '未完成验证' }} · {{ execution.durationMs === null ? '耗时未知' : (execution.durationMs / 1000).toFixed(1) + ' 秒' }}</span>
+                <small>目标数据库：{{ execution.targetDatabase }} · 心跳年龄：{{ execution.heartbeatAgeMs === null ? '—' : Math.floor(execution.heartbeatAgeMs / 1000) + ' 秒' }}</small>
                 <p v-if="execution.failureDiagnosis" class="model-migration-warning">{{ execution.failureDiagnosis.category }}：{{ execution.failureDiagnosis.recommendedAction }}</p>
                 <small v-if="execution.verificationDetail">{{ execution.verificationDetail }}</small>
+                <div v-if="execution.verificationChecks?.length" class="table-scroll">
+                  <table class="data-table"><thead><tr><th>检查项</th><th>结果</th><th>详情</th></tr></thead><tbody>
+                    <tr v-for="(check, index) in execution.verificationChecks" :key="execution.id + '-' + index">
+                      <td>{{ check.table || check.name }}</td><td>{{ check.status }}</td>
+                      <td>{{ check.detail || (check.rowCountMatches === undefined ? '—' : '行数 ' + check.baselineRowCount + ' → ' + check.restoredRowCount + '；内容摘要 ' + (check.sha256Matches === null ? '不可用' : check.sha256Matches ? '一致' : '不一致')) }}</td>
+                    </tr>
+                  </tbody></table>
+                </div>
               </div>
               <p v-if="!restoreReport.restoreExecutions.length" class="security-note">该备份尚无恢复执行记录。</p>
             </template>
