@@ -115,6 +115,12 @@ public class BackupArtifactController {
         return ApiResponse.ok(retentionPolicies.current(), traceId(request));
     }
 
+    @GetMapping("/retention-policy/versions")
+    public ApiResponse<List<BackupRetentionPolicyService.PolicyVersion>> retentionPolicyVersions(
+            @RequestParam(defaultValue = "50") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(retentionPolicies.history(limit), traceId(request));
+    }
+
     @PostMapping("/retention-policy/versions")
     public ApiResponse<BackupRetentionPolicyService.PolicyVersion> createRetentionPolicyVersion(
             @Valid @RequestBody RetentionPolicyUpdateRequest body, HttpServletRequest request) {

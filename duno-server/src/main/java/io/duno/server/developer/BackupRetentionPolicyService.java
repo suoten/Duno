@@ -34,6 +34,17 @@ public class BackupRetentionPolicyService {
     }
 
     @Transactional(readOnly = true)
+    public List<PolicyVersion> history(int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        List<Long> versions = jdbc.query("""
+            SELECT version FROM duno_backup_retention_policy_version
+             ORDER BY version DESC LIMIT ?
+            """, (rs, rowNum) -> rs.getLong("version"), limit);
+        return versions.stream().map(this::load).toList();
+    }
+
+    @Transactional(readOnly = true)
     public PolicyVersion currentForSystem() {
         return loadCurrent();
     }

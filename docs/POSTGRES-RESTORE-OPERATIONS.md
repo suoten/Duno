@@ -265,7 +265,8 @@ requires 7 days. These are initial operational defaults and should be reviewed
 against the deployment's recovery objectives.
 
 Read the active policy at
-`GET /api/v1/developer/backup-artifacts/retention-policy`. Creating a policy
+`GET /api/v1/developer/backup-artifacts/retention-policy` and historical versions at
+`GET /api/v1/developer/backup-artifacts/retention-policy/versions?limit=50`. Creating a policy
 version requires developer model-manage permission and a reason:
 `POST /api/v1/developer/backup-artifacts/retention-policy/versions`.
 The request must contain exactly one bounded rule for each of FULL, INCREMENTAL,
