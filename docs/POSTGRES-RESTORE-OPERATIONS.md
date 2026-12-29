@@ -440,3 +440,24 @@ and that the reconciler's try-advisory-lock cannot acquire the execution lock
 while a live executor holds it. These tests exercise PostgreSQL concurrency
 primitives and lock semantics; they are not a full filesystem deletion
 end-to-end test.
+
+
+### Synchronous deletion failure evidence and heartbeat guard
+
+The execution database guard now permits a PREPARING row to update only its
+monotonic heartbeat timestamp; all execution identity, manifest and recovery
+fields remain immutable during that stage. Terminal updates still require a
+single PREPARING-to-SUCCEEDED/FAILED transition. Successful and failed
+execution writes refresh the heartbeat timestamp.
+
+If a live deletion attempt catches a filesystem or validation failure, it now
+inspects the quarantined path before recording FAILED. The resulting evidence
+(PRESENT_MATCH, PRESENT_MISMATCH, MISSING, UNSAFE_PATH or UNAVAILABLE) is
+stored with the failure and appears in the same pending human-review queue as
+reconciled interruptions. A missing file is never treated as proof of success.
+
+A human reviewer may approve retry only when the file still matches the
+immutable manifest and the failure was either process interruption or a
+filesystem delete failure. Validation, digest, size and unsafe-path failures
+can be escalated but cannot authorize retry. The executor independently
+rechecks the file and current retention policy before any retry.

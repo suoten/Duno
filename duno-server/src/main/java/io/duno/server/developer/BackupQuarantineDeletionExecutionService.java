@@ -108,7 +108,9 @@ public class BackupQuarantineDeletionExecutionService {
                 Files.delete(file);
                 return transactions.execute(status -> finish(prepared, actor));
             } catch (IOException | NoSuchAlgorithmException | RuntimeException failure) {
-                markFailed(prepared, safeError(failure));
+                String errorCode = safeError(failure);
+                RecoveryEvidence evidence = inspectInterruptedFile(prepared.executionId());
+                markFailed(prepared, errorCode, evidence);
                 throw new IllegalStateException("物理删除未能确认完成；隔离记录已保留为待人工核查状态", failure);
             } finally {
                 heartbeat.shutdownNow();
@@ -371,7 +373,7 @@ public class BackupQuarantineDeletionExecutionService {
                       JOIN duno_backup_quarantine_deletion_review r
                         ON r.deletion_execution_id = e.id AND r.disposition = 'RETRY_APPROVED'
                      WHERE e.quarantine_id = ? AND e.status = 'FAILED'
-                       AND e.error_code = 'EXECUTION_INTERRUPTED'
+                       AND e.error_code IN ('EXECUTION_INTERRUPTED', 'FILESYSTEM_DELETE_FAILED')
                        AND e.recovery_assessment = 'PRESENT_MATCH'
                        AND e.id = (SELECT MAX(latest.id)
                                      FROM duno_backup_quarantine_deletion_execution latest
@@ -455,7 +457,8 @@ public class BackupQuarantineDeletionExecutionService {
     private Execution finish(Prepared prepared, long actor) {
         int execution = jdbc.update("""
             UPDATE duno_backup_quarantine_deletion_execution
-               SET status = 'SUCCEEDED', completed_at = CURRENT_TIMESTAMP
+               SET status = 'SUCCEEDED', completed_at = CURRENT_TIMESTAMP,
+                   last_heartbeat_at = CURRENT_TIMESTAMP
              WHERE id = ? AND status = 'PREPARING'
             """, prepared.executionId());
         if (execution != 1) throw new IllegalStateException("文件已删除，但执行记录提交失败，需要人工核查");
@@ -493,13 +496,17 @@ public class BackupQuarantineDeletionExecutionService {
             """, MAPPER, prepared.executionId());
     }
 
-    private void markFailed(Prepared prepared, String errorCode) {
+    private void markFailed(Prepared prepared, String errorCode, RecoveryEvidence evidence) {
         transactions.executeWithoutResult(status -> {
             jdbc.update("""
                 UPDATE duno_backup_quarantine_deletion_execution
-                   SET status = 'FAILED', completed_at = CURRENT_TIMESTAMP, error_code = ?
+                   SET status = 'FAILED', completed_at = CURRENT_TIMESTAMP,
+                       last_heartbeat_at = CURRENT_TIMESTAMP, error_code = ?,
+                       recovery_assessment = ?, recovery_checked_at = CURRENT_TIMESTAMP,
+                       recovery_observed_sha256 = ?, recovery_observed_size_bytes = ?
                  WHERE id = ? AND status = 'PREPARING'
-                """, errorCode, prepared.executionId());
+                """, errorCode, evidence.assessment(), evidence.observedSha256(),
+                    evidence.observedSizeBytes(), prepared.executionId());
             jdbc.update("""
                 UPDATE duno_backup_quarantine SET status = 'DELETE_FAILED', last_error = ?
                  WHERE id = ? AND status = 'DELETING'

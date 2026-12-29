@@ -48,11 +48,18 @@ class BackupQuarantineDeletionReviewServiceTest {
     @Test
     void onlyExactManifestMatchCanBeMarkedRetryEligible() {
         assertTrue(BackupQuarantineDeletionReviewService.isRetryEligible("PRESENT_MATCH"));
+        assertTrue(BackupQuarantineDeletionReviewService.isRetryEligible("EXECUTION_INTERRUPTED", "PRESENT_MATCH"));
+        assertTrue(BackupQuarantineDeletionReviewService.isRetryEligible("FILESYSTEM_DELETE_FAILED", "PRESENT_MATCH"));
+        assertFalse(BackupQuarantineDeletionReviewService.isRetryEligible("DELETE_VALIDATION_FAILED", "PRESENT_MATCH"));
         for (String assessment : new String[] {
                 "PRESENT_MISMATCH", "MISSING", "UNSAFE_PATH", "UNAVAILABLE", null
         }) {
-            assertFalse(BackupQuarantineDeletionReviewService.isRetryEligible(assessment));
+            assertFalse(BackupQuarantineDeletionReviewService.isRetryEligible("FILESYSTEM_DELETE_FAILED", assessment));
         }
+        assertTrue(BackupQuarantineDeletionReviewService.isReviewableError("DELETE_VALIDATION_FAILED"));
+        assertFalse(BackupQuarantineDeletionReviewService.isReviewableError("UNKNOWN_FAILURE"));
+        assertTrue(BackupQuarantineDeletionReviewService.recommendedAction(
+                "DELETE_VALIDATION_FAILED", "PRESENT_MATCH").contains("不允许自动重试"));
     }
 
     @Test

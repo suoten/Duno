@@ -17,8 +17,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Append-only, independent human disposition for interrupted physical deletion.
- * Only a PRESENT_MATCH assessment may authorize a retry.
+ * Append-only, independent human disposition for failed physical deletion attempts.
+ * Retry is limited to interrupted or filesystem-delete failures with PRESENT_MATCH evidence.
  */
 @Service
 public class BackupQuarantineDeletionReviewService {
@@ -54,13 +54,14 @@ public class BackupQuarantineDeletionReviewService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("删除执行记录不存在");
         }
-        if (!"FAILED".equals(target.status()) || !"EXECUTION_INTERRUPTED".equals(target.errorCode())
+        if (!"FAILED".equals(target.status()) || !isReviewableError(target.errorCode())
                 || target.assessment() == null) {
-            throw new IllegalStateException("只有已完成中断取证的失败执行记录可以进入人工核查");
+            throw new IllegalStateException("只有已完成文件取证的失败执行记录可以进入人工核查");
         }
         validateIndependentReviewer(actor, target.executedBy(), target.requestedBy(), target.approvedBy());
-        if ("RETRY_APPROVED".equals(decision) && !"PRESENT_MATCH".equals(target.assessment())) {
-            throw new IllegalStateException("只有文件存在且 SHA-256 与大小均匹配时才允许批准重试");
+        if ("RETRY_APPROVED".equals(decision)
+                && !isRetryEligible(target.errorCode(), target.assessment())) {
+            throw new IllegalStateException("仅中断或文件系统删除失败且文件摘要、大小均匹配时才允许批准重试");
         }
         try {
             Review saved = jdbc.queryForObject("""
@@ -100,24 +101,24 @@ public class BackupQuarantineDeletionReviewService {
         String filter = validateAssessmentFilter(assessment);
         return jdbc.query("""
             SELECT e.id, e.deletion_request_id, e.quarantine_id, e.backup_artifact_id,
-                   e.recovery_assessment, e.recovery_checked_at, e.verified_sha256,
+                   e.error_code, e.recovery_assessment, e.recovery_checked_at, e.verified_sha256,
                    e.verified_size_bytes, e.recovery_observed_sha256, e.recovery_observed_size_bytes
               FROM duno_backup_quarantine_deletion_execution e
               LEFT JOIN duno_backup_quarantine_deletion_review r
                 ON r.deletion_execution_id = e.id
-             WHERE e.status = 'FAILED' AND e.error_code = 'EXECUTION_INTERRUPTED'
-               AND e.recovery_assessment IS NOT NULL AND r.id IS NULL
+             WHERE e.status = 'FAILED' AND e.recovery_assessment IS NOT NULL AND r.id IS NULL
                AND (? IS NULL OR e.recovery_assessment = ?)
              ORDER BY e.recovery_checked_at ASC, e.id ASC
              LIMIT ?
             """, (rs, row) -> {
+                String errorCode = rs.getString("error_code");
                 String evidence = rs.getString("recovery_assessment");
                 return new PendingReview(rs.getLong("id"), rs.getLong("deletion_request_id"),
-                    rs.getLong("quarantine_id"), rs.getLong("backup_artifact_id"), evidence,
+                    rs.getLong("quarantine_id"), rs.getLong("backup_artifact_id"), errorCode, evidence,
                     rs.getTimestamp("recovery_checked_at").toInstant(), rs.getString("verified_sha256"),
                     rs.getLong("verified_size_bytes"), rs.getString("recovery_observed_sha256"),
-                    nullableLong(rs, "recovery_observed_size_bytes"), isRetryEligible(evidence),
-                    recommendedAction(evidence));
+                    nullableLong(rs, "recovery_observed_size_bytes"), isRetryEligible(errorCode, evidence),
+                    recommendedAction(errorCode, evidence));
             }, filter, filter, limit);
     }
 
@@ -134,8 +135,7 @@ public class BackupQuarantineDeletionReviewService {
               FROM duno_backup_quarantine_deletion_execution e
               LEFT JOIN duno_backup_quarantine_deletion_review r
                 ON r.deletion_execution_id = e.id
-             WHERE e.status = 'FAILED' AND e.error_code = 'EXECUTION_INTERRUPTED'
-               AND e.recovery_assessment IS NOT NULL AND r.id IS NULL
+             WHERE e.status = 'FAILED' AND e.recovery_assessment IS NOT NULL AND r.id IS NULL
             """, (rs, row) -> new ReviewQueueSummary(rs.getLong("total_pending"),
                 rs.getLong("present_match"), rs.getLong("present_mismatch"), rs.getLong("missing"),
                 rs.getLong("unsafe_path"), rs.getLong("unavailable")));
@@ -151,11 +151,29 @@ public class BackupQuarantineDeletionReviewService {
         return value;
     }
 
+    static boolean isReviewableError(String errorCode) {
+        return List.of("EXECUTION_INTERRUPTED", "FILESYSTEM_DELETE_FAILED", "DELETE_VALIDATION_FAILED",
+                "DIGEST_MISMATCH", "SIZE_MISMATCH", "FILE_MISSING_OR_UNSAFE", "SHA256_UNAVAILABLE")
+                .contains(errorCode);
+    }
+
     static boolean isRetryEligible(String assessment) {
         return "PRESENT_MATCH".equals(assessment);
     }
 
+    static boolean isRetryEligible(String errorCode, String assessment) {
+        return "PRESENT_MATCH".equals(assessment)
+                && List.of("EXECUTION_INTERRUPTED", "FILESYSTEM_DELETE_FAILED").contains(errorCode);
+    }
+
     static String recommendedAction(String assessment) {
+        return recommendedAction("EXECUTION_INTERRUPTED", assessment);
+    }
+
+    static String recommendedAction(String errorCode, String assessment) {
+        if ("PRESENT_MATCH".equals(assessment) && !isRetryEligible(errorCode, assessment)) {
+            return "文件与原始清单匹配，但失败类型不允许自动重试；保持隔离并升级人工调查。";
+        }
         return switch (assessment == null ? "" : assessment) {
             case "PRESENT_MATCH" -> "核对原始清单与现场文件；由独立审核人批准后才可重新执行，执行时仍会重新校验。";
             case "PRESENT_MISMATCH" -> "禁止重试删除；保全文件与摘要证据，调查文件变更来源并升级存储管理员。";
@@ -214,7 +232,7 @@ public class BackupQuarantineDeletionReviewService {
             String reason, long reviewedBy, Instant reviewedAt) { }
 
     public record PendingReview(long executionId, long deletionRequestId, long quarantineId,
-            long artifactId, String recoveryAssessment, Instant checkedAt, String expectedSha256,
+            long artifactId, String errorCode, String recoveryAssessment, Instant checkedAt, String expectedSha256,
             long expectedSizeBytes, String observedSha256, Long observedSizeBytes,
             boolean retryEligible, String recommendedAction) { }
 
