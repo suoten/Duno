@@ -58,6 +58,54 @@ class BackupQuarantineFileStagerTest {
         assertEquals(content, Files.readString(staged));
     }
     @Test
+    void restoredFileSurvivesHardJvmExitAndRepeatedRestoreIsIdempotent() throws Exception {
+        String content = "restored before an interrupted review commit";
+        Path source = root.resolve(".duno-quarantine/restore-after-crash.dump");
+        Files.writeString(source, content);
+        BackupQuarantineFileStager stager = stager();
+        stager.stage(source, 94);
+        String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+        Process worker = new ProcessBuilder(java.toString(), "-cp", classpath,
+                BackupQuarantineFileStagerCrashWorker.class.getName(), root.toString(),
+                ".duno-quarantine/restore-after-crash.dump", "94", "restore", sha,
+                Integer.toString(content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length))
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+
+        assertTrue(worker.waitFor(10, TimeUnit.SECONDS), "restore crash worker must terminate promptly");
+        assertEquals(73, worker.exitValue(), "worker must halt immediately after the production restore move");
+        Path staged = root.resolve(".duno-quarantine-pending/94.pending");
+        assertTrue(Files.isRegularFile(source));
+        assertEquals(content, Files.readString(source));
+        assertFalse(Files.exists(staged));
+
+        // Simulate a reviewer retry after the file move committed but before its DB audit transaction.
+        assertEquals(source, stager.restore(94, ".duno-quarantine/restore-after-crash.dump", sha,
+                content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length));
+        assertEquals(content, Files.readString(source));
+    }
+
+    @Test
+    void refusesRestoreWhenOriginalAndStagedCopiesBothExist() throws Exception {
+        String content = "preserve both copies";
+        Path source = root.resolve(".duno-quarantine/ambiguous.dump");
+        Files.writeString(source, content);
+        BackupQuarantineFileStager stager = stager();
+        stager.stage(source, 95);
+        Path staged = root.resolve(".duno-quarantine-pending/95.pending");
+        Files.writeString(source, content);
+
+        String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertThrows(IOException.class, () -> stager.restore(95,
+                ".duno-quarantine/ambiguous.dump", sha, content.length()));
+        assertEquals(content, Files.readString(source));
+        assertEquals(content, Files.readString(staged));
+    }
+
+    @Test
     void stagedFileCanBeDiscoveredAfterSimulatedProcessRestart() throws Exception {
         Path source = root.resolve(".duno-quarantine").resolve("backup.dump");
         Files.writeString(source, "recoverable after crash");

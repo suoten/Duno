@@ -10,7 +10,12 @@ public final class BackupQuarantineFileStagerCrashWorker {
         Path root = Path.of(args[0]);
         Path source = Path.of(args[1]);
         long executionId = Long.parseLong(args[2]);
-        new BackupQuarantineFileStager(root).stage(source, executionId);
+        BackupQuarantineFileStager stager = new BackupQuarantineFileStager(root);
+        if (args.length > 3 && "restore".equals(args[3])) {
+            stager.restore(executionId, args[1], args[4], Long.parseLong(args[5]));
+        } else {
+            stager.stage(source, executionId);
+        }
         Runtime.getRuntime().halt(73);
     }
 }

@@ -534,3 +534,8 @@ These tests cover the filesystem move boundary and the database transaction boun
 ### Ambiguous quarantine deletion recovery evidence
 
 If both the original quarantine path and the execution-specific staging path exist after an interrupted deletion, reconciliation records `AMBIGUOUS_COPIES`. It does not select either copy, calculate a preferred digest, restore, retry deletion, or clean either file. The review queue exposes this category separately and recommends preserving both copies for storage-administrator investigation. The original managed quarantine directory and relative path are validated before the staging entry is inspected, so a staged file cannot bypass original-path safety checks.
+
+
+### Hard-exit coverage for reviewed staged-file restoration
+
+The file-stager test suite also launches a separate JVM that performs the production `restore()` atomic move and immediately calls `Runtime.halt()`. The parent verifies the restored quarantine file and then repeats the restore operation, proving the file operation is idempotent across the boundary where the filesystem move succeeded but the surrounding review/audit transaction may not have committed. A separate test creates both original and staged paths and verifies that restore refuses to choose either copy and preserves both. This tests the filesystem boundary and retry primitive; it does not replace a full Spring transaction + PostgreSQL integration test of the review endpoint.
