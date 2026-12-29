@@ -53,7 +53,7 @@ class BackupQuarantineDeletionApprovalServiceTest {
     void rejectsUnsafeCoolingPeriodConfigurationBeforeDatabaseAccess() {
         BackupQuarantineDeletionApprovalService invalid =
                 new BackupQuarantineDeletionApprovalService(jdbc, authorization, quarantine,
-                        Duration.ofHours(1), Duration.ofDays(7), Duration.ofHours(24));
+                        Duration.ofDays(29), Duration.ofDays(7), Duration.ofHours(24));
         assertThrows(IllegalStateException.class, () -> invalid.request(1));
         verifyNoInteractions(jdbc, quarantine);
     }

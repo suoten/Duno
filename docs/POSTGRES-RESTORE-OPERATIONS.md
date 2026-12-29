@@ -116,8 +116,8 @@ The scheduled/manual check is read-only: it never repairs, moves, overwrites, or
 ## Physical deletion approval gate (no deletion executor yet)
 
 Quarantined files are eligible for a deletion request only after the configured minimum quarantine age
-(default `PT30D`), a fresh SHA-256/size check, an active retention reservation, and no restore history.
-A request then enters a seven-day cooling period by default (`PT7D`). Approval must be performed
+(default `PT30D` (database-enforced minimum 30 days)), a fresh SHA-256/size check, an active retention reservation, and no restore history.
+A request then enters a seven-day cooling period by default (`PT7D`; database-enforced minimum 7 days). Approval must be performed
 by a different active operator after that period. Requests can be cancelled while pending.
 
 Endpoints:

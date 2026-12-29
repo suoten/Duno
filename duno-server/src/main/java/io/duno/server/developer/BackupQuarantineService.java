@@ -268,6 +268,13 @@ public class BackupQuarantineService {
             throw new IllegalStateException("只有已完成隔离的备份文件可以恢复");
         }
         if ("QUARANTINED".equals(current.status())) {
+            Boolean approvedDeletion = jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_request
+                                WHERE quarantine_id = ? AND status = 'APPROVED')
+                """, Boolean.class, id);
+            if (Boolean.TRUE.equals(approvedDeletion)) {
+                throw new IllegalStateException("隔离文件已有独立审批通过的物理删除申请，禁止恢复");
+            }
             int updated = jdbc.update("""
                 UPDATE duno_backup_quarantine SET status = 'RESTORING', last_error = NULL
                  WHERE id = ? AND status = 'QUARANTINED'

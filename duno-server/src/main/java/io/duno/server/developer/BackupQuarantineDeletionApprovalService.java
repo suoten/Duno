@@ -153,9 +153,9 @@ public class BackupQuarantineDeletionApprovalService {
     }
 
     private void validateConfiguration() {
-        if (minimumQuarantineAge == null || minimumQuarantineAge.compareTo(Duration.ofDays(1)) < 0
+        if (minimumQuarantineAge == null || minimumQuarantineAge.compareTo(Duration.ofDays(30)) < 0
                 || minimumQuarantineAge.compareTo(Duration.ofDays(3650)) > 0
-                || approvalCoolingPeriod == null || approvalCoolingPeriod.compareTo(Duration.ofDays(1)) < 0
+                || approvalCoolingPeriod == null || approvalCoolingPeriod.compareTo(Duration.ofDays(7)) < 0
                 || approvalCoolingPeriod.compareTo(Duration.ofDays(90)) > 0
                 || integrityMaxAge == null || integrityMaxAge.isNegative() || integrityMaxAge.isZero()
                 || integrityMaxAge.compareTo(Duration.ofDays(7)) > 0) {
