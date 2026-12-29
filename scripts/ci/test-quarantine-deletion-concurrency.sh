@@ -82,9 +82,19 @@ fi
 kill -9 "$crash_pid"
 wait "$crash_pid" 2>/dev/null || true
 rm -f "$crash_log"
-released=$("${PSQL[@]}" --command "SELECT pg_try_advisory_lock($crash_lock)")
+released="f"
+for _ in $(seq 1 100); do
+  released=$("${PSQL[@]}" --command "SELECT pg_try_advisory_lock($crash_lock)")
+  [ "$released" = "t" ] && break
+  sleep 0.1
+done
 test "$released" = "t"
-rolled_back=$("${PSQL[@]}" --command "SELECT COUNT(*) FROM public.$probe WHERE request_id=9001")
+rolled_back="1"
+for _ in $(seq 1 100); do
+  rolled_back=$("${PSQL[@]}" --command "SELECT COUNT(*) FROM public.$probe WHERE request_id=9001")
+  [ "$rolled_back" = "0" ] && break
+  sleep 0.1
+done
 test "$rolled_back" = "0"
 
 # Kill a separate worker immediately after its same-filesystem atomic move.
