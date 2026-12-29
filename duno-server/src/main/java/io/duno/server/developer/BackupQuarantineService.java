@@ -46,12 +46,13 @@ public class BackupQuarantineService {
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
-    public QuarantineRecord quarantine(long artifactId) {
+    public QuarantineRecord quarantine(long artifactId, long evaluationId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (artifactId < 1) throw new IllegalArgumentException("备份记录 ID 无效");
+        if (evaluationId < 1) throw new IllegalArgumentException("保留策略评估 ID 无效");
         if (storageRoot == null || storageRoot.isBlank()) throw new IllegalStateException("尚未配置 DUNO_BACKUP_LOCAL_STORAGE_ROOT");
         long actor = actorId();
-        QuarantineRecord prepared = transactions.execute(status -> prepareQuarantine(artifactId, actor));
+        QuarantineRecord prepared = transactions.execute(status -> prepareQuarantine(artifactId, evaluationId, actor));
         if (prepared == null) throw new IllegalStateException("无法建立隔离任务");
         if ("QUARANTINED".equals(prepared.status())) return prepared;
         try {
@@ -83,7 +84,7 @@ public class BackupQuarantineService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
-            SELECT id, backup_artifact_id, retention_reservation_id, original_storage_reference,
+            SELECT id, backup_artifact_id, retention_reservation_id, evaluation_id, original_storage_reference,
                    quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
                    completed_at, restored_by, restored_at, last_error,
                    integrity_status, last_integrity_check_at, integrity_error
@@ -165,9 +166,9 @@ public class BackupQuarantineService {
         return findRecord(quarantineId);
     }
 
-    private QuarantineRecord prepareQuarantine(long artifactId, long actor) {
+    private QuarantineRecord prepareQuarantine(long artifactId, long evaluationId, long actor) {
         QuarantineRecord existing = jdbc.query("""
-            SELECT id, backup_artifact_id, retention_reservation_id, original_storage_reference,
+            SELECT id, backup_artifact_id, retention_reservation_id, evaluation_id, original_storage_reference,
                    quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
                    completed_at, restored_by, restored_at, last_error,
                    integrity_status, last_integrity_check_at, integrity_error
@@ -176,16 +177,27 @@ public class BackupQuarantineService {
              ORDER BY id DESC LIMIT 1 FOR UPDATE
             """, RECORD_MAPPER, artifactId).stream().findFirst().orElse(null);
         if (existing != null) {
-            if ("RESTORING".equals(existing.status())) throw new IllegalStateException("隔离文件正在恢复，请使用文件恢复接口重试");
+            if (!Long.valueOf(evaluationId).equals(existing.evaluationId())) {
+                throw new IllegalStateException("该备份已有隔离记录，且评估来源不一致");
+            }
+            if ("RESTORING".equals(existing.status())) {
+                throw new IllegalStateException("隔离文件正在恢复，请使用文件恢复接口重试");
+            }
             return existing;
         }
         Artifact artifact;
         try {
             artifact = jdbc.queryForObject("""
-                SELECT a.storage_reference, a.sha256, a.size_bytes, r.id AS reservation_id
+                SELECT a.storage_reference, a.sha256, a.size_bytes,
+                       r.id AS reservation_id, r.evaluation_id
                   FROM duno_backup_artifact a
                   JOIN duno_backup_retention_reservation r
                     ON r.backup_artifact_id = a.id AND r.status = 'RESERVED'
+                   AND r.evaluation_id = ?
+                  JOIN duno_backup_retention_evaluation e
+                    ON e.id = r.evaluation_id AND e.status = 'SUCCEEDED'
+                   AND e.policy_version = (SELECT MAX(version) FROM duno_backup_retention_policy_version)
+                   AND e.candidate_snapshot @> to_jsonb(a.id)
                  WHERE a.id = ? AND a.status = 'ATTESTED'
                    AND COALESCE((SELECT v.status FROM duno_backup_verification v
                                   WHERE v.backup_artifact_id = a.id ORDER BY v.id DESC LIMIT 1), '') = 'MATCH'
@@ -195,9 +207,10 @@ public class BackupQuarantineService {
                                     WHERE x.backup_artifact_id = a.id)
                  FOR UPDATE OF a, r
                 """, (rs, row) -> new Artifact(rs.getString("storage_reference"),
-                    rs.getString("sha256"), rs.getLong("size_bytes"), rs.getLong("reservation_id")), artifactId);
+                    rs.getString("sha256"), rs.getLong("size_bytes"), rs.getLong("reservation_id"),
+                    rs.getLong("evaluation_id")), evaluationId, artifactId);
         } catch (EmptyResultDataAccessException missing) {
-            throw new IllegalStateException("备份必须已提交清理预留，且不能存在恢复历史");
+            throw new IllegalStateException("备份预留、成功评估、当前策略版本或最新完整性证据不匹配，拒绝隔离");
         }
         if (artifact.reference() == null || !artifact.reference().startsWith("local://")) {
             throw new IllegalArgumentException("隔离操作仅支持 local:// 本地备份文件");
@@ -213,15 +226,15 @@ public class BackupQuarantineService {
         String relative = QUARANTINE_DIRECTORY + "/" + UUID.randomUUID() + ".dump";
         return jdbc.queryForObject("""
             INSERT INTO duno_backup_quarantine
-                (backup_artifact_id, retention_reservation_id, original_storage_reference,
+                (backup_artifact_id, retention_reservation_id, evaluation_id, original_storage_reference,
                  quarantine_relative_path, sha256, size_bytes, status, initiated_by)
-            VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)
-            RETURNING id, backup_artifact_id, retention_reservation_id, original_storage_reference,
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
+            RETURNING id, backup_artifact_id, retention_reservation_id, evaluation_id, original_storage_reference,
                       quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
                       completed_at, restored_by, restored_at, last_error,
-                   integrity_status, last_integrity_check_at, integrity_error
-            """, RECORD_MAPPER, artifactId, artifact.reservationId(), artifact.reference(),
-                relative, artifact.sha256(), artifact.sizeBytes(), actor);
+                      integrity_status, last_integrity_check_at, integrity_error
+            """, RECORD_MAPPER, artifactId, artifact.reservationId(), artifact.evaluationId(),
+                artifact.reference(), relative, artifact.sha256(), artifact.sizeBytes(), actor);
     }
 
     private void moveIntoQuarantine(QuarantineRecord record) throws IOException, NoSuchAlgorithmException {
@@ -337,7 +350,7 @@ public class BackupQuarantineService {
     private QuarantineRecord findRecord(long id) {
         try {
             return jdbc.queryForObject("""
-                SELECT id, backup_artifact_id, retention_reservation_id, original_storage_reference,
+                SELECT id, backup_artifact_id, retention_reservation_id, evaluation_id, original_storage_reference,
                        quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
                        completed_at, restored_by, restored_at, last_error,
                    integrity_status, last_integrity_check_at, integrity_error
@@ -351,7 +364,7 @@ public class BackupQuarantineService {
     private QuarantineRecord findRecordForUpdate(long id) {
         try {
             return jdbc.queryForObject("""
-                SELECT id, backup_artifact_id, retention_reservation_id, original_storage_reference,
+                SELECT id, backup_artifact_id, retention_reservation_id, evaluation_id, original_storage_reference,
                        quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
                        completed_at, restored_by, restored_at, last_error,
                    integrity_status, last_integrity_check_at, integrity_error
@@ -409,8 +422,8 @@ public class BackupQuarantineService {
         jdbc.update("""
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES (?, ?, ?, jsonb_build_object('backupArtifactId', ?, 'quarantineId', ?,
-                'retentionReservationId', ?, 'sha256', ?, 'sizeBytes', ?, 'status', ?))
-            """, event, actor, actor, record.artifactId(), record.id(), record.reservationId(),
+                'retentionReservationId', ?, 'evaluationId', ?, 'sha256', ?, 'sizeBytes', ?, 'status', ?))
+            """, event, actor, actor, record.artifactId(), record.id(), record.reservationId(), record.evaluationId(),
                 record.sha256(), record.sizeBytes(), record.status());
     }
 
@@ -444,7 +457,7 @@ public class BackupQuarantineService {
 
     private static final RowMapper<QuarantineRecord> RECORD_MAPPER = (rs, row) ->
         new QuarantineRecord(rs.getLong("id"), rs.getLong("backup_artifact_id"),
-            rs.getLong("retention_reservation_id"), rs.getString("original_storage_reference"),
+            rs.getLong("retention_reservation_id"), nullableLong(rs, "evaluation_id"), rs.getString("original_storage_reference"),
             rs.getString("quarantine_relative_path"), rs.getString("sha256"), rs.getLong("size_bytes"),
             rs.getString("status"), rs.getLong("initiated_by"), rs.getTimestamp("initiated_at").toInstant(),
             rs.getTimestamp("completed_at") == null ? null : rs.getTimestamp("completed_at").toInstant(),
@@ -459,9 +472,9 @@ public class BackupQuarantineService {
         return rs.wasNull() ? null : value;
     }
 
-    private record Artifact(String reference, String sha256, long sizeBytes, long reservationId) { }
+    private record Artifact(String reference, String sha256, long sizeBytes, long reservationId, long evaluationId) { }
 
-    public record QuarantineRecord(long id, long artifactId, long reservationId,
+    public record QuarantineRecord(long id, long artifactId, long reservationId, Long evaluationId,
             String originalStorageReference, String quarantineRelativePath, String sha256,
             long sizeBytes, String status, long initiatedBy, Instant initiatedAt,
             Instant completedAt, Long restoredBy, Instant restoredAt, String lastError,

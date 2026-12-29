@@ -159,10 +159,10 @@ public class BackupArtifactController {
         return ApiResponse.ok(retentionReservations.release(reservationId), traceId(request));
     }
 
-    @PostMapping("/{artifactId}/quarantine")
-    public ApiResponse<BackupQuarantineService.QuarantineRecord> quarantine(
-            @PathVariable long artifactId, HttpServletRequest request) {
-        return ApiResponse.ok(quarantine.quarantine(artifactId), traceId(request));
+    @PostMapping("/retention-evaluations/{evaluationId}/candidates/{artifactId}/quarantine")
+    public ApiResponse<BackupQuarantineService.QuarantineRecord> quarantineEvaluatedCandidate(
+            @PathVariable long evaluationId, @PathVariable long artifactId, HttpServletRequest request) {
+        return ApiResponse.ok(quarantine.quarantine(artifactId, evaluationId), traceId(request));
     }
 
     @GetMapping("/quarantines")

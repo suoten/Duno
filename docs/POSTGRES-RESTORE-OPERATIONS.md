@@ -316,3 +316,20 @@ per-kind rule during insertion. This prevents direct SQL inserts or stale
 clients from manufacturing an evaluation-to-reservation link. Existing
 reservations remain queryable with null evaluation IDs and retain their
 historical policy provenance.
+
+
+## Evaluation-bound quarantine
+
+A quarantine operation must now be initiated from the successful retention
+evaluation that produced the candidate and its reservation:
+`POST /api/v1/developer/backup-artifacts/retention-evaluations/{evaluationId}/candidates/{artifactId}/quarantine`.
+
+Before moving a file, the service rechecks that the artifact's active
+reservation belongs to that evaluation, the evaluation succeeded, its
+candidate snapshot contains the artifact, and its policy version is still the
+current version. It also rechecks the latest file verification, archive
+inspection, absence of restore history, and the on-disk SHA-256 and size.
+The quarantine record and its audit event retain the evaluation ID alongside
+the reservation ID. PostgreSQL independently enforces this provenance for
+new quarantine records. Historical quarantine records remain readable with a
+null evaluation ID.

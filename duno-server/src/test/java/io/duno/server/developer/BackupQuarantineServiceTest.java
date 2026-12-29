@@ -27,14 +27,14 @@ class BackupQuarantineServiceTest {
     void quarantineRequiresManagePermissionBeforeDatabaseAccess() {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
-        assertThrows(IdentityAccessDeniedException.class, () -> service().quarantine(12));
+        assertThrows(IdentityAccessDeniedException.class, () -> service().quarantine(12, 4));
         verifyNoInteractions(jdbc);
         verifyNoInteractions(transactions);
     }
 
     @Test
     void rejectsInvalidArtifactIdBeforeDatabaseAccess() {
-        assertThrows(IllegalArgumentException.class, () -> service().quarantine(0));
+        assertThrows(IllegalArgumentException.class, () -> service().quarantine(0, 4));
         verifyNoInteractions(jdbc);
         verifyNoInteractions(transactions);
     }
@@ -43,7 +43,14 @@ class BackupQuarantineServiceTest {
     void rejectsMissingStorageRootBeforeDatabaseAccess() {
         BackupQuarantineService unconfigured =
                 new BackupQuarantineService(jdbc, authorization, "", java.time.Duration.ofHours(24), transactions);
-        assertThrows(IllegalStateException.class, () -> unconfigured.quarantine(12));
+        assertThrows(IllegalStateException.class, () -> unconfigured.quarantine(12, 4));
+        verifyNoInteractions(jdbc);
+        verifyNoInteractions(transactions);
+    }
+
+    @Test
+    void rejectsInvalidEvaluationIdBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service().quarantine(12, 0));
         verifyNoInteractions(jdbc);
         verifyNoInteractions(transactions);
     }
