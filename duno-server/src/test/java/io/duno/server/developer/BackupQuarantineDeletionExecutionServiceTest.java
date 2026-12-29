@@ -19,7 +19,7 @@ class BackupQuarantineDeletionExecutionServiceTest {
 
     private BackupQuarantineDeletionExecutionService service() {
         return new BackupQuarantineDeletionExecutionService(jdbc, authorization, "/tmp/duno",
-                Duration.ofHours(24), transactions);
+                Duration.ofHours(24), Duration.ofHours(2), transactions);
     }
 
     @Test
@@ -54,7 +54,7 @@ class BackupQuarantineDeletionExecutionServiceTest {
     void refusesExecutionWhenStorageIsNotConfigured() {
         BackupQuarantineDeletionExecutionService invalid =
                 new BackupQuarantineDeletionExecutionService(jdbc, authorization, "",
-                        Duration.ofHours(24), transactions);
+                        Duration.ofHours(24), Duration.ofHours(2), transactions);
         assertThrows(IllegalStateException.class, () -> invalid.execute(1));
         verifyNoInteractions(jdbc, transactions);
     }
@@ -63,8 +63,22 @@ class BackupQuarantineDeletionExecutionServiceTest {
     void refusesInvalidIntegrityEvidenceAge() {
         BackupQuarantineDeletionExecutionService invalid =
                 new BackupQuarantineDeletionExecutionService(jdbc, authorization, "/tmp/duno",
-                        Duration.ofDays(2), transactions);
+                        Duration.ofDays(2), Duration.ofHours(2), transactions);
         assertThrows(IllegalStateException.class, () -> invalid.execute(1));
         verifyNoInteractions(jdbc, transactions);
     }
+    @Test
+    void staleTimeoutIncludesFiveMinuteGracePeriod() {
+        assertEquals(Duration.ofHours(2).plusMinutes(5).toMillis(),
+                BackupQuarantineDeletionExecutionService.staleAfterMillis(Duration.ofHours(2)));
+    }
+
+    @Test
+    void rejectsNonPositiveOrOverflowingReconciliationTimeout() {
+        assertThrows(IllegalStateException.class,
+                () -> BackupQuarantineDeletionExecutionService.staleAfterMillis(Duration.ZERO));
+        assertThrows(IllegalStateException.class,
+                () -> BackupQuarantineDeletionExecutionService.staleAfterMillis(Duration.ofSeconds(Long.MAX_VALUE)));
+    }
+
 }

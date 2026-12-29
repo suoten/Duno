@@ -142,3 +142,27 @@ are removed. Failed or ambiguous attempts move the quarantine record to `DELETE_
 block restore, retain the reservation and require operator review. A missing file is never
 silently treated as a successful deletion. A retry creates a new execution attempt and still
 requires a present file whose digest matches the immutable manifest.
+
+
+## Physical deletion interruption reconciliation
+
+Physical deletion attempts persist a heartbeat in
+`duno_backup_quarantine_deletion_execution.last_heartbeat_at`. The executor holds a
+PostgreSQL session advisory lock keyed by the execution ID for the entire file verification,
+unlink and terminal database update. The reconciliation scheduler only marks a stale
+`PREPARING` attempt as `FAILED / EXECUTION_INTERRUPTED` when it can acquire that same lock.
+If the lock is held, the worker is still active and the scheduler leaves it untouched.
+If PostgreSQL cannot be queried, reconciliation fails closed.
+
+The default timeout is `DUNO_BACKUP_QUARANTINE_DELETION_TIMEOUT=PT2H`; the scheduler
+adds a five-minute grace period. Values must be positive and no greater than seven days.
+The scheduler runs every 60 seconds after a 30-second startup delay; tune with
+`DUNO_BACKUP_QUARANTINE_DELETION_RECONCILIATION_INTERVAL_MS` and
+`DUNO_BACKUP_QUARANTINE_DELETION_RECONCILIATION_INITIAL_DELAY_MS`.
+
+Recovered attempts are not retried automatically. Their quarantine state becomes
+`DELETE_FAILED`, the retention reservation remains held, and the execution history
+records `EXECUTION_INTERRUPTED`. An operator must inspect whether the file still exists
+and whether its digest matches before initiating a new approved execution. If the file
+was unlinked before the process stopped, the missing file is not silently accepted as
+success; the record remains a manual-review case.
