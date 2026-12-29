@@ -70,4 +70,14 @@ class RestoreReportServiceTest {
                 com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode());
         assertNull(success);
     }
+    @Test
+    void failureDiagnosisRecognizesNamedBusinessRelationshipChecks() throws Exception {
+        var checks = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+                [{"name":"user_role_assignments","status":"FAILED"}]
+                """);
+        var diagnosis = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED", checks);
+        assertEquals("BUSINESS_INTEGRITY_FAILED", diagnosis.category());
+        assertTrue(diagnosis.recommendedAction().contains("不要直接删除孤立记录"));
+    }
+
 }
