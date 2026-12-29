@@ -45,8 +45,8 @@ class BackupQuarantineFileStagerTest {
         Path source = root.resolve(".duno-quarantine/backup.dump");
         Files.writeString(source, content);
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        Path java = Path.of(System.getProperty("java.home"), "bin", "java");
-        Process worker = new ProcessBuilder(java.toString(), "-cp", classpath,
+        Path javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java");
+        Process worker = new ProcessBuilder(javaExecutable.toString(), "-cp", classpath,
                 BackupQuarantineFileStagerCrashWorker.class.getName(), root.toString(), source.toString(), "93")
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
 
@@ -67,8 +67,8 @@ class BackupQuarantineFileStagerTest {
         String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        Path java = Path.of(System.getProperty("java.home"), "bin", "java");
-        Process worker = new ProcessBuilder(java.toString(), "-cp", classpath,
+        Path javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java");
+        Process worker = new ProcessBuilder(javaExecutable.toString(), "-cp", classpath,
                 BackupQuarantineFileStagerCrashWorker.class.getName(), root.toString(),
                 ".duno-quarantine/restore-after-crash.dump", "94", "restore", sha,
                 Integer.toString(content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length))
