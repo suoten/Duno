@@ -55,7 +55,7 @@ class BackupRetentionServiceTest {
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(candidate));
-        when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)", Long.class, isNull(), isNull())).thenReturn(245L);
+        when(jdbc.queryForObject(eq("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)"), eq(Long.class), isNull(), isNull())).thenReturn(245L);
         when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(), any(), eq(3), eq(30)))
                 .thenReturn(List.of(new BackupRetentionService.RetentionReasonCount(
                         "ELIGIBLE_PREVIEW_ONLY", 8, 8_000L)));
@@ -71,7 +71,7 @@ class BackupRetentionServiceTest {
         assertEquals(8_000L, plan.databaseEligibleBytes());
         assertEquals("ELIGIBLE_PREVIEW_ONLY", plan.reasonBreakdown().get(0).reason());
         assertTrue(plan.candidates().get(0).eligible());
-        verify(jdbc).queryForObject("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)", Long.class, isNull(), isNull());
+        verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)"), eq(Long.class), isNull(), isNull());
         verify(jdbc).query(contains("duno_backup_verification"), any(RowMapper.class), isNull(), isNull(), eq(3), eq(30), eq(100));
     }
 
@@ -83,7 +83,7 @@ class BackupRetentionServiceTest {
                 "a".repeat(64), 1024, "FULL", "ATTESTED", Instant.EPOCH, 4,
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any(), any(), any())).thenReturn(List.of(candidate));
-        when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)", Long.class, isNull(), isNull())).thenReturn(1L);
+        when(jdbc.queryForObject(eq("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)"), eq(Long.class), isNull(), isNull())).thenReturn(1L);
         when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(), any(), eq(3), eq(30)))
                 .thenReturn(List.of());
         var plan = service().preview(30, 3, 100);
@@ -99,7 +99,7 @@ class BackupRetentionServiceTest {
                 "a".repeat(64), 1024, "FULL", "ATTESTED", Instant.EPOCH, 4,
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any(), any(), any())).thenReturn(List.of(candidate));
-        when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)", Long.class, isNull(), isNull())).thenReturn(1L);
+        when(jdbc.queryForObject(eq("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)"), eq(Long.class), isNull(), isNull())).thenReturn(1L);
         var plan = service().preview(30, 3, 100);
         assertFalse(plan.candidates().get(0).eligible());
         assertEquals("FILE_UNAVAILABLE", plan.candidates().get(0).reason());
@@ -107,7 +107,7 @@ class BackupRetentionServiceTest {
     @Test
     void systemPreviewUsesSamePolicyWithoutRequiringInteractiveIdentity() {
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any(), any(), any())).thenReturn(List.of());
-        when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)", Long.class, isNull(), isNull())).thenReturn(0L);
+        when(jdbc.queryForObject(eq("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)"), eq(Long.class), isNull(), isNull())).thenReturn(0L);
         when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(), any(), eq(3), eq(30)))
                 .thenReturn(List.of());
 
@@ -120,7 +120,7 @@ class BackupRetentionServiceTest {
     @Test
     void sqlRequiresAllIndependentSafetyEvidenceBeforeEligibility() {
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any(), any(), any())).thenReturn(List.of());
-        when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)", Long.class, isNull(), isNull())).thenReturn(0L);
+        when(jdbc.queryForObject(eq("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)"), eq(Long.class), isNull(), isNull())).thenReturn(0L);
         service().preview(45, 5, 50);
 
         var sql = org.mockito.ArgumentCaptor.forClass(String.class);
