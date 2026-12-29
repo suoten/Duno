@@ -226,6 +226,20 @@ class BackupQuarantineFileStagerTest {
     }
 
     @Test
+    void exposesOnlyValidatedStagingDirectoryForReconciliation() throws Exception {
+        BackupQuarantineFileStager stager = stager();
+        assertEquals(root.resolve(".duno-quarantine-pending"), stager.stagingDirectoryPath());
+        Path external = root.resolve("external-staging");
+        Files.createDirectories(external);
+        try {
+            Files.createSymbolicLink(root.resolve(".duno-quarantine-pending"), external);
+        } catch (UnsupportedOperationException | IOException | SecurityException unavailable) {
+            org.junit.jupiter.api.Assumptions.abort("symbolic links are unavailable on this filesystem");
+        }
+        assertThrows(IOException.class, stager::stagingDirectoryPath);
+    }
+
+    @Test
     void rejectsNonPositiveExecutionIds() throws Exception {
         Path source = root.resolve(".duno-quarantine").resolve("backup.dump");
         Files.writeString(source, "content");

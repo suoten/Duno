@@ -48,6 +48,7 @@ public class BackupQuarantineDeletionExecutionService {
     private final Duration integrityMaxAge;
     private final Duration executionTimeout;
     private final TransactionTemplate transactions;
+    private final BackupQuarantineStagedFileCleaner stagedFileCleaner;
 
     public BackupQuarantineDeletionExecutionService(JdbcTemplate jdbc,
             PermissionAuthorizationService authorization,
@@ -61,6 +62,7 @@ public class BackupQuarantineDeletionExecutionService {
         this.integrityMaxAge = integrityMaxAge;
         this.executionTimeout = executionTimeout;
         this.transactions = new TransactionTemplate(transactionManager);
+        this.stagedFileCleaner = new BackupQuarantineStagedFileCleaner(jdbc, storageRoot);
     }
 
     public Execution execute(long requestId) {
@@ -268,31 +270,7 @@ public class BackupQuarantineDeletionExecutionService {
     }
 
     private void cleanupCommittedStagedFiles() {
-        if (storageRoot == null || storageRoot.isBlank()) return;
-        List<Long> completedIds = jdbc.query("""
-            SELECT id FROM duno_backup_quarantine_deletion_execution
-             WHERE status = 'SUCCEEDED'
-               AND completed_at >= CURRENT_TIMESTAMP - INTERVAL '30 days'
-             ORDER BY id DESC LIMIT 1000
-            """, (rs, row) -> rs.getLong(1));
-        BackupQuarantineFileStager stager =
-                new BackupQuarantineFileStager(Path.of(storageRoot));
-        for (Long executionId : completedIds) {
-            try {
-                Path staged = stager.stagedPath(executionId);
-                if (!Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) continue;
-                if (Files.isSymbolicLink(staged)
-                        || !Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS)) {
-                    System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
-                            "Committed deletion staging entry is not a regular file; executionId={0}", executionId);
-                    continue;
-                }
-                Files.deleteIfExists(staged);
-            } catch (IOException | RuntimeException unavailable) {
-                System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
-                        "Could not clean committed quarantine deletion staging file; executionId={0}", executionId);
-            }
-        }
+        stagedFileCleaner.cleanupCommittedStagedFiles();
     }
 
     private RecoveryEvidence inspectInterruptedFile(long executionId) {

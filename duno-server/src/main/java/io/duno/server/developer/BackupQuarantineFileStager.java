@@ -119,6 +119,11 @@ final class BackupQuarantineFileStager {
         return stagedPath(staging, executionId);
     }
 
+    Path stagingDirectoryPath() throws IOException {
+        Path root = configuredRoot.toRealPath();
+        return stagingDirectory(root, false);
+    }
+
     private Path stagingDirectory(Path root, boolean create) throws IOException {
         Path staging = root.resolve(STAGING_DIRECTORY);
         if (create && Files.notExists(staging, LinkOption.NOFOLLOW_LINKS)) {

@@ -531,6 +531,10 @@ The PostgreSQL 16 CI probe exercises the deletion concurrency indexes and adviso
 These tests cover the filesystem move boundary and the database transaction boundary independently. They do not yet simulate a complete Spring service process crash with a live production deletion request and a real mounted backup volume.
 
 
+### Committed staged-file cleanup
+
+The reconciliation worker scans the deterministic staging directory rather than relying on a recent-execution time window. For each strictly parsed `{executionId}.pending` entry, it deletes the file only when the matching database execution is `SUCCEEDED`. Files belonging to `PREPARING`, `FAILED`, unknown, or malformed entries are preserved for recovery or manual investigation. This also catches staged files left behind by a crash after the success transaction committed, regardless of how old the execution record is.
+
 ### Cross-instance quarantine deletion reconciliation
 
 Every Duno instance runs the quarantine deletion reconciliation scheduler. A candidate is eligible only after its heartbeat is older than the configured deletion timeout plus a five-minute grace period. The scheduler then attempts the execution-specific PostgreSQL **session-level advisory lock** used by the worker. If another instance still owns that lock, the candidate is left untouched.

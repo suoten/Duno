@@ -143,6 +143,16 @@ class BackupQuarantineDeletionExecutionServiceTest {
     }
 
     @Test
+    void stagedExecutionFileNamesAreStrictlyParsedAndOverflowSafe() {
+        assertEquals(42L, BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName("42.pending"));
+        assertNull(BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName("0.pending"));
+        assertNull(BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName("../42.pending"));
+        assertNull(BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName("42.pending.bak"));
+        assertNull(BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName("999999999999999999999999.pending"));
+        assertNull(BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName(null));
+    }
+
+    @Test
     void rejectsNonPositiveOrOverflowingReconciliationTimeout() {
         assertThrows(IllegalStateException.class,
                 () -> BackupQuarantineDeletionExecutionService.staleAfterMillis(Duration.ZERO));
