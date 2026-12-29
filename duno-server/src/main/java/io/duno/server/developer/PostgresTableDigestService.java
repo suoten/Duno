@@ -30,8 +30,8 @@ public class PostgresTableDigestService {
     private int timeoutSeconds = 1800;
 
     public void normalizeSession(Connection connection) throws SQLException {
-        requireStreamingTransaction(connection);
         validateConfiguration();
+        requireStreamingTransaction(connection);
         try (var statement = connection.createStatement()) {
             statement.execute("SET LOCAL TIME ZONE 'UTC'");
             statement.execute("SET LOCAL DateStyle TO 'ISO, YMD'");
@@ -49,8 +49,8 @@ public class PostgresTableDigestService {
     public TableDigest digest(Connection connection, String table) throws SQLException {
         if (table == null || !IDENTIFIER.matcher(table).matches())
             throw new IllegalArgumentException("Invalid Duno table identifier");
-        requireStreamingTransaction(connection);
         validateConfiguration();
+        requireStreamingTransaction(connection);
         List<String> primaryKey = primaryKeyColumns(connection, table);
         String orderBy = primaryKey.isEmpty() ? "to_jsonb(t)::text"
                 : primaryKey.stream().map(column -> "t.\"" + column.replace("\"", "\"\"") + "\"")
