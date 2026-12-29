@@ -146,6 +146,54 @@ jobs:
           test "$heartbeat_guard" = "t"
           test "$review_guard" = "t"
           test "$review_index" -eq 1
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE TEMP TABLE ci_quarantine_delete_guard_probe (
+              id BIGINT PRIMARY KEY, deletion_request_id BIGINT, quarantine_id BIGINT,
+              backup_artifact_id BIGINT, evaluation_id BIGINT, verified_sha256 CHAR(64),
+              verified_size_bytes BIGINT, started_at TIMESTAMPTZ, executed_by BIGINT,
+              status VARCHAR(16), completed_at TIMESTAMPTZ, error_code VARCHAR(64),
+              last_heartbeat_at TIMESTAMPTZ, recovery_assessment VARCHAR(24),
+              recovery_checked_at TIMESTAMPTZ, recovery_observed_sha256 CHAR(64),
+              recovery_observed_size_bytes BIGINT
+          );
+          INSERT INTO ci_quarantine_delete_guard_probe VALUES
+              (1, 2, 3, 4, 5, repeat('a', 64), 10, CURRENT_TIMESTAMP, 6,
+               'PREPARING', NULL, NULL, CURRENT_TIMESTAMP, NULL, NULL, NULL, NULL);
+          CREATE TRIGGER ci_quarantine_delete_guard_probe_trigger
+              BEFORE UPDATE OR DELETE ON ci_quarantine_delete_guard_probe
+              FOR EACH ROW EXECUTE FUNCTION duno_guard_backup_quarantine_deletion_execution();
+          UPDATE ci_quarantine_delete_guard_probe
+             SET last_heartbeat_at = last_heartbeat_at + INTERVAL '1 second' WHERE id = 1;
+          DO $
+          BEGIN
+              BEGIN
+                  UPDATE ci_quarantine_delete_guard_probe
+                     SET executed_by = 99,
+                         last_heartbeat_at = last_heartbeat_at + INTERVAL '1 second'
+                   WHERE id = 1;
+                  RAISE EXCEPTION 'execution identity mutation unexpectedly succeeded';
+              EXCEPTION WHEN check_violation THEN
+                  NULL;
+              END;
+          END $;
+          UPDATE ci_quarantine_delete_guard_probe
+             SET status = 'FAILED', completed_at = CURRENT_TIMESTAMP,
+                 last_heartbeat_at = last_heartbeat_at + INTERVAL '1 second',
+                 error_code = 'FILESYSTEM_DELETE_FAILED',
+                 recovery_assessment = 'PRESENT_MATCH',
+                 recovery_checked_at = CURRENT_TIMESTAMP,
+                 recovery_observed_sha256 = repeat('a', 64),
+                 recovery_observed_size_bytes = 10
+           WHERE id = 1;
+          DO $
+          BEGIN
+              IF NOT EXISTS (SELECT 1 FROM ci_quarantine_delete_guard_probe
+                              WHERE id = 1 AND status = 'FAILED'
+                                AND recovery_assessment = 'PRESENT_MATCH') THEN
+                  RAISE EXCEPTION 'terminal failure evidence transition was not persisted';
+              END IF;
+          END $;
+          SQL
       - name: Exercise PostgreSQL quarantine deletion concurrency primitives
         env:
           PGPASSWORD: duno_ci_only

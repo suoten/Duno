@@ -371,11 +371,11 @@ automatic retry or a success signal: even `PRESENT_MATCH` remains
 proof that deletion completed.
 
 
-### Manual review and retry authorization for interrupted deletion
+### Manual review and retry authorization for failed deletion attempts
 
-Manual review is available at POST /api/v1/developer/backup-artifacts/quarantine-deletion-executions/{executionId}/review with a disposition and a required 1–500 character reason. Review history is available at GET /api/v1/developer/backup-artifacts/quarantine-deletion-reviews.
+Manual review is available for failed executions with captured file evidence at POST /api/v1/developer/backup-artifacts/quarantine-deletion-executions/{executionId}/review with a disposition and a required 1–500 character reason. Review history is available at GET /api/v1/developer/backup-artifacts/quarantine-deletion-reviews. This includes both stale-process interruptions and synchronous filesystem/validation failures.
 
-- RETRY_APPROVED is permitted only for PRESENT_MATCH, when the quarantined file exists and its SHA-256 and size match the immutable execution manifest. The reviewer must differ from the original executor, deletion requester and approver. Only after this independent review can the existing approved deletion request be executed again; the retry still rechecks policy provenance, retention reservation, restore history, file path, digest and size.
+- RETRY_APPROVED is permitted only for PRESENT_MATCH after EXECUTION_INTERRUPTED or FILESYSTEM_DELETE_FAILED, when the quarantined file exists and its SHA-256 and size match the immutable execution manifest. Validation, digest and path-safety failures cannot authorize retry even if a later read sees matching bytes. The reviewer must differ from the original executor, deletion requester and approver. Only after this independent review can the existing approved deletion request be executed again; the retry still rechecks policy provenance, retention reservation, restore history, file path, digest and size.
 - ESCALATED records that the evidence requires out-of-band operator or storage-administrator investigation. It never enables retry.
 
 Each failed interrupted execution accepts one immutable review record. Missing, mismatched, unsafe or unavailable files can only be escalated; they cannot be approved for deletion retry. Review records are append-only and also emit a security audit event.
@@ -383,8 +383,8 @@ Each failed interrupted execution accepts one immutable review record. Missing, 
 
 ### Pending manual deletion review queue
 
-Operators with developer read permission can retrieve the unreviewed interruption
-queue from GET /api/v1/developer/backup-artifacts/quarantine-deletion-reviews/pending.
+Operators with developer read permission can retrieve the unreviewed failed-deletion
+evidence queue from GET /api/v1/developer/backup-artifacts/quarantine-deletion-reviews/pending.
 The optional `assessment` filter accepts only PRESENT_MATCH, PRESENT_MISMATCH,
 MISSING, UNSAFE_PATH, or UNAVAILABLE. Results are ordered oldest evidence first and
 include the expected manifest digest/size, the observed digest/size when safely
@@ -394,8 +394,7 @@ GET /api/v1/developer/backup-artifacts/quarantine-deletion-reviews/pending/summa
 returns pending counts by evidence category. Both endpoints exclude executions that
 already have an immutable human review record.
 
-Only PRESENT_MATCH is marked potentially retry-eligible; this is not permission to
-delete. A separate reviewer must still submit RETRY_APPROVED, and the execution
+Only PRESENT_MATCH paired with EXECUTION_INTERRUPTED or FILESYSTEM_DELETE_FAILED is marked potentially retry-eligible; this is not permission to delete. A separate reviewer must still submit RETRY_APPROVED, and the execution
 path independently rechecks the current request, reservation, policy provenance,
 restore history, path safety, digest, and size. Every other evidence category is
 explicitly non-retryable and receives an investigation-oriented recommendation.
