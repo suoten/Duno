@@ -23,7 +23,6 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.List;
-import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -89,7 +88,7 @@ public class PostgresBackupExecutionService {
             errorLog = Files.createTempFile(root, ".duno-pg-dump-", ".stderr");
             URI database = parseDatabaseUri(databaseUrl);
             updateProgress(executionId, "SNAPSHOTTING");
-            snapshotSession = snapshots.capture();
+            snapshotSession = snapshots.capture(backupApplicationName(executionId));
             var command = new java.util.ArrayList<String>();
             command.add(pgDumpPath);
             command.add("--no-password");
@@ -204,7 +203,7 @@ public class PostgresBackupExecutionService {
      * precedes pg_dump and currently uses a shared application_name.
      */
     public int reconcileAbandonedExecutions() {
-        long staleAfterMillis = timeout.plus(Duration.ofMinutes(5)).toMillis();
+        long staleAfterMillis = staleAfterMillis();
         List<Long> staleIds = jdbc.query("""
             SELECT id
               FROM duno_backup_execution
@@ -236,28 +235,27 @@ public class PostgresBackupExecutionService {
         return recovered;
     }
 
-    private boolean hasActiveBackupConnection(String applicationName) throws java.sql.SQLException {
-        Properties properties = new Properties();
-        properties.setProperty("user", databaseUsername);
-        properties.setProperty("password", databasePassword == null ? "" : databasePassword);
-        properties.setProperty("connectTimeout", "10");
-        properties.setProperty("socketTimeout", "15");
-        properties.setProperty("ApplicationName", "duno-backup-reconciler");
-        try (java.sql.Connection connection = java.sql.DriverManager.getConnection(databaseUrl, properties);
-             java.sql.PreparedStatement statement = connection.prepareStatement("""
-                 SELECT
-                     EXISTS (SELECT 1 FROM pg_stat_activity
-                              WHERE application_name = ? AND datname = current_database())
-                     OR
-                     EXISTS (SELECT 1 FROM pg_stat_activity
-                              WHERE application_name = 'duno-backup-snapshot'
-                                AND datname = current_database())
-                 """)) {
-            statement.setString(1, applicationName);
-            try (java.sql.ResultSet rows = statement.executeQuery()) {
-                if (!rows.next()) throw new java.sql.SQLException("Could not inspect PostgreSQL activity");
-                return rows.getBoolean(1);
-            }
+    private boolean hasActiveBackupConnection(String applicationName) {
+        Boolean active = jdbc.queryForObject("""
+            SELECT
+                EXISTS (SELECT 1 FROM pg_stat_activity
+                         WHERE application_name = ? AND datname = current_database())
+                OR
+                EXISTS (SELECT 1 FROM pg_stat_activity
+                         WHERE application_name = 'duno-backup-snapshot'
+                           AND datname = current_database())
+            """, Boolean.class, applicationName);
+        if (active == null) throw new IllegalStateException("PostgreSQL activity inspection returned no result");
+        return active;
+    }
+
+    private long staleAfterMillis() {
+        if (timeout == null || timeout.isZero() || timeout.isNegative())
+            throw new IllegalStateException("DUNO_BACKUP_EXECUTION_TIMEOUT must be positive for reconciliation");
+        try {
+            return timeout.plus(Duration.ofMinutes(5)).toMillis();
+        } catch (ArithmeticException overflow) {
+            throw new IllegalStateException("DUNO_BACKUP_EXECUTION_TIMEOUT is too large for reconciliation", overflow);
         }
     }
 

@@ -29,7 +29,13 @@ public class PostgresBackupSnapshotService {
     }
 
     public SnapshotSession capture() throws SQLException {
+        return capture("duno-backup-snapshot");
+    }
+
+    public SnapshotSession capture(String applicationName) throws SQLException {
         validateSnapshotMaxIdle();
+        if (applicationName == null || !applicationName.matches("[a-zA-Z0-9_-]{1,63}"))
+            throw new IllegalArgumentException("PostgreSQL snapshot application name is invalid");
         Connection connection = dataSource.getConnection();
         try {
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
@@ -55,7 +61,7 @@ public class PostgresBackupSnapshotService {
             if (migrationVersion == null || migrationVersion.isBlank())
                 throw new SQLException("No successful Flyway migration version is available for backup baseline");
             try (Statement settings = connection.createStatement()) {
-                settings.execute("SET LOCAL application_name = 'duno-backup-snapshot'");
+                settings.execute("SET LOCAL application_name = '" + applicationName + "'");
                 settings.execute("SET LOCAL idle_in_transaction_session_timeout = '"
                         + snapshotMaxIdle.toMillis() + "ms'");
             }

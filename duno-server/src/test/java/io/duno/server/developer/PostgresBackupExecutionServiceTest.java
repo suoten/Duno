@@ -25,6 +25,54 @@ class PostgresBackupExecutionServiceTest {
  PostgresBackupSnapshotService snapshots = mock(PostgresBackupSnapshotService.class);
  PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
  @AfterEach void clearContext() { SecurityContextHolder.clearContext(); }
+
+ @Test void keepsStaleExecutionWhenItsPgDumpOrSnapshotConnectionIsStillActive() {
+  PostgresBackupExecutionService service = serviceForReconciliation();
+  mockStaleExecution(11L);
+  when(jdbc.queryForObject(contains("pg_stat_activity"), eq(Boolean.class), eq("duno-backup-11")))
+    .thenReturn(true);
+  assertEquals(0, service.reconcileAbandonedExecutions());
+  verify(jdbc, never()).update(contains("SET status = 'FAILED'"), anyLong());
+ }
+
+ @Test void reclaimsStaleExecutionOnlyAfterPostgresConfirmsNoMatchingConnection() {
+  PostgresBackupExecutionService service = serviceForReconciliation();
+  mockStaleExecution(11L);
+  when(jdbc.queryForObject(contains("pg_stat_activity"), eq(Boolean.class), eq("duno-backup-11")))
+    .thenReturn(false);
+  when(jdbc.update(contains("SET status = 'FAILED'"), eq(11L))).thenReturn(1);
+  assertEquals(1, service.reconcileAbandonedExecutions());
+  verify(jdbc).update(contains("SET status = 'FAILED'"), eq(11L));
+ }
+
+ @Test void failsClosedAndDoesNotReclaimWhenPostgresActivityCannotBeInspected() {
+  PostgresBackupExecutionService service = serviceForReconciliation();
+  mockStaleExecution(11L);
+  when(jdbc.queryForObject(contains("pg_stat_activity"), eq(Boolean.class), eq("duno-backup-11")))
+    .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("database unavailable"));
+  assertThrows(IllegalStateException.class, service::reconcileAbandonedExecutions);
+  verify(jdbc, never()).update(contains("SET status = 'FAILED'"), anyLong());
+ }
+
+ @Test void rejectsInvalidTimeoutWhenReconcilingStaleExecutions() {
+  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
+    root.toString(), "pg_dump", "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
+    1024, Duration.ZERO);
+  assertThrows(IllegalStateException.class, service::reconcileAbandonedExecutions);
+  verify(jdbc, never()).query(contains("FROM duno_backup_execution"), any(org.springframework.jdbc.core.RowMapper.class), any());
+ }
+
+ private void mockStaleExecution(long id) {
+  doReturn(java.util.List.of(id)).when(jdbc).query(
+    contains("FROM duno_backup_execution"), any(org.springframework.jdbc.core.RowMapper.class), any());
+ }
+
+ private PostgresBackupExecutionService serviceForReconciliation() {
+  return new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
+    root.toString(), "pg_dump", "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
+    1024, Duration.ofMinutes(10));
+ }
+
  @Test void rejectsSnapshotTimeoutThatCannotCoverBackupExecutionBeforeCreatingExecution() throws Exception {
   var snapshotService = new PostgresBackupSnapshotService(mock(javax.sql.DataSource.class),
     mock(PostgresTableDigestService.class));
@@ -47,7 +95,7 @@ class PostgresBackupExecutionServiceTest {
   when(jdbc.queryForObject(contains("INSERT INTO duno_backup_execution"), eq(Long.class), eq(7L))).thenReturn(11L);
   BackupArtifactService.BackupArtifact artifact = new BackupArtifactService.BackupArtifact(
     3, "local://backup.dump", "x", 12, "FULL", "REGISTERED", 7, java.time.Instant.EPOCH, null, null, null, null);
-  when(snapshots.capture()).thenReturn(new PostgresBackupSnapshotService.SnapshotSession(null,
+  when(snapshots.capture(anyString())).thenReturn(new PostgresBackupSnapshotService.SnapshotSession(null,
     "00000003-0000001B-1", java.time.Instant.parse("2026-12-29T00:00:00Z"), """
     {"formatVersion":1,"capturedAt":"2026-12-29T00:00:00Z","migrationVersion":"35","tableRowCounts":{}}
     """));
@@ -57,6 +105,7 @@ class PostgresBackupExecutionServiceTest {
     root.toString(), executable.toString(), "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofSeconds(10));
   var result = service.executeFullBackup();
+  verify(snapshots).capture("duno-backup-11");
   assertEquals(11L, result.executionId());
   assertEquals("SUCCEEDED", result.status());
   verify(artifacts).register(startsWith("local://"), eq("7da5f6510209e68f452c3a50841c854fdc8e2c945287d03fa0fd1e602c35d7d5"),
@@ -85,6 +134,7 @@ class PostgresBackupExecutionServiceTest {
     root.toString(), executable.toString(), "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofSeconds(10));
   assertThrows(IllegalStateException.class, service::executeFullBackup);
+  verify(snapshots).capture("duno-backup-12");
   verify(jdbc).update(contains("SET status = 'FAILED', progress_stage = 'FAILED'"), anyString(), eq(12L));
   verifyNoInteractions(artifacts);
   try (var files = Files.list(root)) { var remaining = files.toList(); assertEquals(1, remaining.size()); assertEquals(executable, remaining.get(0)); }

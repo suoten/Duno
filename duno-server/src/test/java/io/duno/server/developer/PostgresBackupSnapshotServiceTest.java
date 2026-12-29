@@ -33,14 +33,14 @@ class PostgresBackupSnapshotServiceTest {
         PostgresTableDigestService tableDigests = mock(PostgresTableDigestService.class);
         when(tableDigests.digest(eq(connection), anyString())).thenAnswer(call ->
                 new PostgresTableDigestService.TableDigest(4L, "a".repeat(64)));
-        var session = new PostgresBackupSnapshotService(dataSource, tableDigests).capture();
+        var session = new PostgresBackupSnapshotService(dataSource, tableDigests).capture("duno-backup-42");
         assertEquals("00000003-0000001B-1", session.snapshotId());
         assertEquals(Instant.parse("2026-12-29T00:00:00Z"), session.capturedAt());
         assertTrue(session.age().toMillis() >= 0);
         assertTrue(session.manifestJson().contains("\"formatVersion\":2"));
         assertTrue(session.manifestJson().contains("\"migrationVersion\":\"35\""));
         assertTrue(session.manifestJson().contains("\"tableRowSha256\""));
-        verify(statement).execute("SET LOCAL application_name = 'duno-backup-snapshot'");
+        verify(statement).execute("SET LOCAL application_name = 'duno-backup-42'");
         verify(statement).execute(contains("idle_in_transaction_session_timeout"));
         verify(tableDigests).normalizeSession(connection);
         verify(tableDigests, times(PostgresRestoreValidationService.REQUIRED_TABLES.size()))
@@ -56,6 +56,14 @@ class PostgresBackupSnapshotServiceTest {
         verify(connection).rollback();
         verify(connection).close();
         verify(statement).executeQuery(contains("pg_export_snapshot"));
+    }
+
+    @Test
+    void rejectsUnsafeApplicationNamesBeforeOpeningDatabaseConnection() throws Exception {
+        DataSource dataSource = mock(DataSource.class);
+        var service = new PostgresBackupSnapshotService(dataSource, mock(PostgresTableDigestService.class));
+        assertThrows(IllegalArgumentException.class, () -> service.capture("duno-backup-1'; DROP DATABASE duno"));
+        verifyNoInteractions(dataSource);
     }
 
     @Test
