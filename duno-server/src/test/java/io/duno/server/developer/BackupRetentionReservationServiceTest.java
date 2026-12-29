@@ -28,20 +28,20 @@ class BackupRetentionReservationServiceTest {
     void requiresManagePermissionBeforeReadingPolicyOrArtifact() {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
-        assertThrows(IdentityAccessDeniedException.class, () -> service().reserve(1));
+        assertThrows(IdentityAccessDeniedException.class, () -> service().reserve(1, 1));
         verifyNoInteractions(jdbc);
     }
 
     @Test
     void rejectsInvalidArtifactIdBeforeDatabaseAccess() {
-        assertThrows(IllegalArgumentException.class, () -> service().reserve(0));
+        assertThrows(IllegalArgumentException.class, () -> service().reserve(0, 1));
         verifyNoInteractions(jdbc);
     }
 
     @Test
     void refusesToReserveWhenStorageRootIsNotConfigured() {
         var unconfigured = new BackupRetentionReservationService(jdbc, authorization, "");
-        assertThrows(IllegalStateException.class, () -> unconfigured.reserve(1));
+        assertThrows(IllegalStateException.class, () -> unconfigured.reserve(1, 1));
         verifyNoInteractions(jdbc);
     }
 
@@ -70,6 +70,8 @@ class BackupRetentionReservationServiceTest {
                 eq(Long.class), eq("operator"))).thenReturn(42L);
         when(jdbc.queryForObject(contains("SELECT backup_kind FROM duno_backup_artifact"),
                 eq(String.class), eq(9L))).thenReturn("FULL");
+        when(jdbc.queryForObject(contains("FROM duno_backup_retention_evaluation"), eq(Long.class),
+                eq(6L), eq(9L))).thenReturn(7L);
         when(jdbc.queryForObject(eq("SELECT MAX(version) FROM duno_backup_retention_policy_version"),
                 eq(Long.class))).thenReturn(7L);
         when(jdbc.queryForObject(contains("FROM duno_backup_retention_policy_rule"), any(RowMapper.class),
@@ -79,7 +81,7 @@ class BackupRetentionReservationServiceTest {
                 .thenReturn(new BackupRetentionReservationService.Artifact(
                         "local://backup.dump", "a".repeat(64), 10));
         try {
-            assertThrows(IllegalStateException.class, () -> service().reserve(9));
+            assertThrows(IllegalStateException.class, () -> service().reserve(9, 6));
             verify(jdbc).queryForObject(contains("FROM duno_backup_artifact a"), any(RowMapper.class),
                     eq(9L), eq(45), eq(4));
             verify(jdbc, never()).queryForObject(contains("INSERT INTO duno_backup_retention_reservation"),
@@ -101,11 +103,49 @@ class BackupRetentionReservationServiceTest {
         when(jdbc.queryForObject(eq("SELECT MAX(version) FROM duno_backup_retention_policy_version"),
                 eq(Long.class))).thenReturn(null);
         try {
-            assertThrows(IllegalStateException.class, () -> service().reserve(9));
+            assertThrows(IllegalStateException.class, () -> service().reserve(9, 6));
             verify(jdbc, never()).queryForObject(contains("INSERT INTO duno_backup_retention_reservation"),
                     any(RowMapper.class), any(), any(), any(), any(), any());
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
     }
+    @Test
+    void refusesCandidatesNotPresentInASuccessfulEvaluation() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        "operator", "secret", java.util.List.of()));
+        when(jdbc.queryForObject(eq("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'"),
+                eq(Long.class), eq("operator"))).thenReturn(42L);
+        when(jdbc.queryForObject(contains("FROM duno_backup_retention_evaluation"), eq(Long.class),
+                eq(6L), eq(9L))).thenThrow(new org.springframework.dao.EmptyResultDataAccessException(1));
+        try {
+            assertThrows(IllegalStateException.class, () -> service().reserve(9, 6));
+            verify(jdbc, never()).queryForObject(eq("SELECT MAX(version) FROM duno_backup_retention_policy_version"),
+                    eq(Long.class));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void refusesReservationsWhenEvaluationPolicyIsStale() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        "operator", "secret", java.util.List.of()));
+        when(jdbc.queryForObject(eq("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'"),
+                eq(Long.class), eq("operator"))).thenReturn(42L);
+        when(jdbc.queryForObject(contains("FROM duno_backup_retention_evaluation"), eq(Long.class),
+                eq(6L), eq(9L))).thenReturn(6L);
+        when(jdbc.queryForObject(eq("SELECT MAX(version) FROM duno_backup_retention_policy_version"),
+                eq(Long.class))).thenReturn(7L);
+        try {
+            assertThrows(IllegalStateException.class, () -> service().reserve(9, 6));
+            verify(jdbc, never()).queryForObject(contains("FROM duno_backup_retention_policy_rule"),
+                    any(RowMapper.class), any(), any());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
 }
+

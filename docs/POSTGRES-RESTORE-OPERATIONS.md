@@ -296,3 +296,23 @@ Existing reservations created before version binding remain readable and
 releasable with a null policy version. Their original recorded values are not
 rewritten or falsely attributed to a newer policy. The retention-reservation
 endpoint no longer accepts minimum-age or keep-count overrides.
+
+
+## Evaluation-bound retention reservations
+
+A new retention reservation must originate from a successful evaluation and
+from that run's file-verified eligible candidate snapshot. Operators create it
+with
+`POST /api/v1/developer/backup-artifacts/retention-evaluations/{evaluationId}/candidates/{artifactId}/reservation`.
+The service locks the evaluation row, confirms the candidate is in its
+successful snapshot, and requires the evaluation's policy version to remain
+the active version. A stale evaluation must be rerun before an operator can
+reserve a candidate.
+
+The reservation stores both `evaluation_id` and `policy_version`; the audit
+event includes the evaluation ID as well. PostgreSQL independently checks the
+evaluation status, candidate membership, active policy version, and matching
+per-kind rule during insertion. This prevents direct SQL inserts or stale
+clients from manufacturing an evaluation-to-reservation link. Existing
+reservations remain queryable with null evaluation IDs and retain their
+historical policy provenance.

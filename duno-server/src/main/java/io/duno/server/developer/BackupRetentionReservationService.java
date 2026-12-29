@@ -34,9 +34,10 @@ public class BackupRetentionReservationService {
     }
 
     @Transactional
-    public Reservation reserve(long artifactId) {
+    public Reservation reserve(long artifactId, long evaluationId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (artifactId < 1) throw new IllegalArgumentException("备份记录 ID 无效");
+        if (evaluationId < 1) throw new IllegalArgumentException("保留策略评估 ID 无效");
         if (storageRoot == null || storageRoot.isBlank()) {
             throw new IllegalStateException("尚未配置 DUNO_BACKUP_LOCAL_STORAGE_ROOT");
         }
@@ -50,9 +51,23 @@ public class BackupRetentionReservationService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("备份记录不存在");
         }
+        Long evaluationPolicyVersion;
+        try {
+            evaluationPolicyVersion = jdbc.queryForObject("""
+                SELECT policy_version FROM duno_backup_retention_evaluation
+                 WHERE id = ? AND status = 'SUCCEEDED'
+                   AND candidate_snapshot @> to_jsonb(?::bigint)
+                 FOR SHARE
+                """, Long.class, evaluationId, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalStateException("评估不存在、未成功，或该备份不在本次文件校验合格候选清单中");
+        }
         Long policyVersion = jdbc.queryForObject(
                 "SELECT MAX(version) FROM duno_backup_retention_policy_version", Long.class);
         if (policyVersion == null) throw new IllegalStateException("备份保留策略尚未初始化");
+        if (!policyVersion.equals(evaluationPolicyVersion)) {
+            throw new IllegalStateException("评估使用的策略版本已过期，请重新运行保留策略评估");
+        }
         PolicyRule policy;
         try {
             policy = jdbc.queryForObject("""
@@ -92,12 +107,13 @@ public class BackupRetentionReservationService {
         verifyCurrentFile(artifact);
         Reservation saved = jdbc.queryForObject("""
             INSERT INTO duno_backup_retention_reservation
-                (backup_artifact_id, status, reserved_by, minimum_age_days, retain_latest_per_kind, policy_source, policy_version)
-            VALUES (?, 'RESERVED', ?, ?, ?, 'VERSIONED', ?)
+                (backup_artifact_id, status, reserved_by, minimum_age_days, retain_latest_per_kind, policy_source, policy_version, evaluation_id)
+            VALUES (?, 'RESERVED', ?, ?, ?, 'VERSIONED', ?, ?)
             RETURNING id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
-                      minimum_age_days, retain_latest_per_kind, policy_source, policy_version
-            """, RESERVATION_MAPPER, artifactId, actor, minimumAgeDays, retainLatestPerKind, policyVersion);
-        audit(actor, artifactId, saved.id(), "BACKUP_RETENTION_RESERVED", minimumAgeDays, retainLatestPerKind, "VERSIONED", policyVersion);
+                      minimum_age_days, retain_latest_per_kind, policy_source, policy_version, evaluation_id
+            """, RESERVATION_MAPPER, artifactId, actor, minimumAgeDays, retainLatestPerKind, policyVersion, evaluationId);
+        audit(actor, artifactId, saved.id(), "BACKUP_RETENTION_RESERVED", minimumAgeDays, retainLatestPerKind,
+                "VERSIONED", policyVersion, evaluationId);
         return saved;
     }
 
@@ -110,7 +126,7 @@ public class BackupRetentionReservationService {
         try {
             current = jdbc.queryForObject("""
                 SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
-                       minimum_age_days, retain_latest_per_kind, policy_source, policy_version
+                       minimum_age_days, retain_latest_per_kind, policy_source, policy_version, evaluation_id
                   FROM duno_backup_retention_reservation WHERE id = ? FOR UPDATE
                 """, RESERVATION_MAPPER, reservationId);
         } catch (EmptyResultDataAccessException missing) {
@@ -134,10 +150,11 @@ public class BackupRetentionReservationService {
             """, actor, reservationId);
         if (updated != 1) throw new IllegalStateException("清理预留状态已发生变化，请重新读取");
         audit(actor, current.artifactId(), reservationId, "BACKUP_RETENTION_RESERVATION_RELEASED",
-                current.minimumAgeDays(), current.retainLatestPerKind(), current.policySource(), current.policyVersion());
+                current.minimumAgeDays(), current.retainLatestPerKind(), current.policySource(), current.policyVersion(),
+                current.evaluationId());
         return jdbc.queryForObject("""
             SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
-                       minimum_age_days, retain_latest_per_kind, policy_source, policy_version
+                       minimum_age_days, retain_latest_per_kind, policy_source, policy_version, evaluation_id
               FROM duno_backup_retention_reservation WHERE id = ?
             """, RESERVATION_MAPPER, reservationId);
     }
@@ -148,7 +165,7 @@ public class BackupRetentionReservationService {
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
             SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
-                       minimum_age_days, retain_latest_per_kind, policy_source, policy_version
+                       minimum_age_days, retain_latest_per_kind, policy_source, policy_version, evaluation_id
               FROM duno_backup_retention_reservation ORDER BY id DESC LIMIT ?
             """, RESERVATION_MAPPER, limit);
     }
@@ -190,14 +207,15 @@ public class BackupRetentionReservationService {
 
     private void audit(long actor, long artifactId, long reservationId, String event,
                         Integer minimumAgeDaysForAudit, Integer retainLatestPerKindForAudit, String policySourceForAudit,
-                        Long policyVersionForAudit) {
+                        Long policyVersionForAudit, Long evaluationIdForAudit) {
         jdbc.update("""
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES (?, ?, ?, jsonb_build_object('backupArtifactId', ?, 'reservationId', ?,
                 'minimumAgeDays', ?, 'retainLatestPerKind', ?, 'policySource', ?, 'policyVersion', ?,
-                'verificationMode', 'PLATFORM_FILE_READ'))
+                'evaluationId', ?, 'verificationMode', 'PLATFORM_FILE_READ'))
             """, event, actor, actor, artifactId, reservationId,
-                minimumAgeDaysForAudit, retainLatestPerKindForAudit, policySourceForAudit, policyVersionForAudit);
+                minimumAgeDaysForAudit, retainLatestPerKindForAudit, policySourceForAudit, policyVersionForAudit,
+                evaluationIdForAudit);
     }
 
     private static final RowMapper<Reservation> RESERVATION_MAPPER = (rs, rowNum) -> {
@@ -213,12 +231,14 @@ public class BackupRetentionReservationService {
                 rs.getTimestamp("reserved_at").toInstant(), releaser,
                 releasedAt == null ? null : releasedAt.toInstant(),
                 recorded ? rs.getInt("minimum_age_days") : null,
-                recorded ? rs.getInt("retain_latest_per_kind") : null, policySource, policyVersion);
+                recorded ? rs.getInt("retain_latest_per_kind") : null, policySource, policyVersion,
+                rs.getObject("evaluation_id") == null ? null : rs.getLong("evaluation_id"));
     };
 
     record Artifact(String storageReference, String sha256, long sizeBytes) { }
     record PolicyRule(int minimumAgeDays, int retainLatestPerKind) { }
     public record Reservation(long id, long artifactId, String status, long reservedBy,
                               Instant reservedAt, Long releasedBy, Instant releasedAt,
-                              Integer minimumAgeDays, Integer retainLatestPerKind, String policySource, Long policyVersion) { }
+                              Integer minimumAgeDays, Integer retainLatestPerKind, String policySource, Long policyVersion,
+                              Long evaluationId) { }
 }

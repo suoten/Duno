@@ -141,10 +141,10 @@ public class BackupArtifactController {
         return ApiResponse.ok(retention.preview(minimumAgeDays, retainLatestPerKind, limit), traceId(request));
     }
 
-    @PostMapping("/{artifactId}/retention-reservation")
-    public ApiResponse<BackupRetentionReservationService.Reservation> reserveForRetention(
-            @PathVariable long artifactId, HttpServletRequest request) {
-        return ApiResponse.ok(retentionReservations.reserve(artifactId), traceId(request));
+    @PostMapping("/retention-evaluations/{evaluationId}/candidates/{artifactId}/reservation")
+    public ApiResponse<BackupRetentionReservationService.Reservation> reserveEvaluatedCandidate(
+            @PathVariable long evaluationId, @PathVariable long artifactId, HttpServletRequest request) {
+        return ApiResponse.ok(retentionReservations.reserve(artifactId, evaluationId), traceId(request));
     }
 
     @GetMapping("/retention-reservations")
