@@ -53,7 +53,7 @@ public class BackupQuarantineDeletionReviewService {
         ReviewTarget target;
         try {
             target = jdbc.queryForObject("""
-                SELECT e.id, e.quarantine_id, e.executed_by, e.recovery_assessment,
+                SELECT e.id, e.deletion_request_id, e.quarantine_id, e.executed_by, e.recovery_assessment,
                        r.requested_by, r.approved_by, e.error_code, e.status,
                        q.quarantine_relative_path, e.verified_sha256, e.verified_size_bytes,
                        e.recovery_observed_sha256, e.recovery_observed_size_bytes
@@ -61,7 +61,7 @@ public class BackupQuarantineDeletionReviewService {
                   JOIN duno_backup_quarantine_deletion_request r ON r.id = e.deletion_request_id
                   JOIN duno_backup_quarantine q ON q.id = e.quarantine_id
                  WHERE e.id = ?
-                """, (rs, row) -> new ReviewTarget(rs.getLong("id"), rs.getLong("quarantine_id"),
+                """, (rs, row) -> new ReviewTarget(rs.getLong("id"), rs.getLong("deletion_request_id"), rs.getLong("quarantine_id"),
                     rs.getLong("executed_by"), rs.getString("recovery_assessment"),
                     rs.getLong("requested_by"), rs.getLong("approved_by"),
                     rs.getString("error_code"), rs.getString("status"),
@@ -106,12 +106,32 @@ public class BackupQuarantineDeletionReviewService {
                 VALUES (?, ?, ?, ?, ?)
                 RETURNING id, deletion_execution_id, quarantine_id, disposition, reason, reviewed_by, reviewed_at
                 """, MAPPER, executionId, target.quarantineId(), decision, note, actor);
+            if (restoresQuarantineAfterReview(decision)) {
+                int quarantine = jdbc.update("""
+                    UPDATE duno_backup_quarantine
+                       SET status = 'QUARANTINED', integrity_status = 'MATCH',
+                           last_integrity_check_at = CURRENT_TIMESTAMP, last_error = NULL
+                     WHERE id = ? AND status = 'DELETE_FAILED'
+                    """, target.quarantineId());
+                if (quarantine != 1) {
+                    throw new IllegalStateException("隔离状态无法安全恢复；事务已回滚，请重新核查");
+                }
+                int request = jdbc.update("""
+                    UPDATE duno_backup_quarantine_deletion_request
+                       SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = CURRENT_TIMESTAMP
+                     WHERE id = ? AND status = 'APPROVED'
+                    """, actor, target.deletionRequestId());
+                if (request != 1) {
+                    throw new IllegalStateException("删除申请无法安全撤销；事务已回滚，请重新核查");
+                }
+            }
             jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('BACKUP_QUARANTINE_DELETION_MANUALLY_REVIEWED', ?, ?, jsonb_build_object(
-                    'deletionExecutionId', ?, 'quarantineId', ?, 'disposition', ?,
+                    'deletionExecutionId', ?, 'deletionRequestId', ?, 'quarantineId', ?, 'disposition', ?,
                     'recoveryAssessment', ?, 'reason', ?))
-                """, actor, actor, executionId, target.quarantineId(), decision, target.assessment(), note);
+                """, actor, actor, executionId, target.deletionRequestId(), target.quarantineId(),
+                    decision, target.assessment(), note);
             return saved;
         } catch (DuplicateKeyException duplicate) {
             throw new IllegalStateException("该删除执行记录已经完成过人工核查，核查记录不可覆盖", duplicate);
@@ -272,7 +292,7 @@ public class BackupQuarantineDeletionReviewService {
             rs.getString("disposition"), rs.getString("reason"), rs.getLong("reviewed_by"),
             rs.getTimestamp("reviewed_at").toInstant());
 
-    private record ReviewTarget(long id, long quarantineId, long executedBy, String assessment,
+    private record ReviewTarget(long id, long deletionRequestId, long quarantineId, long executedBy, String assessment,
             long requestedBy, long approvedBy, String errorCode, String status, String relativePath,
             String expectedSha256, long expectedSizeBytes, String observedSha256, Long observedSizeBytes) { }
 
