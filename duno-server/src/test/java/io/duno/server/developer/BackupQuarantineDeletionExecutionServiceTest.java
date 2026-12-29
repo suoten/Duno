@@ -160,4 +160,28 @@ class BackupQuarantineDeletionExecutionServiceTest {
                 () -> BackupQuarantineDeletionExecutionService.staleAfterMillis(Duration.ofSeconds(Long.MAX_VALUE)));
     }
 
+    @Test
+    void interruptedReconciliationAppendsSystemAuditWithImmutableRecoveryEvidence() {
+        doReturn(1).when(jdbc).update(anyString(), any(Object[].class));
+
+        service().appendInterruptedAudit(91L);
+
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), any(Object[].class));
+        assertTrue(sql.getValue().contains("BACKUP_QUARANTINE_FILE_DELETE_INTERRUPTED"));
+        assertTrue(sql.getValue().contains("actor_user_id, subject_user_id"));
+        assertTrue(sql.getValue().contains("'expectedSha256'"));
+        assertTrue(sql.getValue().contains("'observedSha256'"));
+        assertTrue(sql.getValue().contains("e.status = 'FAILED'"));
+        assertTrue(sql.getValue().contains("e.error_code = 'EXECUTION_INTERRUPTED'"));
+        assertTrue(sql.getValue().contains("e.recovery_checked_at IS NOT NULL"));
+    }
+
+    @Test
+    void interruptedReconciliationRollsBackWhenSystemAuditCannotBeAppended() {
+        doReturn(0).when(jdbc).update(anyString(), any(Object[].class));
+
+        assertThrows(IllegalStateException.class, () -> service().appendInterruptedAudit(92L));
+    }
+
 }

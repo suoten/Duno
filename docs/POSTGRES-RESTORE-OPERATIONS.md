@@ -547,6 +547,8 @@ This is a real cross-JVM PostgreSQL/filesystem crash-boundary test. It deliberat
 
 The committed-file cleanup is intentionally idempotent across scheduler instances. Each cleaner checks the durable execution status before unlinking, then uses `Files.deleteIfExists`; when two independent cleaner instances observe the same committed file concurrently, at most one reports a deletion and the other records that the file is already absent. This protects the filesystem cleanup step from duplicate scheduler work. It does not replace the execution session advisory lock used to protect the actual deletion workflow.
 
+Abandoned executions recovered by the scheduler also append `BACKUP_QUARANTINE_FILE_DELETE_INTERRUPTED` to the hash-chained security event log in the same transaction as the FAILED execution and `DELETE_FAILED` quarantine transition. These are system-originated events, so actor and subject IDs remain NULL rather than attributing recovery to a human. The event records the request/execution/quarantine/artifact/evaluation references and expected versus observed digest/size evidence. If the audit append fails, the state-recovery transaction rolls back and remains eligible for a later retry.
+
 ### Quarantine deletion reconciliation observability
 
 Each scheduler cycle emits a structured summary when there is work or an unresolved execution. The fields are:

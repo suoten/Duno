@@ -249,6 +249,7 @@ public class BackupQuarantineDeletionExecutionService {
                             if (quarantine != 1) {
                                 throw new IllegalStateException("孤立删除执行记录与隔离状态不一致；事务已回滚");
                             }
+                            appendInterruptedAudit(executionId);
                             return true;
                         });
                         return Boolean.TRUE.equals(result);
@@ -278,6 +279,31 @@ public class BackupQuarantineDeletionExecutionService {
                         ? null : rs.getTimestamp("oldest_heartbeat").toInstant()));
         return new ReconciliationReport(staleIds.size(), recovered, skipped, failures,
                 cleanup, pending.pendingCount(), pending.oldestHeartbeat());
+    }
+
+    void appendInterruptedAudit(long executionId) {
+        int inserted = jdbc.update("""
+            INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+            SELECT 'BACKUP_QUARANTINE_FILE_DELETE_INTERRUPTED', NULL, NULL, jsonb_build_object(
+                'deletionRequestId', e.deletion_request_id,
+                'deletionExecutionId', e.id,
+                'quarantineId', e.quarantine_id,
+                'backupArtifactId', e.backup_artifact_id,
+                'evaluationId', e.evaluation_id,
+                'reason', e.error_code,
+                'recoveryAssessment', e.recovery_assessment,
+                'expectedSha256', e.verified_sha256,
+                'expectedSizeBytes', e.verified_size_bytes,
+                'observedSha256', e.recovery_observed_sha256,
+                'observedSizeBytes', e.recovery_observed_size_bytes)
+              FROM duno_backup_quarantine_deletion_execution e
+             WHERE e.id = ? AND e.status = 'FAILED'
+               AND e.error_code = 'EXECUTION_INTERRUPTED'
+               AND e.recovery_checked_at IS NOT NULL
+            """, executionId);
+        if (inserted != 1) {
+            throw new IllegalStateException("中断删除安全审计写入失败；恢复事务已回滚");
+        }
     }
 
     private RecoveryEvidence inspectInterruptedFile(long executionId) {
