@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.FileStoreAttributeView;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 
@@ -42,6 +42,10 @@ public class BackupStorageCapacityService {
     @Transactional(readOnly = true)
     public StorageCapacity inspect() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        return measure();
+    }
+
+    public StorageCapacity measure() {
         if (minimumFreeBytes < 0 || lowSpaceThresholdPercent < 1 || lowSpaceThresholdPercent > 99) {
             throw new IllegalStateException("DUNO_BACKUP_STORAGE capacity threshold configuration is invalid");
         }
@@ -90,6 +94,48 @@ public class BackupStorageCapacityService {
         }
     }
 
+    @Transactional
+    public StorageCapacity recordSample() {
+        StorageCapacity capacity = measure();
+        jdbc.update("""
+            INSERT INTO duno_backup_storage_capacity_sample
+                (status, filesystem_total_bytes, filesystem_usable_bytes, filesystem_used_bytes,
+                 filesystem_free_percent, registered_local_artifacts, registered_local_bytes,
+                 attested_local_artifacts, attested_local_bytes, measured_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, capacity.status(), capacity.filesystemTotalBytes(), capacity.filesystemUsableBytes(),
+                capacity.filesystemUsedBytes(), capacity.filesystemFreePercent(),
+                capacity.registeredLocalArtifacts(), capacity.registeredLocalBytes(),
+                capacity.attestedLocalArtifacts(), capacity.attestedLocalBytes(),
+                Timestamp.from(capacity.measuredAt()));
+        jdbc.update("""
+            DELETE FROM duno_backup_storage_capacity_sample
+             WHERE measured_at < CURRENT_TIMESTAMP - INTERVAL '90 days'
+            """);
+        return capacity;
+    }
+
+    @Transactional(readOnly = true)
+    public List<CapacitySample> history(int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (limit < 1 || limit > 1000) {
+            throw new IllegalArgumentException("limit 必须在1到1000之间");
+        }
+        return jdbc.query("""
+            SELECT id, status, filesystem_total_bytes, filesystem_usable_bytes,
+                   filesystem_used_bytes, filesystem_free_percent,
+                   registered_local_artifacts, registered_local_bytes,
+                   attested_local_artifacts, attested_local_bytes, measured_at
+              FROM duno_backup_storage_capacity_sample
+             ORDER BY measured_at DESC, id DESC LIMIT ?
+            """, (rs, rowNum) -> new CapacitySample(rs.getLong("id"), rs.getString("status"),
+                rs.getLong("filesystem_total_bytes"), rs.getLong("filesystem_usable_bytes"),
+                rs.getLong("filesystem_used_bytes"), rs.getInt("filesystem_free_percent"),
+                rs.getLong("registered_local_artifacts"), rs.getLong("registered_local_bytes"),
+                rs.getLong("attested_local_artifacts"), rs.getLong("attested_local_bytes"),
+                rs.getTimestamp("measured_at").toInstant()), limit);
+    }
+
     private StorageCapacity unavailable(String status, long registeredCount, long registeredBytes,
             long attestedCount, long attestedBytes, List<ArtifactStatusUsage> usage, String note) {
         return new StorageCapacity(storageRoot != null && !storageRoot.isBlank(), status,
@@ -99,6 +145,11 @@ public class BackupStorageCapacityService {
     }
 
     public record ArtifactStatusUsage(String status, long artifactCount, long totalSizeBytes) { }
+
+    public record CapacitySample(long id, String status, long filesystemTotalBytes,
+            long filesystemUsableBytes, long filesystemUsedBytes, int filesystemFreePercent,
+            long registeredLocalArtifacts, long registeredLocalBytes,
+            long attestedLocalArtifacts, long attestedLocalBytes, Instant measuredAt) { }
 
     public record StorageCapacity(boolean configured, String status,
             long filesystemTotalBytes, long filesystemUsableBytes, long filesystemUsedBytes,

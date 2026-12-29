@@ -86,6 +86,12 @@ public class BackupArtifactController {
         return ApiResponse.ok(storageCapacity.inspect(), traceId(request));
     }
 
+    @GetMapping("/storage-capacity/history")
+    public ApiResponse<List<BackupStorageCapacityService.CapacitySample>> storageCapacityHistory(
+            @RequestParam(defaultValue = "96") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(storageCapacity.history(limit), traceId(request));
+    }
+
     @GetMapping("/retention-plan")
     public ApiResponse<BackupRetentionService.RetentionPlan> retentionPlan(
             @RequestParam(defaultValue = "30") @Min(1) int minimumAgeDays,

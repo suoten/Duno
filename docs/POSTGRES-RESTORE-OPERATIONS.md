@@ -203,3 +203,17 @@ free-space threshold is reached, and `HEALTHY` otherwise. Defaults are
 `DUNO_BACKUP_STORAGE_LOW_SPACE_THRESHOLD_PERCENT=15` and
 `DUNO_BACKUP_STORAGE_MINIMUM_FREE_BYTES=0`. Invalid threshold configuration fails
 closed. The endpoint is observational only and never triggers cleanup or deletion.
+
+
+### Storage capacity history
+
+Duno samples storage capacity and registered-manifest counters every 15 minutes by
+default, beginning 60 seconds after startup. Samples are available from
+`GET /api/v1/developer/backup-artifacts/storage-capacity/history?limit=96`.
+The history endpoint is read-only and requires developer read permission.
+
+Only aggregate counters are persisted; no storage paths or backup file contents are
+stored. Samples older than 90 days are pruned during a successful sampling cycle.
+Configure the schedule with `DUNO_BACKUP_STORAGE_SAMPLE_INTERVAL_MS` and
+`DUNO_BACKUP_STORAGE_SAMPLE_INITIAL_DELAY_MS`. If a sample fails, the scheduler logs
+the failure and retries on its next cycle; it does not alter backups.
