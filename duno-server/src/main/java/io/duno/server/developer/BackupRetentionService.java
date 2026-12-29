@@ -34,7 +34,7 @@ public class BackupRetentionService {
     @Transactional(readOnly = true)
     public RetentionPlan preview(int minimumAgeDays, int retainLatestPerKind, int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
-        return previewInternal(minimumAgeDays, retainLatestPerKind, limit);
+        return previewInternal(minimumAgeDays, retainLatestPerKind, limit, null);
     }
 
     @Transactional(readOnly = true)
@@ -42,7 +42,15 @@ public class BackupRetentionService {
         return previewInternal(minimumAgeDays, retainLatestPerKind, limit);
     }
 
-    private RetentionPlan previewInternal(int minimumAgeDays, int retainLatestPerKind, int limit) {
+    @Transactional(readOnly = true)
+    public RetentionPlan previewForSystem(String backupKind, int minimumAgeDays, int retainLatestPerKind, int limit) {
+        if (backupKind == null || !List.of("FULL", "INCREMENTAL", "SNAPSHOT").contains(backupKind)) {
+            throw new IllegalArgumentException("backupKind 无效");
+        }
+        return previewInternal(minimumAgeDays, retainLatestPerKind, limit, backupKind);
+    }
+
+    private RetentionPlan previewInternal(int minimumAgeDays, int retainLatestPerKind, int limit, String backupKind) {
         if (minimumAgeDays < 1 || minimumAgeDays > 3650) {
             throw new IllegalArgumentException("minimumAgeDays 必须在1到3650之间");
         }
@@ -75,7 +83,7 @@ public class BackupRetentionService {
                                 WHERE q.backup_artifact_id = a.id
                                   AND q.status IN ('PENDING','QUARANTINED','RESTORING','DELETING','DELETE_FAILED'))
                            AS active_quarantine
-                  FROM duno_backup_artifact a
+                  FROM duno_backup_artifact a WHERE (? IS NULL OR a.backup_kind = ?)
             ), classified AS (
                 SELECT *,
                        CASE
@@ -108,7 +116,7 @@ public class BackupRetentionService {
                 rs.getString("latest_verification_status"), rs.getString("latest_archive_status"),
                 rs.getLong("restore_execution_count"), rs.getString("retention_reason"),
                 "ELIGIBLE_PREVIEW_ONLY".equals(rs.getString("retention_reason"))
-            ), retainLatestPerKind, minimumAgeDays, limit);
+            ), backupKind, backupKind, retainLatestPerKind, minimumAgeDays, limit);
 
         candidates = candidates.stream().map(this::revalidateCandidateFile).toList();
 
@@ -126,7 +134,7 @@ public class BackupRetentionService {
                        EXISTS (SELECT 1 FROM duno_backup_quarantine q
                                 WHERE q.backup_artifact_id = a.id
                                   AND q.status IN ('PENDING','QUARANTINED','RESTORING','DELETING','DELETE_FAILED')) AS active_quarantine
-                  FROM duno_backup_artifact a
+                  FROM duno_backup_artifact a WHERE (? IS NULL OR a.backup_kind = ?)
             ), classified AS (
                 SELECT *, CASE
                     WHEN retention_rank <= ? THEN 'KEEP_LATEST'
@@ -146,10 +154,10 @@ public class BackupRetentionService {
               FROM classified GROUP BY retention_reason ORDER BY retention_reason
             """, (rs, rowNum) -> new RetentionReasonCount(
                 rs.getString("retention_reason"), rs.getLong("artifact_count"),
-                rs.getLong("total_size_bytes")), retainLatestPerKind, minimumAgeDays);
+                rs.getLong("total_size_bytes")), backupKind, backupKind, retainLatestPerKind, minimumAgeDays);
 
         Long totalArtifacts = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM duno_backup_artifact", Long.class);
+                "SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)", Long.class, backupKind, backupKind);
         long eligible = candidates.stream().filter(RetentionCandidate::eligible).count();
         long databaseEligible = reasonBreakdown.stream()
                 .filter(item -> "ELIGIBLE_PREVIEW_ONLY".equals(item.reason()))
