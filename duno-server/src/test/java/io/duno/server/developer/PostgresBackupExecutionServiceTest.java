@@ -125,7 +125,7 @@ class PostgresBackupExecutionServiceTest {
   SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("operator", "n/a", java.util.List.of()));
   when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator"))).thenReturn(7L);
   when(jdbc.queryForObject(contains("INSERT INTO duno_backup_execution"), eq(Long.class), eq(7L))).thenReturn(12L);
-  when(snapshots.capture()).thenReturn(new PostgresBackupSnapshotService.SnapshotSession(null,
+  when(snapshots.capture(anyString())).thenReturn(new PostgresBackupSnapshotService.SnapshotSession(null,
     "00000003-0000001B-1", java.time.Instant.parse("2026-12-29T00:00:00Z"), """
     {"formatVersion":1,"capturedAt":"2026-12-29T00:00:00Z","migrationVersion":"35","tableRowCounts":{}}
     """));
