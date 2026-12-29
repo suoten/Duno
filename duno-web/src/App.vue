@@ -35,6 +35,7 @@ const sections = [
   { id: 'identity', label: '身份与组织', icon: '◎' },
   { id: 'security', label: '安全策略', icon: '◇' },
   { id: 'developer', label: '开发工具', icon: '▦' },
+  { id: 'backups', label: '备份与恢复', icon: '▤' },
   { id: 'audit', label: '审计中心', icon: '≋' },
 ]
 const title = computed(() => sections.find((item) => item.id === activeSection.value)?.label ?? '总览')
@@ -1475,6 +1476,119 @@ async function loadAuditEvents(resetPage = false) {
     auditLoading.value = false
   }
 }
+
+type BackupArtifact = { id: number; storageReference: string; sha256: string; sizeBytes: number; backupKind: string; status: string; createdBy: number; createdAt: string; attestedBy: number | null; attestedAt: string | null }
+type BackupExecution = { executionId: number; status: string; backupArtifactId: number | null; startedBy: number; startedAt: string; completedAt: string | null; detail: string | null; progressStage: string; lastHeartbeatAt: string | null; durationMs: number | null; heartbeatAgeMs: number | null }
+type RestoreExecution = { executionId: number; backupArtifactId: number; status: string; startedBy: number; startedAt: string; completedAt: string | null; targetDatabase: string; detail: string | null; progressStage: string; lastHeartbeatAt: string | null; durationMs: number | null; heartbeatAgeMs: number | null; verificationStatus: string | null; verificationCompletedAt: string | null; verifiedTableCount: number | null; verifiedMigrationVersion: string | null; verificationDetail: string | null }
+type RestoreReport = { artifact: { artifactId: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<RestoreExecution & { failureDiagnosis: { category: string; recommendedAction: string } | null }>; evidenceInterpretation: string }
+const backupArtifacts = ref<BackupArtifact[]>([])
+const backupExecutions = ref<BackupExecution[]>([])
+const restoreExecutions = ref<RestoreExecution[]>([])
+const restoreReport = ref<RestoreReport | null>(null)
+const backupLoading = ref(false)
+const backupBusy = ref(false)
+const backupError = ref('')
+const backupMessage = ref('')
+const restoreReportArtifactId = ref<number | null>(null)
+const restoreReportLoading = ref(false)
+const backupLoaded = ref(false)
+function formatBytes(value: number) {
+  if (value < 1024) return value + ' B'
+  if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' KB'
+  if (value < 1024 * 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + ' MB'
+  return (value / (1024 * 1024 * 1024)).toFixed(2) + ' GB'
+}
+function executionStatusLabel(value: string) {
+  return ({ RUNNING: '运行中', SUCCEEDED: '成功', FAILED: '失败', PREPARING: '准备中', SNAPSHOTTING: '创建快照', DUMPING: '导出中', FINALIZING: '收尾中', RESTORING: '恢复中', VERIFYING: '验证中', COMPLETED: '已完成' } as Record<string, string>)[value] ?? value
+}
+async function loadBackupWorkspace() {
+  backupLoading.value = true
+  backupError.value = ''
+  try {
+    const [artifactResponse, executionResponse, restoreResponse] = await Promise.all([
+      fetch('/api/v1/developer/backup-artifacts?limit=100', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
+      fetch('/api/v1/developer/backup-artifacts/executions?limit=50', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
+      fetch('/api/v1/developer/backup-artifacts/restores?limit=50', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
+    ])
+    const [artifactBody, executionBody, restoreBody] = await Promise.all([
+      artifactResponse.json() as Promise<ApiEnvelope<BackupArtifact[]>>,
+      executionResponse.json() as Promise<ApiEnvelope<BackupExecution[]>>,
+      restoreResponse.json() as Promise<ApiEnvelope<RestoreExecution[]>>,
+    ])
+    if (!artifactResponse.ok || !artifactBody.success) throw new Error(artifactBody.message || '备份目录读取失败。')
+    if (!executionResponse.ok || !executionBody.success) throw new Error(executionBody.message || '备份执行历史读取失败。')
+    if (!restoreResponse.ok || !restoreBody.success) throw new Error(restoreBody.message || '恢复执行历史读取失败。')
+    backupArtifacts.value = artifactBody.data
+    backupExecutions.value = executionBody.data
+    restoreExecutions.value = restoreBody.data
+    backupLoaded.value = true
+  } catch (cause) {
+    backupError.value = cause instanceof Error ? cause.message : '备份与恢复信息暂时不可用。'
+  } finally {
+    backupLoading.value = false
+  }
+}
+async function createDatabaseBackup() {
+  if (backupBusy.value) return
+  if (!window.confirm('将开始执行 PostgreSQL 完整备份。该操作会创建新的备份文件并写入审计记录，确定继续吗？')) return
+  backupBusy.value = true
+  backupError.value = ''
+  backupMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/backup-artifacts/database/full', {
+      method: 'POST', credentials: 'same-origin', headers, body: '{}',
+    })
+    const body = await response.json() as ApiEnvelope<{ executionId: number; status: string }>
+    if (!response.ok || !body.success) throw new Error(body.message || '完整备份启动失败。')
+    backupMessage.value = '备份执行已提交，任务编号 #' + body.data.executionId + '。可在执行历史中查看进度。'
+    await loadBackupWorkspace()
+  } catch (cause) {
+    backupError.value = cause instanceof Error ? cause.message : '完整备份启动失败。'
+  } finally {
+    backupBusy.value = false
+  }
+}
+async function startIsolatedRestore(artifact: BackupArtifact) {
+  if (backupBusy.value) return
+  if (!window.confirm('将对备份 #' + artifact.id + ' 执行隔离恢复。系统会创建专用 duno_restore_ 目标数据库，不会覆盖当前业务数据库。确定继续吗？')) return
+  backupBusy.value = true
+  backupError.value = ''
+  backupMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/backup-artifacts/' + artifact.id + '/restore', {
+      method: 'POST', credentials: 'same-origin', headers,
+    })
+    const body = await response.json() as ApiEnvelope<{ executionId: number; status: string }>
+    if (!response.ok || !body.success) throw new Error(body.message || '隔离恢复启动失败。')
+    backupMessage.value = '隔离恢复任务已提交，任务编号 #' + body.data.executionId + '。'
+    await loadBackupWorkspace()
+  } catch (cause) {
+    backupError.value = cause instanceof Error ? cause.message : '隔离恢复启动失败。'
+  } finally {
+    backupBusy.value = false
+  }
+}
+async function loadRestoreReport(artifactId: number) {
+  restoreReportArtifactId.value = artifactId
+  restoreReportLoading.value = true
+  backupError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/backup-artifacts/' + artifactId + '/restore-report?limit=20', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RestoreReport>
+    if (!response.ok || !body.success) throw new Error(body.message || '恢复报告读取失败。')
+    restoreReport.value = body.data
+  } catch (cause) {
+    restoreReport.value = null
+    backupError.value = cause instanceof Error ? cause.message : '恢复报告读取失败。'
+  } finally {
+    restoreReportLoading.value = false
+  }
+}
+
 function formatAuditDetail(value: string | null) {
   if (!value) return '无附加详情'
   try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value }
@@ -1496,6 +1610,7 @@ watch(activeSection, (section) => {
     if (securityTab.value === 'mfa' && !mfaStatus.value) void loadMfaStatus()
   }
   if (section === 'developer' && !dataModelLoaded.value) void loadDataModels()
+  if (section === 'backups' && !backupLoaded.value) void loadBackupWorkspace()
   if (section === 'audit' && !auditLoaded.value) void loadAuditEvents()
 })
 watch(securityTab, (tab) => {
@@ -2047,6 +2162,71 @@ watch(securityTab, (tab) => {
             </section>
           </div>
           <p class="security-note">模型编码和字段编码只允许安全标识符；系统字段不可覆盖；字段数量上限为100。模型编辑需要独立的 developer.model.manage 权限，读取使用 developer.model.read。</p>
+        </template>
+
+        <template v-else-if="activeSection === 'backups'">
+          <div class="page-toolbar">
+            <div><h2>PostgreSQL 备份与隔离恢复</h2><p>查看备份文件、执行进度与恢复证据。恢复操作只创建隔离目标库，不会覆盖当前业务数据库。</p></div>
+            <div class="toolbar-actions">
+              <button class="back-button" type="button" :disabled="backupLoading" @click="loadBackupWorkspace">{{ backupLoading ? '正在刷新…' : '刷新状态' }}</button>
+              <button class="primary-button" type="button" :disabled="backupBusy" @click="createDatabaseBackup">{{ backupBusy ? '正在提交…' : '执行完整备份' }}</button>
+            </div>
+          </div>
+          <div v-if="backupError" class="feedback error-feedback" role="alert"><strong>备份与恢复操作未完成</strong><p>{{ backupError }}</p></div>
+          <div v-if="backupMessage" class="action-success" role="status">{{ backupMessage }}</div>
+          <section class="permission-panel">
+            <div class="permission-heading"><div><span class="detail-kicker">BACKUP ARTIFACTS</span><h2>备份文件</h2><p>{{ backupArtifacts.length }} 个已登记备份 · 按创建时间倒序</p></div></div>
+            <div class="table-scroll"><table class="data-table"><thead><tr><th>备份</th><th>类型 / 状态</th><th>文件大小</th><th>SHA-256</th><th>创建时间</th><th>操作</th></tr></thead>
+              <tbody>
+                <tr v-for="artifact in backupArtifacts" :key="artifact.id">
+                  <td><strong>#{{ artifact.id }}</strong><small class="table-subtitle">{{ artifact.storageReference }}</small></td>
+                  <td>{{ artifact.backupKind }} · {{ artifact.status }}</td>
+                  <td>{{ formatBytes(artifact.sizeBytes) }}</td>
+                  <td><code>{{ artifact.sha256.slice(0, 16) }}…</code></td>
+                  <td>{{ formatDate(artifact.createdAt) }}</td>
+                  <td><div class="toolbar-actions"><button class="text-button" type="button" :disabled="backupBusy" @click="startIsolatedRestore(artifact)">隔离恢复</button><button class="text-button" type="button" @click="loadRestoreReport(artifact.id)">恢复报告</button></div></td>
+                </tr>
+                <tr v-if="!backupLoading && backupArtifacts.length === 0"><td colspan="6" class="empty-state">暂无备份文件。可以通过“执行完整备份”创建第一份备份。</td></tr>
+              </tbody>
+            </table></div>
+          </section>
+          <div class="model-workspace">
+            <section class="permission-panel">
+              <div class="permission-heading"><div><span class="detail-kicker">BACKUP EXECUTIONS</span><h2>备份执行历史</h2><p>进度阶段、最后心跳和执行耗时</p></div></div>
+              <div class="table-scroll"><table class="data-table"><thead><tr><th>任务</th><th>状态 / 阶段</th><th>最后心跳</th><th>心跳年龄</th><th>耗时</th></tr></thead><tbody>
+                <tr v-for="execution in backupExecutions" :key="execution.executionId"><td>#{{ execution.executionId }}<small class="table-subtitle">{{ execution.backupArtifactId ? '备份 #' + execution.backupArtifactId : '尚未生成文件' }}</small></td>
+                  <td>{{ executionStatusLabel(execution.status) }} · {{ execution.progressStage }}</td><td>{{ execution.lastHeartbeatAt ? formatDate(execution.lastHeartbeatAt) : '—' }}</td>
+                  <td>{{ execution.heartbeatAgeMs === null ? '—' : Math.floor(execution.heartbeatAgeMs / 1000) + ' 秒' }}</td>
+                  <td>{{ execution.durationMs === null ? '进行中' : (execution.durationMs / 1000).toFixed(1) + ' 秒' }}</td></tr>
+                <tr v-if="!backupLoading && backupExecutions.length === 0"><td colspan="5" class="empty-state">暂无备份执行记录。</td></tr>
+              </tbody></table></div>
+            </section>
+            <section class="permission-panel">
+              <div class="permission-heading"><div><span class="detail-kicker">RESTORE EXECUTIONS</span><h2>恢复执行历史</h2><p>恢复阶段、验证状态与心跳</p></div></div>
+              <div class="table-scroll"><table class="data-table"><thead><tr><th>任务</th><th>状态 / 阶段</th><th>目标数据库</th><th>验证</th><th>心跳年龄</th></tr></thead><tbody>
+                <tr v-for="execution in restoreExecutions" :key="execution.executionId"><td>#{{ execution.executionId }}<small class="table-subtitle">备份 #{{ execution.backupArtifactId }}</small></td>
+                  <td>{{ executionStatusLabel(execution.status) }} · {{ execution.progressStage }}</td><td><code>{{ execution.targetDatabase }}</code></td>
+                  <td>{{ execution.verificationStatus || '尚未验证' }}<small v-if="execution.verifiedTableCount !== null" class="table-subtitle">{{ execution.verifiedTableCount }} 张表</small></td>
+                  <td>{{ execution.heartbeatAgeMs === null ? '—' : Math.floor(execution.heartbeatAgeMs / 1000) + ' 秒' }}</td></tr>
+                <tr v-if="!backupLoading && restoreExecutions.length === 0"><td colspan="5" class="empty-state">暂无恢复执行记录。</td></tr>
+              </tbody></table></div>
+            </section>
+          </div>
+          <section v-if="restoreReportArtifactId !== null" class="permission-panel">
+            <div class="permission-heading"><div><span class="detail-kicker">RESTORE EVIDENCE</span><h2>备份 #{{ restoreReportArtifactId }} 的恢复报告</h2></div><button class="text-button" type="button" @click="restoreReport = null; restoreReportArtifactId = null">关闭</button></div>
+            <p v-if="restoreReportLoading" class="security-note">正在读取恢复证据…</p>
+            <template v-else-if="restoreReport">
+              <p class="security-note">{{ restoreReport.evidenceInterpretation }}</p>
+              <div v-for="execution in restoreReport.restoreExecutions" :key="execution.executionId" class="model-migration-change">
+                <strong>恢复任务 #{{ execution.executionId }} · {{ executionStatusLabel(execution.status) }}</strong>
+                <span>{{ execution.progressStage }} · {{ execution.verificationStatus || '未完成验证' }} · {{ execution.durationMs === null ? '耗时未知' : (execution.durationMs / 1000).toFixed(1) + ' 秒' }}</span>
+                <p v-if="execution.failureDiagnosis" class="model-migration-warning">{{ execution.failureDiagnosis.category }}：{{ execution.failureDiagnosis.recommendedAction }}</p>
+                <small v-if="execution.verificationDetail">{{ execution.verificationDetail }}</small>
+              </div>
+              <p v-if="!restoreReport.restoreExecutions.length" class="security-note">该备份尚无恢复执行记录。</p>
+            </template>
+          </section>
+          <p class="security-note">安全提示：完整备份和隔离恢复均受服务端权限、完整性证据与数据库状态检查约束。心跳年龄只表示最后一次进度更新距今多久，不代表系统已经判定任务失效。</p>
         </template>
         <div v-else class="placeholder-card">
           <span class="placeholder-icon">◇</span><h2>{{ title }}模块正在建设</h2>
