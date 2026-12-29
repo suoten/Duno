@@ -44,3 +44,75 @@ lock_result=$("${PSQL[@]}" --command "SELECT pg_try_advisory_lock($lock_expressi
 wait "$local_holder_pid"
 test "$lock_result" = "f"
 echo "PostgreSQL quarantine deletion concurrency primitives passed."
+
+# Kill a real PostgreSQL client while it owns both an advisory lock and an
+# uncommitted row. PostgreSQL must release the session lock and roll back.
+crash_app="ci-quarantine-crash-$"
+crash_log="$(mktemp)"
+crash_lock=880042
+PGAPPNAME="$crash_app" "${PSQL[@]}" --command "
+  BEGIN;
+  INSERT INTO public.$probe VALUES (9001, 9001, 'PREPARING');
+  SELECT pg_advisory_lock($crash_lock);
+  SELECT pg_sleep(60);
+  COMMIT
+" >"$crash_log" 2>&1 &
+crash_pid=$!
+lock_ready=0
+for _ in $(seq 1 100); do
+  held=$("${PSQL[@]}" --command "SELECT COUNT(*) FROM pg_locks WHERE locktype='advisory' AND classid=0 AND objid=$crash_lock AND objsubid=1 AND granted")
+  if [ "$held" = "1" ]; then
+    lock_ready=1
+    break
+  fi
+  if ! kill -0 "$crash_pid" 2>/dev/null; then
+    cat "$crash_log"
+    echo "Crash-test PostgreSQL holder exited before acquiring its lock" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+if [ "$lock_ready" -ne 1 ]; then
+  kill -9 "$crash_pid" 2>/dev/null || true
+  wait "$crash_pid" 2>/dev/null || true
+  cat "$crash_log"
+  echo "Timed out waiting for crash-test PostgreSQL advisory lock" >&2
+  exit 1
+fi
+kill -9 "$crash_pid"
+wait "$crash_pid" 2>/dev/null || true
+rm -f "$crash_log"
+released=$("${PSQL[@]}" --command "SELECT pg_try_advisory_lock($crash_lock)")
+test "$released" = "t"
+rolled_back=$("${PSQL[@]}" --command "SELECT COUNT(*) FROM public.$probe WHERE request_id=9001")
+test "$rolled_back" = "0"
+
+# Kill a separate worker immediately after its same-filesystem atomic move.
+# The staged file must survive process death and remain discoverable.
+crash_dir="$(mktemp -d)"
+crash_source="$crash_dir/.duno-quarantine/backup.dump"
+crash_staged="$crash_dir/.duno-quarantine-pending/9002.pending"
+crash_ready="$crash_dir/move-ready"
+mkdir -p "$(dirname "$crash_source")" "$(dirname "$crash_staged")"
+printf 'survives abrupt worker termination' >"$crash_source"
+bash -c 'mv -- "$1" "$2"; : >"$3"; exec sleep 60' _ "$crash_source" "$crash_staged" "$crash_ready" &
+file_worker_pid=$!
+for _ in $(seq 1 100); do
+  [ -f "$crash_ready" ] && break
+  if ! kill -0 "$file_worker_pid" 2>/dev/null; then
+    echo "File staging worker exited before publishing its move marker" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+test -f "$crash_ready"
+kill -9 "$file_worker_pid"
+wait "$file_worker_pid" 2>/dev/null || true
+test ! -e "$crash_source"
+test -f "$crash_staged"
+test "$(cat "$crash_staged")" = "survives abrupt worker termination"
+mv -- "$crash_staged" "$crash_source"
+test "$(cat "$crash_source")" = "survives abrupt worker termination"
+rm -rf "$crash_dir"
+
+echo "PostgreSQL process-crash rollback, advisory-lock release, and staged-file survival passed."
