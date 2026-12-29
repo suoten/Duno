@@ -569,6 +569,8 @@ Every Duno instance runs the quarantine deletion reconciliation scheduler. A can
 
 After acquiring the lock, reconciliation inspects the original and deterministic staged paths, records the observed digest/size classification, and changes the execution to `FAILED` only with a conditional update that rechecks both `PREPARING` status and the stale-heartbeat threshold. The quarantine transition to `DELETE_FAILED` is committed in the same transaction. If any candidate cannot be inspected or updated, it remains protected and the scheduler continues with other candidates; committed staged-file cleanup is attempted independently.
 
+Each `BACKUP_QUARANTINE_FILE_DELETE_INTERRUPTED` event is unique per deletion execution ID. V72 enforces this with a partial unique index on the event type and `detail_json.deletionExecutionId`, so a duplicate system recovery event cannot be appended even if a future caller bypasses the service-level execution lock. The unique constraint is intentionally fail-closed: a duplicate append fails the enclosing recovery transaction rather than silently being treated as a new recovery.
+
 The PostgreSQL 16 CI probe additionally holds the exact execution-lock namespace while a stale `PREPARING` record exists and verifies that a contender cannot recover it. It then terminates the worker backend, confirms the lock is released, and performs the stale conditional transition while holding the acquired lock. This exercises the cross-instance coordination and recovery contract at the PostgreSQL session/transaction level. It is still not a full Spring application crash test with the production service and a mounted backup volume.
 
 ### Ambiguous quarantine deletion recovery evidence

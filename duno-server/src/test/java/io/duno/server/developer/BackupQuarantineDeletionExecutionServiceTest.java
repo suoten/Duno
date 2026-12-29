@@ -172,6 +172,7 @@ class BackupQuarantineDeletionExecutionServiceTest {
         assertTrue(sql.getValue().contains("actor_user_id, subject_user_id"));
         assertTrue(sql.getValue().contains("'expectedSha256'"));
         assertTrue(sql.getValue().contains("'observedSha256'"));
+        assertTrue(sql.getValue().contains("'deletionExecutionId'"));
         assertTrue(sql.getValue().contains("e.status = 'FAILED'"));
         assertTrue(sql.getValue().contains("e.error_code = 'EXECUTION_INTERRUPTED'"));
         assertTrue(sql.getValue().contains("e.recovery_checked_at IS NOT NULL"));

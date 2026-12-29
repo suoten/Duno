@@ -23,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Boots two complete, isolated Duno Spring Boot application instances against the same
- * PostgreSQL database already migrated by CI. HTTP listeners are disabled; all application
- * components, security, JDBC, transactions and scheduled infrastructure are bootstrapped.
+ * PostgreSQL database already migrated by CI. Each instance binds an ephemeral HTTP port;
+ * both health endpoints and all application, security, JDBC, transaction and scheduler wiring are exercised.
  */
 class BackupQuarantineDeletionSpringContextIntegrationTest {
     @TempDir
