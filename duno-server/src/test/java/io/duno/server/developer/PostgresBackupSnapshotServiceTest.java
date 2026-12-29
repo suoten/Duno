@@ -1,7 +1,6 @@
 package io.duno.server.developer;
 
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.ResultSet;
