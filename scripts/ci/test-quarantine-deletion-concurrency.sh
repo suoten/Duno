@@ -84,8 +84,11 @@ if [ "$lock_ready" -ne 1 ]; then
   echo "Timed out waiting for crash-test PostgreSQL advisory lock" >&2
   exit 1
 fi
+echo "Crash injection: terminating PostgreSQL client pid=$crash_pid"
+ps -o pid,ppid,comm,args -p "$crash_pid" || true
 kill -9 "$crash_pid"
 wait "$crash_pid" 2>/dev/null || true
+echo "Crash injection: PostgreSQL client process reaped"
 crash_pid=""
 rm -f "$crash_log"
 released="f"
@@ -95,6 +98,7 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 test "$released" = "t"
+echo "Crash injection: PostgreSQL advisory lock released"
 rolled_back="1"
 for _ in $(seq 1 100); do
   rolled_back=$("${PSQL[@]}" --command "SELECT COUNT(*) FROM public.$probe WHERE request_id=9001")
@@ -102,6 +106,7 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 test "$rolled_back" = "0"
+echo "Crash injection: uncommitted database transaction rolled back"
 
 # Kill a separate worker immediately after its same-filesystem atomic move.
 # The staged file must survive process death and remain discoverable.
@@ -122,12 +127,16 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 test -f "$crash_ready"
+echo "Crash injection: terminating staged-file worker pid=$file_worker_pid"
+ps -o pid,ppid,comm,args -p "$file_worker_pid" || true
 kill -9 "$file_worker_pid"
 wait "$file_worker_pid" 2>/dev/null || true
+echo "Crash injection: staged-file worker process reaped"
 file_worker_pid=""
 test ! -e "$crash_source"
 test -f "$crash_staged"
 test "$(cat "$crash_staged")" = "survives abrupt worker termination"
+echo "Crash injection: staged file survived process termination"
 mv -- "$crash_staged" "$crash_source"
 test "$(cat "$crash_source")" = "survives abrupt worker termination"
 rm -rf "$crash_dir"
