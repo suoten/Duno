@@ -30,9 +30,10 @@ class PostgresTableDigestServiceTest {
         assertEquals(2, result.rowCount());
         assertTrue(result.sha256().matches("[0-9a-f]{64}"));
         verify(rowQuery).setFetchSize(1000);
-        verify(rowQuery).executeQuery();
-        verify(primaryKeyQuery).setString(1, "public.\\"duno_user\\"");
-        verify(rowQuery).executeQuery();
+        verify(primaryKeyQuery).setString(1, "public." + '"' + "duno_user" + '"');
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(connection, times(2)).prepareStatement(sql.capture());
+        assertTrue(sql.getAllValues().get(1).contains("ORDER BY t.\\\"id\\\""));
     }
 
     @Test
