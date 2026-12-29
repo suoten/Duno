@@ -4,6 +4,7 @@ import io.duno.server.DunoApplication;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
@@ -44,6 +45,11 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             BackupQuarantineDeletionExecutionService secondService =
                     second.getBean(BackupQuarantineDeletionExecutionService.class);
             assertNotSame(first, second);
+            int firstPort = ((ServletWebServerApplicationContext) first).getWebServer().getPort();
+            int secondPort = ((ServletWebServerApplicationContext) second).getWebServer().getPort();
+            assertTrue(firstPort > 0);
+            assertTrue(secondPort > 0);
+            assertNotEquals(firstPort, secondPort);
             assertNotSame(first.getBean(BackupQuarantineDeletionExecutionService.class),
                     second.getBean(BackupQuarantineDeletionExecutionService.class));
             assertNotSame(first.getBean(BackupQuarantineDeletionReconciliationScheduler.class),
@@ -72,11 +78,12 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
 
     private ConfigurableApplicationContext boot(String url, String user, String password, String instanceId) {
         return new SpringApplicationBuilder(DunoApplication.class)
-                .web(WebApplicationType.NONE)
+                .web(WebApplicationType.SERVLET)
                 // Command-line properties outrank application.yml and environment-backed defaults.
                 // Builder.properties(...) only adds low-priority defaults and can silently lose here.
                 .run(
                         "--spring.application.name=duno-" + instanceId,
+                        "--server.port=0",
                         "--spring.datasource.url=" + url,
                         "--spring.datasource.username=" + user,
                         "--spring.datasource.password=" + password,
