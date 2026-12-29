@@ -73,15 +73,16 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
     private ConfigurableApplicationContext boot(String url, String user, String password, String instanceId) {
         return new SpringApplicationBuilder(DunoApplication.class)
                 .web(WebApplicationType.NONE)
-                .properties(
-                        "spring.application.name=duno-" + instanceId,
-                        "spring.datasource.url=" + url,
-                        "spring.datasource.username=" + user,
-                        "spring.datasource.password=" + password,
-                        "spring.flyway.enabled=false",
-                        "duno.backup.local-storage-root=" + storageRoot,
-                        "duno.backup.quarantine-deletion-reconciliation-interval-ms=3600000",
-                        "duno.backup.quarantine-deletion-reconciliation-initial-delay-ms=3600000")
-                .run();
+                // Command-line properties outrank application.yml and environment-backed defaults.
+                // Builder.properties(...) only adds low-priority defaults and can silently lose here.
+                .run(
+                        "--spring.application.name=duno-" + instanceId,
+                        "--spring.datasource.url=" + url,
+                        "--spring.datasource.username=" + user,
+                        "--spring.datasource.password=" + password,
+                        "--spring.flyway.enabled=false",
+                        "--duno.backup.local-storage-root=" + storageRoot,
+                        "--duno.backup.quarantine-deletion-reconciliation-interval-ms=3600000",
+                        "--duno.backup.quarantine-deletion-reconciliation-initial-delay-ms=3600000");
     }
 }
