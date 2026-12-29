@@ -33,7 +33,7 @@ class PostgresTableDigestServiceTest {
         verify(primaryKeyQuery).setString(1, "public." + '"' + "duno_user" + '"');
         org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(connection, times(2)).prepareStatement(sql.capture());
-        assertTrue(sql.getAllValues().get(1).contains("ORDER BY t.\\\"id\\\""));
+        assertTrue(sql.getAllValues().get(1).contains("ORDER BY t." + '"' + "id" + '"'));
     }
 
     @Test
