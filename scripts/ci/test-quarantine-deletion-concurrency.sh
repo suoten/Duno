@@ -6,6 +6,9 @@ probe="ci_quarantine_deletion_concurrency_probe"
 holder_log="$(mktemp)"
 contender_log="$(mktemp)"
 cleanup() {
+  if [ -n "${crash_pid:-}" ]; then kill -9 "$crash_pid" 2>/dev/null || true; wait "$crash_pid" 2>/dev/null || true; fi
+  if [ -n "${file_worker_pid:-}" ]; then kill -9 "$file_worker_pid" 2>/dev/null || true; wait "$file_worker_pid" 2>/dev/null || true; fi
+  if [ -n "${crash_dir:-}" ]; then rm -rf "$crash_dir"; fi
   psql --host "${PGHOST:-localhost}" --username "${PGUSER:-duno}" --dbname "${PGDATABASE:-duno_migration_test}" --set ON_ERROR_STOP=1 --command "DROP TABLE IF EXISTS public.$probe" >/dev/null 2>&1 || true
   rm -f "$holder_log" "$contender_log"
 }
@@ -50,13 +53,15 @@ echo "PostgreSQL quarantine deletion concurrency primitives passed."
 crash_app="ci-quarantine-crash-${BASHPID}"
 crash_log="$(mktemp)"
 crash_lock=880042
-PGAPPNAME="$crash_app" "${PSQL[@]}" --command "
-  BEGIN;
-  INSERT INTO public.$probe VALUES (9001, 9001, 'PREPARING');
-  SELECT pg_advisory_lock($crash_lock);
-  SELECT pg_sleep(60);
-  COMMIT
-" >"$crash_log" 2>&1 &
+(
+  exec env PGAPPNAME="$crash_app" "${PSQL[@]}" --command "
+    BEGIN;
+    INSERT INTO public.$probe VALUES (9001, 9001, 'PREPARING');
+    SELECT pg_advisory_lock($crash_lock);
+    SELECT pg_sleep(60);
+    COMMIT
+  "
+) >"$crash_log" 2>&1 &
 crash_pid=$!
 lock_ready=0
 for _ in $(seq 1 100); do
@@ -81,6 +86,7 @@ if [ "$lock_ready" -ne 1 ]; then
 fi
 kill -9 "$crash_pid"
 wait "$crash_pid" 2>/dev/null || true
+crash_pid=""
 rm -f "$crash_log"
 released="f"
 for _ in $(seq 1 100); do
@@ -118,6 +124,7 @@ done
 test -f "$crash_ready"
 kill -9 "$file_worker_pid"
 wait "$file_worker_pid" 2>/dev/null || true
+file_worker_pid=""
 test ! -e "$crash_source"
 test -f "$crash_staged"
 test "$(cat "$crash_staged")" = "survives abrupt worker termination"
