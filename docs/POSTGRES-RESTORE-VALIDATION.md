@@ -61,7 +61,7 @@ Migration `V35__postgres_restore_check_evidence.sql` adds a JSONB array of per-c
 
 Each item contains a stable check name, `PASSED` or `FAILED` status, an observed value, and a diagnostic description. Evidence covers the migration version, required-table presence, unvalidated foreign-key count, each named business relationship check, the audit hash chain, and key-table row counts. All business-relationship checks run in the same validation pass, so a failure report can show multiple failing categories rather than stopping at the first one.
 
-This evidence is not a substitute for a pre-backup business-data baseline. The current backup pipeline does not capture a transactionally comparable business snapshot; table row counts remain diagnostic evidence, not proof that source and restored business data are identical.
+This evidence alone is not a substitute for a pre-backup business-data baseline. Native PostgreSQL backups now capture a table-row-count baseline from the exact exported snapshot consumed by pg_dump (see Same-snapshot business baseline below). These counts provide a coarse consistency signal, not proof of full row-level equality.
 
 
 ## Same-snapshot business baseline
