@@ -195,19 +195,17 @@ public class PostgresRestoreValidationService {
                         long expectedCount = expected.asLong();
                         long actualCount = restoredCounts.get(table);
                         boolean countMatches = expectedCount == actualCount;
-                        checks.add(check("business_snapshot_" + table, countMatches, actualCount,
-                                "backupSnapshot=" + expectedCount));
+                        JsonNode expectedHash = formatVersion == 2 ? baselineHashes.get(table) : null;
+                        boolean validHash = formatVersion == 2 && expectedHash != null
+                                && expectedHash.asText().matches("[0-9a-f]{64}");
+                        String actualHash = restoredHashes.get(table);
+                        boolean hashMatches = validHash && expectedHash.asText().equals(actualHash);
+                        checks.add(tableComparison(table, expectedCount, actualCount,
+                                formatVersion == 2 ? expectedHash == null ? null : expectedHash.asText() : null,
+                                actualHash, countMatches, formatVersion == 2 ? hashMatches : null,
+                                formatVersion));
                         if (!countMatches) differences.add(table + "=" + expectedCount + "->" + actualCount);
-                        if (formatVersion == 2) {
-                            JsonNode expectedHash = baselineHashes.get(table);
-                            boolean validHash = expectedHash != null
-                                    && expectedHash.asText().matches("[0-9a-f]{64}");
-                            boolean hashMatches = validHash && expectedHash.asText().equals(restoredHashes.get(table));
-                            checks.add(check("business_snapshot_content_" + table, hashMatches,
-                                    restoredHashes.get(table), validHash ? "backupSnapshotSha256=" + expectedHash.asText()
-                                            : "备份快照缺少有效的 SHA-256 摘要"));
-                            if (!hashMatches) differences.add(table + "=content_hash_mismatch");
-                        }
+                        if (formatVersion == 2 && !hashMatches) differences.add(table + "=content_hash_mismatch");
                     }
                     if (!differences.isEmpty()) {
                         checks.add(check("business_snapshot_comparison", false, differences.size(),
@@ -265,6 +263,37 @@ public class PostgresRestoreValidationService {
              ResultSet rows = statement.executeQuery(sql)) {
             if (!rows.next()) throw new SQLException("Expected scalar query result");
             return rows.getLong(1);
+        }
+    }
+
+
+    private static String tableComparison(String table, long baselineRows, long restoredRows,
+                                          String baselineSha256, String restoredSha256,
+                                          boolean rowCountMatches, Boolean sha256Matches, int formatVersion) {
+        var evidence = JSON.createObjectNode();
+        evidence.put("name", "business_snapshot_table_comparison");
+        evidence.put("table", table);
+        evidence.put("status", rowCountMatches && (sha256Matches == null || sha256Matches)
+                ? "PASSED" : "FAILED");
+        evidence.put("baselineRowCount", baselineRows);
+        evidence.put("restoredRowCount", restoredRows);
+        evidence.put("rowCountMatches", rowCountMatches);
+        if (formatVersion == 2) {
+            if (baselineSha256 != null) evidence.put("baselineSha256", baselineSha256);
+            else evidence.putNull("baselineSha256");
+            evidence.put("restoredSha256", restoredSha256);
+            evidence.put("sha256Matches", Boolean.TRUE.equals(sha256Matches));
+        } else {
+            evidence.putNull("baselineSha256");
+            evidence.put("restoredSha256", restoredSha256);
+            evidence.putNull("sha256Matches");
+        }
+        evidence.put("detail", formatVersion == 2
+                ? "逐表比较同一导出快照基线与恢复后的规范化 SHA-256"
+                : "旧版基线仅支持行数比较，内容摘要不可用");
+        try { return JSON.writeValueAsString(evidence); }
+        catch (JsonProcessingException failure) {
+            throw new IllegalStateException("Could not serialize per-table restore comparison", failure);
         }
     }
 
