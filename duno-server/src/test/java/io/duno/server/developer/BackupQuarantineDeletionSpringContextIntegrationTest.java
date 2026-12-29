@@ -1,54 +1,51 @@
 package io.duno.server.developer;
 
-import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.DunoApplication;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
 
-import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.mock;
 
 /**
- * Starts two independent Spring application contexts against the same migrated PostgreSQL database.
- * Each context owns its own DataSource, JdbcTemplate, transaction manager, execution service and scheduler.
+ * Boots two complete, isolated Duno Spring Boot application instances against the same
+ * PostgreSQL database already migrated by CI. HTTP listeners are disabled; all application
+ * components, security, JDBC, transactions and scheduled infrastructure are bootstrapped.
  */
 class BackupQuarantineDeletionSpringContextIntegrationTest {
     @TempDir
     Path storageRoot;
 
     @Test
-    void twoIndependentSpringContextsCanRunProductionReconciliationConcurrently() throws Exception {
+    void twoCompleteBootInstancesCanRunProductionReconciliationConcurrently() throws Exception {
         String url = System.getenv("DUNO_TEST_POSTGRES_URL");
         String user = System.getenv("DUNO_TEST_POSTGRES_USER");
         String password = System.getenv("DUNO_TEST_POSTGRES_PASSWORD");
         org.junit.jupiter.api.Assumptions.assumeTrue(url != null && !url.isBlank()
                         && user != null && password != null,
                 "Migrated PostgreSQL integration database is configured in CI");
-        Files.createDirectories(storageRoot.resolve(".duno-quarantine-pending"));
 
-        try (AnnotationConfigApplicationContext first = createContext(url, user, password);
-             AnnotationConfigApplicationContext second = createContext(url, user, password)) {
+        Files.createDirectories(storageRoot.resolve(".duno-quarantine-pending"));
+        Files.createDirectories(storageRoot.resolve(".duno-quarantine"));
+
+        try (ConfigurableApplicationContext first = boot(url, user, password, "instance-a");
+             ConfigurableApplicationContext second = boot(url, user, password, "instance-b")) {
             BackupQuarantineDeletionExecutionService firstService =
                     first.getBean(BackupQuarantineDeletionExecutionService.class);
             BackupQuarantineDeletionExecutionService secondService =
                     second.getBean(BackupQuarantineDeletionExecutionService.class);
-            assertNotSame(first.getBean(JdbcTemplate.class), second.getBean(JdbcTemplate.class));
-            assertNotSame(first.getBean(PlatformTransactionManager.class),
-                    second.getBean(PlatformTransactionManager.class));
-            assertNotSame(firstService, secondService);
+            assertNotSame(first, second);
+            assertNotSame(first.getBean(BackupQuarantineDeletionExecutionService.class),
+                    second.getBean(BackupQuarantineDeletionExecutionService.class));
             assertNotSame(first.getBean(BackupQuarantineDeletionReconciliationScheduler.class),
                     second.getBean(BackupQuarantineDeletionReconciliationScheduler.class));
 
@@ -58,8 +55,8 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                         workers.submit(firstService::reconcileAbandonedExecutionsWithReport);
                 Future<BackupQuarantineDeletionExecutionService.ReconciliationReport> secondRun =
                         workers.submit(secondService::reconcileAbandonedExecutionsWithReport);
-                var firstReport = firstRun.get(20, TimeUnit.SECONDS);
-                var secondReport = secondRun.get(20, TimeUnit.SECONDS);
+                var firstReport = firstRun.get(30, TimeUnit.SECONDS);
+                var secondReport = secondRun.get(30, TimeUnit.SECONDS);
 
                 assertEquals(0, firstReport.failedExecutions());
                 assertEquals(0, secondReport.failedExecutions());
@@ -73,26 +70,18 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
         }
     }
 
-    private AnnotationConfigApplicationContext createContext(String url, String user, String password)
-            throws Exception {
-        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
-        DriverManagerDataSource dataSource = new DriverManagerDataSource(url, user, password);
-        context.registerBean(DataSource.class, () -> dataSource);
-        context.registerBean(JdbcTemplate.class, () -> new JdbcTemplate(dataSource));
-        context.registerBean(PlatformTransactionManager.class,
-                () -> new DataSourceTransactionManager(dataSource));
-        context.registerBean(BackupQuarantineDeletionExecutionService.class, () ->
-                new BackupQuarantineDeletionExecutionService(
-                        context.getBean(JdbcTemplate.class),
-                        mock(PermissionAuthorizationService.class),
-                        storageRoot.toString(),
-                        Duration.ofHours(24),
-                        Duration.ofHours(2),
-                        context.getBean(PlatformTransactionManager.class)));
-        context.registerBean(BackupQuarantineDeletionReconciliationScheduler.class, () ->
-                new BackupQuarantineDeletionReconciliationScheduler(
-                        context.getBean(BackupQuarantineDeletionExecutionService.class)));
-        context.refresh();
-        return context;
+    private ConfigurableApplicationContext boot(String url, String user, String password, String instanceId) {
+        return new SpringApplicationBuilder(DunoApplication.class)
+                .web(WebApplicationType.NONE)
+                .properties(
+                        "spring.application.name=duno-" + instanceId,
+                        "spring.datasource.url=" + url,
+                        "spring.datasource.username=" + user,
+                        "spring.datasource.password=" + password,
+                        "spring.flyway.enabled=false",
+                        "duno.backup.local-storage-root=" + storageRoot,
+                        "duno.backup.quarantine-deletion-reconciliation-interval-ms=3600000",
+                        "duno.backup.quarantine-deletion-reconciliation-initial-delay-ms=3600000")
+                .run();
     }
 }

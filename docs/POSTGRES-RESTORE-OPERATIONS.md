@@ -531,11 +531,11 @@ The PostgreSQL 16 CI probe exercises the deletion concurrency indexes and adviso
 These tests cover the filesystem move boundary and the database transaction boundary independently. They do not yet simulate a complete Spring service process crash with a live production deletion request and a real mounted backup volume.
 
 
-### Two independent Spring contexts against shared PostgreSQL
+### Two complete Spring Boot instances against shared PostgreSQL
 
-The PostgreSQL-backed Maven test `BackupQuarantineDeletionSpringContextIntegrationTest` creates two independent `AnnotationConfigApplicationContext` instances. Each has its own JDBC data source, `JdbcTemplate`, transaction manager, production `BackupQuarantineDeletionExecutionService`, and reconciliation scheduler, while both connect to the same database migrated by the CI migration step. The test invokes the production reconciliation method concurrently and verifies both instances complete without reconciliation failures or pending/stale execution rows.
+The PostgreSQL-backed Maven test `BackupQuarantineDeletionSpringContextIntegrationTest` starts two independent `DunoApplication` instances with `SpringApplicationBuilder`. Each boots the full application component scan, security, JDBC, transaction infrastructure, and the real quarantine deletion reconciliation service and scheduler. Both instances connect to the same PostgreSQL database migrated by the CI migration step. HTTP listeners are disabled to keep the test focused on multi-instance application behavior; Flyway is disabled because CI has already applied and verified the migrations. Scheduled execution is delayed for the test so the two explicit reconciliation calls control the concurrency window.
 
-This validates Spring bean wiring and concurrent service operation across two isolated application contexts. It is not a full `@SpringBootTest` with HTTP listeners, security filters, or the complete application deployment topology; the cross-JVM lock/crash test remains separate.
+The test asserts distinct application contexts, service instances and scheduler instances, then invokes the production reconciliation method concurrently from both instances and checks that neither reports failures or leaves stale/pending executions. This exercises complete Spring Boot wiring and concurrent service operation; it does not simulate an HTTP request or inject a crash during a real approved deletion. Those destructive business-boundary scenarios remain separate test work.
 
 ### Cross-JVM deletion crash integration test
 
