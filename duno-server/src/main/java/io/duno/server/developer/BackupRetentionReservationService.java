@@ -217,6 +217,7 @@ public class BackupRetentionReservationService {
     };
 
     record Artifact(String storageReference, String sha256, long sizeBytes) { }
+    record PolicyRule(int minimumAgeDays, int retainLatestPerKind) { }
     public record Reservation(long id, long artifactId, String status, long reservedBy,
                               Instant reservedAt, Long releasedBy, Instant releasedAt,
                               Integer minimumAgeDays, Integer retainLatestPerKind, String policySource, Long policyVersion) { }
