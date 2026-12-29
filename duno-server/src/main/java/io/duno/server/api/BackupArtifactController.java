@@ -9,6 +9,7 @@ import io.duno.server.developer.BackupArchiveInspectionService;
 import io.duno.server.developer.PostgresRestoreExecutionService;
 import io.duno.server.developer.RestoreReportService;
 import io.duno.server.developer.BackupRetentionService;
+import io.duno.server.developer.BackupRetentionReservationService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
