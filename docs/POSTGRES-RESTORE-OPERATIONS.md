@@ -531,6 +531,12 @@ The PostgreSQL 16 CI probe exercises the deletion concurrency indexes and adviso
 These tests cover the filesystem move boundary and the database transaction boundary independently. They do not yet simulate a complete Spring service process crash with a live production deletion request and a real mounted backup volume.
 
 
+### Two independent Spring contexts against shared PostgreSQL
+
+The PostgreSQL-backed Maven test `BackupQuarantineDeletionSpringContextIntegrationTest` creates two independent `AnnotationConfigApplicationContext` instances. Each has its own JDBC data source, `JdbcTemplate`, transaction manager, production `BackupQuarantineDeletionExecutionService`, and reconciliation scheduler, while both connect to the same database migrated by the CI migration step. The test invokes the production reconciliation method concurrently and verifies both instances complete without reconciliation failures or pending/stale execution rows.
+
+This validates Spring bean wiring and concurrent service operation across two isolated application contexts. It is not a full `@SpringBootTest` with HTTP listeners, security filters, or the complete application deployment topology; the cross-JVM lock/crash test remains separate.
+
 ### Cross-JVM deletion crash integration test
 
 The PostgreSQL-backed Maven integration test `BackupQuarantineDeletionProcessCrashIntegrationTest` starts a separate Java process that acquires the same namespaced PostgreSQL session advisory-lock key used by the deletion execution service, then invokes the production `BackupQuarantineFileStager` to atomically move a quarantine file. A second Java process verifies that the lock cannot be acquired while the holder is alive. The test forcibly terminates the holder JVM, records its PostgreSQL backend PID, explicitly terminates that backend if it remains after the client crash (matching the CI shell crash harness), verifies another JVM can acquire the released session lock, and restores the staged file through the production stager only after SHA-256 and size verification.
