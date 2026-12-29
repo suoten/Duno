@@ -106,6 +106,18 @@ class BackupQuarantineDeletionExecutionServiceTest {
     }
 
     @Test
+    void recoveryLocationDetectsBothOriginalAndStagedCopiesAsAmbiguous() {
+        assertEquals("AMBIGUOUS_COPIES",
+                BackupQuarantineDeletionExecutionService.classifyRecoveryLocation(true, true));
+        assertEquals("STAGED",
+                BackupQuarantineDeletionExecutionService.classifyRecoveryLocation(false, true));
+        assertEquals("ORIGINAL",
+                BackupQuarantineDeletionExecutionService.classifyRecoveryLocation(true, false));
+        assertEquals("MISSING",
+                BackupQuarantineDeletionExecutionService.classifyRecoveryLocation(false, false));
+    }
+
+    @Test
     void staleTimeoutIncludesFiveMinuteGracePeriod() {
         assertEquals(Duration.ofHours(2).plusMinutes(5).toMillis(),
                 BackupQuarantineDeletionExecutionService.staleAfterMillis(Duration.ofHours(2)));

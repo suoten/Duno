@@ -167,6 +167,7 @@ public class BackupQuarantineDeletionReviewService {
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'PRESENT_MISMATCH') AS present_mismatch,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'STAGED_MATCH') AS staged_match,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'STAGED_MISMATCH') AS staged_mismatch,
+                   COUNT(*) FILTER (WHERE e.recovery_assessment = 'AMBIGUOUS_COPIES') AS ambiguous_copies,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'MISSING') AS missing,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'UNSAFE_PATH') AS unsafe_path,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'UNAVAILABLE') AS unavailable
@@ -176,14 +177,14 @@ public class BackupQuarantineDeletionReviewService {
              WHERE e.status = 'FAILED' AND e.recovery_assessment IS NOT NULL AND r.id IS NULL
             """, (rs, row) -> new ReviewQueueSummary(rs.getLong("total_pending"),
                 rs.getLong("present_match"), rs.getLong("present_mismatch"),
-                rs.getLong("staged_match"), rs.getLong("staged_mismatch"), rs.getLong("missing"),
+                rs.getLong("staged_match"), rs.getLong("staged_mismatch"), rs.getLong("ambiguous_copies"), rs.getLong("missing"),
                 rs.getLong("unsafe_path"), rs.getLong("unavailable")));
     }
 
     static String validateAssessmentFilter(String assessment) {
         if (assessment == null || assessment.isBlank()) return null;
         String value = assessment.trim().toUpperCase(Locale.ROOT);
-        if (!List.of("PRESENT_MATCH", "PRESENT_MISMATCH", "STAGED_MATCH", "STAGED_MISMATCH", "MISSING", "UNSAFE_PATH", "UNAVAILABLE")
+        if (!List.of("PRESENT_MATCH", "PRESENT_MISMATCH", "STAGED_MATCH", "STAGED_MISMATCH", "AMBIGUOUS_COPIES", "MISSING", "UNSAFE_PATH", "UNAVAILABLE")
                 .contains(value)) {
             throw new IllegalArgumentException("不支持的文件恢复证据分类");
         }
@@ -217,6 +218,7 @@ public class BackupQuarantineDeletionReviewService {
             case "PRESENT_MATCH" -> "核对原始清单与现场文件；由独立审核人批准后才可重新执行，执行时仍会重新校验。";
             case "STAGED_MATCH" -> "暂存文件与原始清单匹配；由独立审核人提交 RESTORE_STAGED 后原子恢复到隔离目录。";
             case "STAGED_MISMATCH" -> "暂存文件与原始清单不匹配；禁止恢复或删除，保全证据并升级存储管理员。";
+            case "AMBIGUOUS_COPIES" -> "原隔离路径与暂存路径同时存在文件；禁止恢复、重试或删除，保全两份证据并升级存储管理员。";
             case "PRESENT_MISMATCH" -> "禁止重试删除；保全文件与摘要证据，调查文件变更来源并升级存储管理员。";
             case "MISSING" -> "禁止将缺失视为删除成功；核对挂载、目录和存储快照，升级人工调查。";
             case "UNSAFE_PATH" -> "禁止访问或删除该路径；检查符号链接、目录权限与路径边界，升级安全调查。";
@@ -279,5 +281,5 @@ public class BackupQuarantineDeletionReviewService {
             boolean retryEligible, String recommendedAction) { }
 
     public record ReviewQueueSummary(long totalPending, long presentMatch, long presentMismatch,
-            long stagedMatch, long stagedMismatch, long missing, long unsafePath, long unavailable) { }
+            long stagedMatch, long stagedMismatch, long ambiguousCopies, long missing, long unsafePath, long unavailable) { }
 }

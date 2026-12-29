@@ -529,3 +529,8 @@ The PostgreSQL 16 CI probe exercises the deletion concurrency indexes and adviso
 `BackupQuarantineFileStagerTest` also launches a separate JVM that calls the production `BackupQuarantineFileStager.stage()` implementation and immediately invokes `Runtime.halt()` after the atomic move. The parent test verifies that the original path is absent and the staged file remains readable with its original bytes. This is a hard-process-exit test, not merely a new-object or simulated-restart test.
 
 These tests cover the filesystem move boundary and the database transaction boundary independently. They do not yet simulate a complete Spring service process crash with a live production deletion request and a real mounted backup volume.
+
+
+### Ambiguous quarantine deletion recovery evidence
+
+If both the original quarantine path and the execution-specific staging path exist after an interrupted deletion, reconciliation records `AMBIGUOUS_COPIES`. It does not select either copy, calculate a preferred digest, restore, retry deletion, or clean either file. The review queue exposes this category separately and recommends preserving both copies for storage-administrator investigation. The original managed quarantine directory and relative path are validated before the staging entry is inspected, so a staged file cannot bypass original-path safety checks.

@@ -294,46 +294,63 @@ public class BackupQuarantineDeletionExecutionService {
             return new RecoveryEvidence("UNAVAILABLE", null, null);
         }
         try {
-            BackupQuarantineFileStager stager =
-                    new BackupQuarantineFileStager(Path.of(storageRoot));
-            Path staged = stager.stagedPath(executionId);
-            if (Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) {
-                RecoveryEvidence stagedEvidence = inspectEvidenceFile(staged, candidate);
-                return new RecoveryEvidence(
-                        stagedEvidence.assessment().equals("PRESENT_MATCH") ? "STAGED_MATCH" : "STAGED_MISMATCH",
-                        stagedEvidence.observedSha256(), stagedEvidence.observedSizeBytes());
-            }
             Path root = Path.of(storageRoot).toRealPath();
             Path directory = root.resolve(QUARANTINE_DIRECTORY);
-            if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-                return new RecoveryEvidence("MISSING", null, null);
-            }
-            if (Files.isSymbolicLink(directory)
+            if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)
+                    || Files.isSymbolicLink(directory)
                     || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
                     || !directory.toRealPath().equals(directory)) {
                 return new RecoveryEvidence("UNSAFE_PATH", null, null);
             }
+            if (candidate.relativePath() == null || candidate.relativePath().indexOf('\\') >= 0) {
+                return new RecoveryEvidence("UNSAFE_PATH", null, null);
+            }
             Path relative = Path.of(candidate.relativePath());
             if (relative.isAbsolute() || relative.getNameCount() != 2
-                    || !QUARANTINE_DIRECTORY.equals(relative.getName(0).toString())
-                    || candidate.relativePath().indexOf('\\') >= 0) {
+                    || !QUARANTINE_DIRECTORY.equals(relative.getName(0).toString())) {
                 return new RecoveryEvidence("UNSAFE_PATH", null, null);
             }
-            Path file = root.resolve(relative).normalize();
-            if (!file.startsWith(directory)) {
+            Path original = root.resolve(relative).normalize();
+            if (!original.startsWith(directory) || !original.getParent().equals(directory)) {
                 return new RecoveryEvidence("UNSAFE_PATH", null, null);
             }
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-                return Files.notExists(file, LinkOption.NOFOLLOW_LINKS)
-                        ? new RecoveryEvidence("MISSING", null, null)
-                        : new RecoveryEvidence("UNAVAILABLE", null, null);
+
+            BackupQuarantineFileStager stager =
+                    new BackupQuarantineFileStager(Path.of(storageRoot));
+            Path staged = stager.stagedPath(executionId);
+            boolean stagedExists = Files.exists(staged, LinkOption.NOFOLLOW_LINKS);
+            boolean originalExists = Files.exists(original, LinkOption.NOFOLLOW_LINKS);
+            if (stagedExists && originalExists) {
+                return new RecoveryEvidence("AMBIGUOUS_COPIES", null, null);
             }
-            return inspectEvidenceFile(file, candidate);
+            String location = classifyRecoveryLocation(originalExists, stagedExists);
+            if ("STAGED".equals(location)) {
+                RecoveryEvidence evidence = inspectEvidenceFile(staged, candidate);
+                return new RecoveryEvidence(
+                        evidence.assessment().equals("PRESENT_MATCH") ? "STAGED_MATCH" : "STAGED_MISMATCH",
+                        evidence.observedSha256(), evidence.observedSizeBytes());
+            }
+            if ("ORIGINAL".equals(location)) {
+                return inspectEvidenceFile(original, candidate);
+            }
+            if ("MISSING".equals(location)
+                    && Files.notExists(staged, LinkOption.NOFOLLOW_LINKS)
+                    && Files.notExists(original, LinkOption.NOFOLLOW_LINKS)) {
+                return new RecoveryEvidence("MISSING", null, null);
+            }
+            return new RecoveryEvidence("UNAVAILABLE", null, null);
         } catch (IOException | NoSuchAlgorithmException | RuntimeException unavailable) {
             System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
                     "Could not inspect quarantined or staged file after interrupted deletion; executionId={0}", executionId);
             return new RecoveryEvidence("UNAVAILABLE", null, null);
         }
+    }
+
+    static String classifyRecoveryLocation(boolean originalExists, boolean stagedExists) {
+        if (originalExists && stagedExists) return "AMBIGUOUS_COPIES";
+        if (stagedExists) return "STAGED";
+        if (originalExists) return "ORIGINAL";
+        return "MISSING";
     }
 
     private RecoveryEvidence inspectEvidenceFile(Path file, RecoveryCandidate candidate)

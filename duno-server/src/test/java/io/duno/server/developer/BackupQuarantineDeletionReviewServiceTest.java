@@ -24,6 +24,8 @@ class BackupQuarantineDeletionReviewServiceTest {
     void stagedEvidenceCanBeFilteredAndIsNotRetryEligible() {
         assertEquals("STAGED_MATCH",
                 BackupQuarantineDeletionReviewService.validateAssessmentFilter("staged_match"));
+        assertEquals("AMBIGUOUS_COPIES",
+                BackupQuarantineDeletionReviewService.validateAssessmentFilter("ambiguous_copies"));
         assertFalse(BackupQuarantineDeletionReviewService.isRetryEligible(
                 "EXECUTION_INTERRUPTED", "STAGED_MATCH"));
         assertTrue(BackupQuarantineDeletionReviewService.recommendedAction(
@@ -42,6 +44,8 @@ class BackupQuarantineDeletionReviewServiceTest {
                 "EXECUTION_INTERRUPTED", "STAGED_MATCH").contains("RESTORE_STAGED"));
         assertTrue(BackupQuarantineDeletionReviewService.recommendedAction(
                 "EXECUTION_INTERRUPTED", "STAGED_MISMATCH").contains("禁止"));
+        assertTrue(BackupQuarantineDeletionReviewService.recommendedAction(
+                "EXECUTION_INTERRUPTED", "AMBIGUOUS_COPIES").contains("禁止恢复"));
     }
 
     @Test
@@ -82,7 +86,7 @@ class BackupQuarantineDeletionReviewServiceTest {
         assertTrue(BackupQuarantineDeletionReviewService.isRetryEligible("FILESYSTEM_DELETE_FAILED", "PRESENT_MATCH"));
         assertFalse(BackupQuarantineDeletionReviewService.isRetryEligible("DELETE_VALIDATION_FAILED", "PRESENT_MATCH"));
         for (String assessment : new String[] {
-                "PRESENT_MISMATCH", "MISSING", "UNSAFE_PATH", "UNAVAILABLE", null
+                "PRESENT_MISMATCH", "AMBIGUOUS_COPIES", "MISSING", "UNSAFE_PATH", "UNAVAILABLE", null
         }) {
             assertFalse(BackupQuarantineDeletionReviewService.isRetryEligible("FILESYSTEM_DELETE_FAILED", assessment));
         }
