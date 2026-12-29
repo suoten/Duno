@@ -142,7 +142,7 @@ public class BackupQuarantineService {
 
     private void moveIntoQuarantine(QuarantineRecord record) throws IOException, NoSuchAlgorithmException {
         Path root = storageRootPath();
-        Path source = BackupArtifactVerificationService.resolveTarget(root,
+        Path source = resolveDestination(root,
                 record.originalStorageReference().substring("local://".length()));
         Path directory = root.resolve(QUARANTINE_DIRECTORY);
         Files.createDirectories(directory);
@@ -197,7 +197,7 @@ public class BackupQuarantineService {
         Path root = storageRootPath();
         Path original = resolveDestination(root,
                 record.originalStorageReference().substring("local://".length()));
-        Path quarantined = BackupArtifactVerificationService.resolveTarget(root, record.quarantineRelativePath());
+        Path quarantined = resolveDestination(root, record.quarantineRelativePath());
         boolean originalExists = Files.exists(original, LinkOption.NOFOLLOW_LINKS);
         boolean quarantineExists = Files.exists(quarantined, LinkOption.NOFOLLOW_LINKS);
         if (originalExists && quarantineExists) throw new IllegalStateException("原始路径和隔离路径同时存在，拒绝覆盖");
