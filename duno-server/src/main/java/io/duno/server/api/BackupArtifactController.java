@@ -73,6 +73,26 @@ public class BackupArtifactController {
         return ApiResponse.ok(retention.preview(minimumAgeDays, retainLatestPerKind, limit), traceId(request));
     }
 
+    @PostMapping("/{artifactId}/retention-reservation")
+    public ApiResponse<BackupRetentionReservationService.Reservation> reserveForRetention(
+            @PathVariable long artifactId, @Valid @RequestBody RetentionReservationRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(retentionReservations.reserve(artifactId, body.minimumAgeDays(),
+                body.retainLatestPerKind()), traceId(request));
+    }
+
+    @GetMapping("/retention-reservations")
+    public ApiResponse<List<BackupRetentionReservationService.Reservation>> retentionReservations(
+            @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(retentionReservations.list(limit), traceId(request));
+    }
+
+    @PostMapping("/retention-reservations/{reservationId}/release")
+    public ApiResponse<BackupRetentionReservationService.Reservation> releaseRetentionReservation(
+            @PathVariable long reservationId, HttpServletRequest request) {
+        return ApiResponse.ok(retentionReservations.release(reservationId), traceId(request));
+    }
+
     @GetMapping("/executions")
     public ApiResponse<List<PostgresBackupExecutionService.ExecutionHistory>> executions(
             @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
@@ -154,6 +174,8 @@ public class BackupArtifactController {
     public record RegisterRequest(@NotBlank @Size(max = 512) String storageReference,
                                   @NotBlank @Size(min = 64, max = 64) String sha256,
                                   @Min(1) long sizeBytes, @NotBlank String backupKind) { }
+    public record RetentionReservationRequest(@Min(1) int minimumAgeDays,
+                                              @Min(1) int retainLatestPerKind) { }
     public record AttestRequest(@NotBlank @Size(min = 64, max = 64) String observedSha256,
                                 @Min(1) long observedSizeBytes) { }
 }

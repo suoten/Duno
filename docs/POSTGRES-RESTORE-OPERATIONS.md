@@ -73,3 +73,13 @@ Before an artifact is shown as an eligible candidate, the preview now reopens th
 The retention workflow now has an explicit reservation stage before any future quarantine or physical cleanup. An operator with backup-management permission can reserve only an artifact that is outside the requested minimum-age and per-kind keep windows, has an ATTESTED manifest, a latest platform verification of MATCH, a latest archive inspection of ARCHIVE_VALID, and no restore history. The service reopens the local file and recalculates its SHA-256 and byte length immediately before creating the reservation.
 
 A reservation is a durable lifecycle lock, not a deletion command. It does not move or remove bytes. While its status is RESERVED, new restore executions for that artifact are rejected. Database triggers serialize reservation creation and restore insertion by locking the artifact row, so the two operations cannot pass their checks concurrently. Reservations are listed through the retention-reservations API and must be explicitly released; release is audited and does not alter the immutable artifact manifest or evidence history. A future quarantine operation must build on this lock rather than bypass it.
+
+
+## Retention reservation API and database-enforced policy
+
+Retention reservations are exposed through the developer backup API:
+- `POST /api/v1/developer/backup-artifacts/{artifactId}/retention-reservation` with `minimumAgeDays` and `retainLatestPerKind`.
+- `GET /api/v1/developer/backup-artifacts/retention-reservations?limit=100`.
+- `POST /api/v1/developer/backup-artifacts/retention-reservations/{reservationId}/release`.
+
+The selected policy values are persisted with each reservation and included in the security audit event. The database trigger independently enforces the minimum age and per-kind keep count at insert time, in addition to the attestation, latest verification, archive inspection, and no-restore-history checks. This prevents direct SQL callers from bypassing the policy enforced by the service. Existing reservation rows retain the historical default policy values of 30 days and three newest artifacts per kind.

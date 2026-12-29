@@ -38,6 +38,7 @@ class BackupRetentionReservationServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 30, 0));
         assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 3651, 3));
         assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 30, 101));
+        assertThrows(IllegalArgumentException.class, () -> service().reserve(0, 30, 3));
         verifyNoInteractions(jdbc);
     }
 
@@ -78,7 +79,7 @@ class BackupRetentionReservationServiceTest {
         try {
             assertThrows(IllegalStateException.class, () -> service().reserve(9, 30, 3));
             verify(jdbc, never()).queryForObject(contains("INSERT INTO duno_backup_retention_reservation"),
-                    any(RowMapper.class), any(), any());
+                    any(RowMapper.class), any(), any(), any(), any());
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }

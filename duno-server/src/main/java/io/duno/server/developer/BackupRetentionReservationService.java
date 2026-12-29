@@ -67,11 +67,13 @@ public class BackupRetentionReservationService {
         }
         verifyCurrentFile(artifact);
         Reservation saved = jdbc.queryForObject("""
-            INSERT INTO duno_backup_retention_reservation (backup_artifact_id, status, reserved_by)
-            VALUES (?, 'RESERVED', ?)
-            RETURNING id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at
-            """, RESERVATION_MAPPER, artifactId, actor);
-        audit(actor, artifactId, saved.id(), "BACKUP_RETENTION_RESERVED");
+            INSERT INTO duno_backup_retention_reservation
+                (backup_artifact_id, status, reserved_by, minimum_age_days, retain_latest_per_kind)
+            VALUES (?, 'RESERVED', ?, ?, ?)
+            RETURNING id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
+                      minimum_age_days, retain_latest_per_kind
+            """, RESERVATION_MAPPER, artifactId, actor, minimumAgeDays, retainLatestPerKind);
+        audit(actor, artifactId, saved.id(), "BACKUP_RETENTION_RESERVED", minimumAgeDays, retainLatestPerKind);
         return saved;
     }
 
@@ -83,7 +85,8 @@ public class BackupRetentionReservationService {
         Reservation current;
         try {
             current = jdbc.queryForObject("""
-                SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at
+                SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
+                       minimum_age_days, retain_latest_per_kind
                   FROM duno_backup_retention_reservation WHERE id = ? FOR UPDATE
                 """, RESERVATION_MAPPER, reservationId);
         } catch (EmptyResultDataAccessException missing) {
@@ -98,9 +101,11 @@ public class BackupRetentionReservationService {
              WHERE id = ? AND status = 'RESERVED'
             """, actor, reservationId);
         if (updated != 1) throw new IllegalStateException("清理预留状态已发生变化，请重新读取");
-        audit(actor, current.artifactId(), reservationId, "BACKUP_RETENTION_RESERVATION_RELEASED");
+        audit(actor, current.artifactId(), reservationId, "BACKUP_RETENTION_RESERVATION_RELEASED",
+                current.minimumAgeDays(), current.retainLatestPerKind());
         return jdbc.queryForObject("""
-            SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at
+            SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
+                       minimum_age_days, retain_latest_per_kind
               FROM duno_backup_retention_reservation WHERE id = ?
             """, RESERVATION_MAPPER, reservationId);
     }
@@ -110,7 +115,8 @@ public class BackupRetentionReservationService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
-            SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at
+            SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
+                       minimum_age_days, retain_latest_per_kind
               FROM duno_backup_retention_reservation ORDER BY id DESC LIMIT ?
             """, RESERVATION_MAPPER, limit);
     }
@@ -150,12 +156,14 @@ public class BackupRetentionReservationService {
         }
     }
 
-    private void audit(long actor, long artifactId, long reservationId, String event) {
+    private void audit(long actor, long artifactId, long reservationId, String event,
+                        int minimumAgeDaysForAudit, int retainLatestPerKindForAudit) {
         jdbc.update("""
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES (?, ?, ?, jsonb_build_object('backupArtifactId', ?, 'reservationId', ?,
-                'verificationMode', 'PLATFORM_FILE_READ'))
-            """, event, actor, actor, artifactId, reservationId);
+                'minimumAgeDays', ?, 'retainLatestPerKind', ?, 'verificationMode', 'PLATFORM_FILE_READ'))
+            """, event, actor, actor, artifactId, reservationId,
+                minimumAgeDaysForAudit, retainLatestPerKindForAudit);
     }
 
     private static void validatePolicy(int minimumAgeDays, int retainLatestPerKind) {
@@ -174,10 +182,12 @@ public class BackupRetentionReservationService {
         return new Reservation(rs.getLong("id"), rs.getLong("backup_artifact_id"),
                 rs.getString("status"), rs.getLong("reserved_by"),
                 rs.getTimestamp("reserved_at").toInstant(), releaser,
-                releasedAt == null ? null : releasedAt.toInstant());
+                releasedAt == null ? null : releasedAt.toInstant(),
+                rs.getInt("minimum_age_days"), rs.getInt("retain_latest_per_kind"));
     };
 
     record Artifact(String storageReference, String sha256, long sizeBytes) { }
     public record Reservation(long id, long artifactId, String status, long reservedBy,
-                              Instant reservedAt, Long releasedBy, Instant releasedAt) { }
+                              Instant reservedAt, Long releasedBy, Instant releasedAt,
+                              int minimumAgeDays, int retainLatestPerKind) { }
 }
