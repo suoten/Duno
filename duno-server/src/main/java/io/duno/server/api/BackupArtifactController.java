@@ -37,13 +37,15 @@ public class BackupArtifactController {
     private final BackupRetentionService retention;
     private final BackupRetentionReservationService retentionReservations;
     private final BackupQuarantineService quarantine;
+    private final BackupQuarantineDeletionApprovalService deletionApprovals;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
                                     BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
                                     BackupArchiveInspectionService archiveInspection, PostgresRestoreExecutionService restoreExecution,
                                     RestoreReportService restoreReports, BackupRetentionService retention,
                                     BackupRetentionReservationService retentionReservations,
-                                    BackupQuarantineService quarantine) {
+                                    BackupQuarantineService quarantine,
+                                    BackupQuarantineDeletionApprovalService deletionApprovals) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
@@ -54,6 +56,7 @@ public class BackupArtifactController {
         this.retention = retention;
         this.retentionReservations = retentionReservations;
         this.quarantine = quarantine;
+        this.deletionApprovals = deletionApprovals;
     }
 
     @GetMapping
@@ -119,6 +122,30 @@ public class BackupArtifactController {
     public ApiResponse<BackupQuarantineService.QuarantineRecord> verifyQuarantinedFileIntegrity(
             @PathVariable long quarantineId, HttpServletRequest request) {
         return ApiResponse.ok(quarantine.verifyIntegrity(quarantineId), traceId(request));
+    }
+
+    @PostMapping("/quarantines/{quarantineId}/deletion-requests")
+    public ApiResponse<BackupQuarantineDeletionApprovalService.DeletionRequest> requestQuarantineDeletion(
+            @PathVariable long quarantineId, HttpServletRequest request) {
+        return ApiResponse.ok(deletionApprovals.request(quarantineId), traceId(request));
+    }
+
+    @GetMapping("/quarantine-deletion-requests")
+    public ApiResponse<List<BackupQuarantineDeletionApprovalService.DeletionRequest>> quarantineDeletionRequests(
+            @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(deletionApprovals.list(limit), traceId(request));
+    }
+
+    @PostMapping("/quarantine-deletion-requests/{requestId}/approve")
+    public ApiResponse<BackupQuarantineDeletionApprovalService.DeletionRequest> approveQuarantineDeletion(
+            @PathVariable long requestId, HttpServletRequest request) {
+        return ApiResponse.ok(deletionApprovals.approve(requestId), traceId(request));
+    }
+
+    @PostMapping("/quarantine-deletion-requests/{requestId}/cancel")
+    public ApiResponse<BackupQuarantineDeletionApprovalService.DeletionRequest> cancelQuarantineDeletion(
+            @PathVariable long requestId, HttpServletRequest request) {
+        return ApiResponse.ok(deletionApprovals.cancel(requestId), traceId(request));
     }
 
     @GetMapping("/executions")

@@ -111,3 +111,21 @@ Failures are recorded in `integrityError` and generate a
 `BACKUP_QUARANTINE_INTEGRITY_FAILED` security event. A manual check is available at
 `POST /api/v1/developer/backup-artifacts/quarantines/{id}/verify-integrity`.
 The scheduled/manual check is read-only: it never repairs, moves, overwrites, or deletes files.
+
+
+## Physical deletion approval gate (no deletion executor yet)
+
+Quarantined files are eligible for a deletion request only after the configured minimum quarantine age
+(default `PT30D`), a fresh SHA-256/size check, an active retention reservation, and no restore history.
+A request then enters a seven-day cooling period by default (`PT7D`). Approval must be performed
+by a different active operator after that period. Requests can be cancelled while pending.
+
+Endpoints:
+- `POST /api/v1/developer/backup-artifacts/quarantines/{id}/deletion-requests`
+- `GET /api/v1/developer/backup-artifacts/quarantine-deletion-requests`
+- `POST /api/v1/developer/backup-artifacts/quarantine-deletion-requests/{id}/approve`
+- `POST /api/v1/developer/backup-artifacts/quarantine-deletion-requests/{id}/cancel`
+
+The database makes request history append-only and enforces distinct requester/approver identities.
+An approved request blocks restore of that artifact. **This release does not physically delete files**;
+a separate deletion executor must revalidate approval and file digest immediately before unlinking.
