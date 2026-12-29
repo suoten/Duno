@@ -155,6 +155,8 @@ jobs:
           deferred_triggers=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM pg_trigger WHERE NOT tgisinternal AND tgdeferrable AND tginitdeferred AND tgname IN ('trg_duno_delete_consistency_execution','trg_duno_delete_consistency_quarantine','trg_duno_delete_consistency_reservation','trg_duno_delete_consistency_request')")
           test "$invariant_function" = "t"
           test "$deferred_triggers" -eq 4
+          restoration_guards=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT position('RESTORE_STAGED' in pg_get_functiondef('duno_guard_backup_quarantine()'::regprocedure)) > 0 AND position('RESTORE_STAGED' in pg_get_functiondef('duno_guard_backup_quarantine_deletion_request()'::regprocedure)) > 0 AND position('RESTORE_STAGED' in pg_get_functiondef('duno_assert_backup_quarantine_deletion_consistency()'::regprocedure)) > 0")
+          test "$restoration_guards" = "t"
           psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
           CREATE TEMP TABLE duno_backup_quarantine (
               id BIGINT PRIMARY KEY, status VARCHAR(16), retention_reservation_id BIGINT

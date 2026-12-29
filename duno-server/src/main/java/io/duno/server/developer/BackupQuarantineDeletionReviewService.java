@@ -109,7 +109,7 @@ public class BackupQuarantineDeletionReviewService {
             if (restoresQuarantineAfterReview(decision)) {
                 int quarantine = jdbc.update("""
                     UPDATE duno_backup_quarantine
-                       SET status = 'QUARANTINED', integrity_status = 'MATCH',
+                       SET status = 'QUARANTINED', integrity_status = 'MATCH', integrity_error = NULL,
                            last_integrity_check_at = CURRENT_TIMESTAMP, last_error = NULL
                      WHERE id = ? AND status = 'DELETE_FAILED'
                     """, target.quarantineId());
