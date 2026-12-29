@@ -13,6 +13,7 @@ jobs:
   backend:
     name: Backend build and tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16
@@ -79,7 +80,7 @@ jobs:
           trap cleanup EXIT
           printf 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\\n' >&"${SNAPSHOT_HOLDER[1]}"
           printf 'SELECT pg_export_snapshot();\\n' >&"${SNAPSHOT_HOLDER[1]}"
-          IFS= read -r snapshot_id <&"${SNAPSHOT_HOLDER[0]}"
+          IFS= read -r -t 30 snapshot_id <&"${SNAPSHOT_HOLDER[0]}"
           test -n "$snapshot_id"
           printf 'SELECT pg_sleep(120);\\n' >&"${SNAPSHOT_HOLDER[1]}"
           psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "UPDATE public.duno_snapshot_probe SET payload = 'value-after-exported-snapshot' WHERE id = 1"
