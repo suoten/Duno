@@ -2260,7 +2260,7 @@ watch(securityTab, (tab) => {
                   <td>{{ candidate.latestVerificationStatus || '无记录' }}</td>
                   <td>{{ candidate.latestArchiveStatus || '无记录' }}</td>
                   <td>{{ candidate.restoreExecutionCount }}</td>
-                  <td><strong>{{ candidate.eligible ? '候选' : '保留' }}</strong><small class="table-subtitle">{{ ({ KEEP_LATEST: '保留最新份数', MINIMUM_AGE_NOT_REACHED: '未达到最小保存期', NOT_ATTESTED: '缺少完整性见证', VERIFICATION_NOT_MATCH: '文件校验未匹配', ARCHIVE_NOT_VALID: '归档检查未通过', RESTORE_HISTORY_EXISTS: '存在恢复历史', UNSUPPORTED_STORAGE: '暂不支持该存储类型', ELIGIBLE_PREVIEW_ONLY: '满足预览条件' } as Record<string, string>)[candidate.reason] || candidate.reason }}</small></td>
+                  <td><strong>{{ candidate.eligible ? '候选' : '保留' }}</strong><small class="table-subtitle">{{ ({ KEEP_LATEST: '保留最新份数', MINIMUM_AGE_NOT_REACHED: '未达到最小保存期', NOT_ATTESTED: '缺少完整性见证', VERIFICATION_NOT_MATCH: '文件校验未匹配', ARCHIVE_NOT_VALID: '归档检查未通过', RESTORE_HISTORY_EXISTS: '存在恢复历史', UNSUPPORTED_STORAGE: '暂不支持该存储类型', ELIGIBLE_PREVIEW_ONLY: '满足预览条件', FILE_CONTENT_MISMATCH: '文件内容或大小与见证清单不一致', FILE_UNAVAILABLE: '文件缺失、不可读或路径不安全' } as Record<string, string>)[candidate.reason] || candidate.reason }}</small></td>
                 </tr>
                 <tr v-if="retentionPlan.candidates.length === 0"><td colspan="7" class="empty-state">暂无备份记录，暂时没有可评估的保留对象。</td></tr>
               </tbody></table></div>

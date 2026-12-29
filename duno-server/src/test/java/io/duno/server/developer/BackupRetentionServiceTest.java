@@ -4,10 +4,15 @@ import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
 import java.time.Instant;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -15,40 +20,44 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class BackupRetentionServiceTest {
+    @TempDir Path storageRoot;
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final BackupRetentionService service = new BackupRetentionService(jdbc, authorization);
+    private BackupRetentionService service() { return new BackupRetentionService(jdbc, authorization, storageRoot.toString()); }
 
     @Test
     void requiresReadPermissionBeforeQueryingRetentionEvidence() {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
 
-        assertThrows(IdentityAccessDeniedException.class, () -> service.preview(30, 3, 100));
+        assertThrows(IdentityAccessDeniedException.class, () -> service().preview(30, 3, 100));
         verifyNoInteractions(jdbc);
     }
 
     @Test
     void rejectsOutOfRangeRetentionParametersBeforeQuerying() {
-        assertThrows(IllegalArgumentException.class, () -> service.preview(0, 3, 100));
-        assertThrows(IllegalArgumentException.class, () -> service.preview(3651, 3, 100));
-        assertThrows(IllegalArgumentException.class, () -> service.preview(30, 0, 100));
-        assertThrows(IllegalArgumentException.class, () -> service.preview(30, 101, 100));
-        assertThrows(IllegalArgumentException.class, () -> service.preview(30, 3, 201));
+        assertThrows(IllegalArgumentException.class, () -> service().preview(0, 3, 100));
+        assertThrows(IllegalArgumentException.class, () -> service().preview(3651, 3, 100));
+        assertThrows(IllegalArgumentException.class, () -> service().preview(30, 0, 100));
+        assertThrows(IllegalArgumentException.class, () -> service().preview(30, 101, 100));
+        assertThrows(IllegalArgumentException.class, () -> service().preview(30, 3, 201));
         verifyNoInteractions(jdbc);
     }
 
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
-    void returnsOnlyDatabaseClassifiedPreviewCandidatesAndKeepsPolicyVisible() {
+    void returnsOnlyDatabaseClassifiedPreviewCandidatesAndKeepsPolicyVisible() throws Exception {
+        byte[] content = "verified backup bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Files.write(storageRoot.resolve("backup.dump"), content);
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
         var candidate = new BackupRetentionService.RetentionCandidate(7, "local://backup.dump",
-                "a".repeat(64), 1024, "FULL", "ATTESTED", Instant.EPOCH, 4,
+                hash, content.length, "FULL", "ATTESTED", Instant.EPOCH, 4,
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any()))
                 .thenReturn(List.of(candidate));
         when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact", Long.class)).thenReturn(245L);
 
-        var plan = service.preview(30, 3, 100);
+        var plan = service().preview(30, 3, 100);
 
         assertEquals(30, plan.minimumAgeDays());
         assertEquals(3, plan.retainLatestPerKind());
@@ -61,10 +70,37 @@ class BackupRetentionServiceTest {
     }
 
     @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void changedFileIsNeverPresentedAsEligibleEvenWhenLatestDatabaseVerificationMatched() throws Exception {
+        Files.writeString(storageRoot.resolve("backup.dump"), "changed after verification");
+        var candidate = new BackupRetentionService.RetentionCandidate(8, "local://backup.dump",
+                "a".repeat(64), 1024, "FULL", "ATTESTED", Instant.EPOCH, 4,
+                "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
+        when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any())).thenReturn(List.of(candidate));
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact", Long.class)).thenReturn(1L);
+        var plan = service().preview(30, 3, 100);
+        assertFalse(plan.candidates().get(0).eligible());
+        assertEquals("FILE_CONTENT_MISMATCH", plan.candidates().get(0).reason());
+        assertEquals(0, plan.eligibleCandidateCount());
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void missingFileIsNeverPresentedAsEligible() {
+        var candidate = new BackupRetentionService.RetentionCandidate(9, "local://missing.dump",
+                "a".repeat(64), 1024, "FULL", "ATTESTED", Instant.EPOCH, 4,
+                "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
+        when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any())).thenReturn(List.of(candidate));
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact", Long.class)).thenReturn(1L);
+        var plan = service().preview(30, 3, 100);
+        assertFalse(plan.candidates().get(0).eligible());
+        assertEquals("FILE_UNAVAILABLE", plan.candidates().get(0).reason());
+    }
+    @Test
     void sqlRequiresAllIndependentSafetyEvidenceBeforeEligibility() {
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any())).thenReturn(List.of());
         when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact", Long.class)).thenReturn(0L);
-        service.preview(45, 5, 50);
+        service().preview(45, 5, 50);
 
         var sql = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(jdbc).query(sql.capture(), any(RowMapper.class), eq(5), eq(45), eq(50));

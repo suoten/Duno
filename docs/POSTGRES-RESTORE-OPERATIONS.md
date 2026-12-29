@@ -63,3 +63,6 @@ This endpoint is deliberately read-only. It does not delete files, alter append-
 
 
 The retention preview response distinguishes the total number of registered artifacts from the number of rows returned by the bounded preview query. The UI allows operators to change the minimum age and per-kind keep count before requesting a fresh preview; these values are validated both in the browser and by the API. The result limit remains capped at 200 to keep the operator view bounded.
+
+
+Before an artifact is shown as an eligible candidate, the preview now reopens the current local file using the configured storage root and recalculates its SHA-256 and byte length. A previous `MATCH` verification is not treated as current proof: if the bytes changed, the file is missing, a symlink escapes the root, or the file cannot be read, the candidate is downgraded to a non-eligible result. This remains a read-only check and does not alter the append-only verification history.
