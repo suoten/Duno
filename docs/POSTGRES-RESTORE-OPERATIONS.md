@@ -239,3 +239,19 @@ failure and retries on the next interval. Evaluation does not create reservation
 quarantines, approvals, or file deletions. Change the schedule with
 `DUNO_BACKUP_RETENTION_EVALUATION_INTERVAL_MS` and
 `DUNO_BACKUP_RETENTION_EVALUATION_INITIAL_DELAY_MS`.
+
+
+## Backup operational alert history
+
+Operational events are exposed at
+`GET /api/v1/developer/backup-artifacts/operational-alerts?limit=100`.
+The history is restricted to developer read permission. Repeated observations update
+one open event and increment its occurrence count; a healthy storage sample resolves
+the open low-space and storage-unavailable events. A later recurrence creates a new
+event, preserving the prior resolved incident.
+
+Current automatic event types include low backup-storage space, unavailable storage,
+storage-monitor sampling failures, and failed retention evaluations. Alert summaries
+are fixed safe messages; exception messages, filesystem paths, credentials, and
+backup contents are not persisted. This is an auditable in-product event history,
+not an email, SMS, or external paging integration.
