@@ -359,7 +359,7 @@ public class PostgresBackupExecutionService {
         return jdbc.query("""
                 SELECT id, status, backup_artifact_id, started_by, started_at, completed_at, detail,
                        progress_stage, last_heartbeat_at, duration_ms,
-                       GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) AS heartbeat_age_ms
+                       CASE WHEN status = 'RUNNING' THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) ELSE NULL END AS heartbeat_age_ms
                   FROM duno_backup_execution
                  ORDER BY id DESC
                  LIMIT ?

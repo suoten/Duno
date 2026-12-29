@@ -74,7 +74,7 @@ public class RestoreReportService {
         List<RestoreExecutionEvidence> executions = jdbc.query("""
                 SELECT id, status, started_by, started_at, completed_at, target_database, detail,
                        progress_stage, last_heartbeat_at, duration_ms,
-                       GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) AS heartbeat_age_ms,
+                       CASE WHEN status = 'RUNNING' THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) ELSE NULL END AS heartbeat_age_ms,
                        verification_status
                        verification_completed_at, verified_table_count, verified_migration_version,
                        verification_detail, verification_checks::text AS verification_checks
