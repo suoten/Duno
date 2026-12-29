@@ -110,4 +110,23 @@ class PostgresBackupSnapshotServiceTest {
         return service;
     }
 
+    @Test
+    void rejectsSnapshotIdleTimeoutOutsideSupportedBounds() throws Exception {
+        for (var invalid : new java.time.Duration[] {
+                java.time.Duration.ofSeconds(30),
+                java.time.Duration.ofHours(24).plusSeconds(1), null }) {
+            var service = snapshotServiceWithIdleTimeout(invalid);
+            assertThrows(IllegalStateException.class,
+                    () -> service.validateForBackupTimeout(java.time.Duration.ofSeconds(1)));
+        }
+    }
+
+    @Test
+    void rejectsBackupTimeoutThatCannotFitInsideMaximumSnapshotIdleWindow() throws Exception {
+        var service = snapshotServiceWithIdleTimeout(java.time.Duration.ofHours(24));
+        var error = assertThrows(IllegalStateException.class,
+                () -> service.validateForBackupTimeout(java.time.Duration.ofHours(24)));
+        assertTrue(error.getMessage().contains("at least PT5M longer"));
+    }
+
 }
