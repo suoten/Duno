@@ -184,6 +184,7 @@ public class PostgresRestoreExecutionService {
         return jdbc.query("""
             SELECT id, backup_artifact_id, status, started_by, started_at, completed_at, target_database, detail,
                    progress_stage, last_heartbeat_at, duration_ms,
+                   GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) AS heartbeat_age_ms,
                    verification_status, verification_completed_at, verified_table_count, verified_migration_version, verification_detail,
                    verification_checks::text AS verification_checks
               FROM duno_backup_restore_execution ORDER BY id DESC LIMIT ?
@@ -192,6 +193,7 @@ public class PostgresRestoreExecutionService {
             rs.getTimestamp("completed_at")==null?null:rs.getTimestamp("completed_at").toInstant(),
             rs.getString("target_database"),rs.getString("detail"),rs.getString("progress_stage"),
             rs.getTimestamp("last_heartbeat_at").toInstant(),(Long)rs.getObject("duration_ms"),
+            (Long)rs.getObject("heartbeat_age_ms"),
             rs.getString("verification_status"),
             rs.getTimestamp("verification_completed_at")==null?null:rs.getTimestamp("verification_completed_at").toInstant(),
             (Integer)rs.getObject("verified_table_count"),rs.getString("verified_migration_version"),
@@ -390,7 +392,7 @@ public class PostgresRestoreExecutionService {
             String verificationStatus,int verifiedTableCount,String verifiedMigrationVersion,String verificationDetail,
             String progressStage, long durationMs) {}
     public record RestoreHistory(long executionId,long backupArtifactId,String status,long startedBy,Instant startedAt,Instant completedAt,
-            String targetDatabase,String detail,String progressStage,Instant lastHeartbeatAt,Long durationMs,
+            String targetDatabase,String detail,String progressStage,Instant lastHeartbeatAt,Long durationMs,Long heartbeatAgeMs,
             String verificationStatus,Instant verificationCompletedAt,
             Integer verifiedTableCount,String verifiedMigrationVersion,String verificationDetail,
             JsonNode verificationChecks) {}

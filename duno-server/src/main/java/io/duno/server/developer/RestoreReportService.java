@@ -73,7 +73,9 @@ public class RestoreReportService {
 
         List<RestoreExecutionEvidence> executions = jdbc.query("""
                 SELECT id, status, started_by, started_at, completed_at, target_database, detail,
-                       progress_stage, last_heartbeat_at, duration_ms, verification_status,
+                       progress_stage, last_heartbeat_at, duration_ms,
+                       GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) AS heartbeat_age_ms,
+                       verification_status
                        verification_completed_at, verified_table_count, verified_migration_version,
                        verification_detail, verification_checks::text AS verification_checks
                   FROM duno_backup_restore_execution
@@ -86,6 +88,7 @@ public class RestoreReportService {
                             rs.getTimestamp("started_at").toInstant(), instant(rs.getTimestamp("completed_at")),
                             rs.getString("target_database"), rs.getString("detail"), rs.getString("progress_stage"),
                             instant(rs.getTimestamp("last_heartbeat_at")), nullableLong(rs, "duration_ms"),
+                            nullableLong(rs, "heartbeat_age_ms"),
                             rs.getString("verification_status"), instant(rs.getTimestamp("verification_completed_at")),
                             nullableInteger(rs, "verified_table_count"), rs.getString("verified_migration_version"),
                             rs.getString("verification_detail"), checks,
@@ -140,7 +143,7 @@ public class RestoreReportService {
                                             String detail, long inspectedBy, Instant inspectedAt) { }
     public record RestoreExecutionEvidence(long id, String status, long startedBy, Instant startedAt,
                                            Instant completedAt, String targetDatabase, String detail,
-                                           String progressStage, Instant lastHeartbeatAt, Long durationMs,
+                                           String progressStage, Instant lastHeartbeatAt, Long durationMs, Long heartbeatAgeMs,
                                            String verificationStatus, Instant verificationCompletedAt,
                                            Integer verifiedTableCount, String verifiedMigrationVersion,
                                            String verificationDetail, JsonNode verificationChecks,

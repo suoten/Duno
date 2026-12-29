@@ -358,7 +358,8 @@ public class PostgresBackupExecutionService {
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
                 SELECT id, status, backup_artifact_id, started_by, started_at, completed_at, detail,
-                       progress_stage, last_heartbeat_at, duration_ms
+                       progress_stage, last_heartbeat_at, duration_ms,
+                       GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) AS heartbeat_age_ms
                   FROM duno_backup_execution
                  ORDER BY id DESC
                  LIMIT ?
@@ -376,7 +377,7 @@ public class PostgresBackupExecutionService {
 
     public record ExecutionHistory(long executionId, String status, Long backupArtifactId,
                                    long startedBy, Instant startedAt, Instant completedAt, String detail,
-                                   String progressStage, Instant lastHeartbeatAt, Long durationMs) { }
+                                   String progressStage, Instant lastHeartbeatAt, Long durationMs, Long heartbeatAgeMs) { }
 
     public record ExecutionResult(long executionId, String status,
                                   BackupArtifactService.BackupArtifact artifact, Instant completedAt) { }
