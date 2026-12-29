@@ -214,42 +214,56 @@ public class BackupQuarantineDeletionExecutionService {
             """, (rs, row) -> rs.getLong(1), staleAfterMillis);
         int recovered = 0;
         for (Long executionId : staleIds) {
-            Boolean recoveredOne = jdbc.execute((ConnectionCallback<Boolean>) connection -> {
-                if (!tryAcquireExecutionLock(connection, executionId)) return false;
-                try {
-                    RecoveryEvidence evidence = inspectInterruptedFile(executionId);
-                    Boolean result = transactions.execute(status -> {
-                        int execution = jdbc.update("""
-                            UPDATE duno_backup_quarantine_deletion_execution
-                               SET status = 'FAILED', completed_at = CURRENT_TIMESTAMP,
-                                   last_heartbeat_at = CURRENT_TIMESTAMP, error_code = 'EXECUTION_INTERRUPTED',
-                                   recovery_assessment = ?, recovery_checked_at = CURRENT_TIMESTAMP,
-                                   recovery_observed_sha256 = ?, recovery_observed_size_bytes = ?
-                             WHERE id = ? AND status = 'PREPARING'
-                               AND last_heartbeat_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
-                            """, evidence.assessment(), evidence.observedSha256(), evidence.observedSizeBytes(),
-                            executionId, staleAfterMillis);
-                        if (execution != 1) return false;
-                        int quarantine = jdbc.update("""
-                            UPDATE duno_backup_quarantine
-                               SET status = 'DELETE_FAILED', last_error = 'EXECUTION_INTERRUPTED'
-                             WHERE id = (SELECT quarantine_id
-                                           FROM duno_backup_quarantine_deletion_execution WHERE id = ?)
-                               AND status = 'DELETING'
-                            """, executionId);
-                        if (quarantine != 1) {
-                            throw new IllegalStateException("孤立删除执行记录与隔离状态不一致；事务已回滚");
-                        }
-                        return true;
-                    });
-                    return Boolean.TRUE.equals(result);
-                } finally {
-                    releaseExecutionLock(connection, executionId);
-                }
-            });
-            if (Boolean.TRUE.equals(recoveredOne)) recovered++;
+            try {
+                Boolean recoveredOne = jdbc.execute((ConnectionCallback<Boolean>) connection -> {
+                    if (!tryAcquireExecutionLock(connection, executionId)) return false;
+                    try {
+                        RecoveryEvidence evidence = inspectInterruptedFile(executionId);
+                        Boolean result = transactions.execute(status -> {
+                            int execution = jdbc.update("""
+                                UPDATE duno_backup_quarantine_deletion_execution
+                                   SET status = 'FAILED', completed_at = CURRENT_TIMESTAMP,
+                                       last_heartbeat_at = CURRENT_TIMESTAMP, error_code = 'EXECUTION_INTERRUPTED',
+                                       recovery_assessment = ?, recovery_checked_at = CURRENT_TIMESTAMP,
+                                       recovery_observed_sha256 = ?, recovery_observed_size_bytes = ?
+                                 WHERE id = ? AND status = 'PREPARING'
+                                   AND last_heartbeat_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
+                                """, evidence.assessment(), evidence.observedSha256(), evidence.observedSizeBytes(),
+                                executionId, staleAfterMillis);
+                            if (execution != 1) return false;
+                            int quarantine = jdbc.update("""
+                                UPDATE duno_backup_quarantine
+                                   SET status = 'DELETE_FAILED', last_error = 'EXECUTION_INTERRUPTED'
+                                 WHERE id = (SELECT quarantine_id
+                                               FROM duno_backup_quarantine_deletion_execution WHERE id = ?)
+                                   AND status = 'DELETING'
+                                """, executionId);
+                            if (quarantine != 1) {
+                                throw new IllegalStateException("孤立删除执行记录与隔离状态不一致；事务已回滚");
+                            }
+                            return true;
+                        });
+                        return Boolean.TRUE.equals(result);
+                    } finally {
+                        releaseExecutionLock(connection, executionId);
+                    }
+                });
+                if (Boolean.TRUE.equals(recoveredOne)) recovered++;
+            } catch (RuntimeException failure) {
+                // One corrupt or concurrently transitioned row must not starve unrelated stale executions.
+                System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                        "Could not reconcile interrupted quarantine deletion; executionId={0}. "
+                                + "The row remains protected for a later retry or manual investigation.",
+                        executionId);
+            }
         }
-        cleanupCommittedStagedFiles();
+        try {
+            cleanupCommittedStagedFiles();
+        } catch (RuntimeException cleanupFailure) {
+            System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                    "Could not clean committed quarantine deletion staging files; next reconciliation will retry",
+                    cleanupFailure);
+        }
         return recovered;
     }
 

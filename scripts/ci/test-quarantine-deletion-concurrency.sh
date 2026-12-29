@@ -3,11 +3,13 @@ set -euo pipefail
 export PGPASSWORD="${PGPASSWORD:-duno_ci_only}"
 PSQL=(psql --host "${PGHOST:-localhost}" --username "${PGUSER:-duno}" --dbname "${PGDATABASE:-duno_migration_test}" --no-psqlrc --set ON_ERROR_STOP=1 --tuples-only --no-align)
 probe="ci_quarantine_deletion_concurrency_probe"
+reconcile_probe="ci_quarantine_deletion_reconcile_probe"
 holder_log="$(mktemp)"
 contender_log="$(mktemp)"
 cleanup() {
   if [ -n "${crash_pid:-}" ]; then kill -9 "$crash_pid" 2>/dev/null || true; wait "$crash_pid" 2>/dev/null || true; fi
-  psql --host "${PGHOST:-localhost}" --username "${PGUSER:-duno}" --dbname "${PGDATABASE:-duno_migration_test}" --set ON_ERROR_STOP=1 --command "DROP TABLE IF EXISTS public.$probe" >/dev/null 2>&1 || true
+  if [ -n "${reconcile_pid:-}" ]; then kill -9 "$reconcile_pid" 2>/dev/null || true; wait "$reconcile_pid" 2>/dev/null || true; fi
+  psql --host "${PGHOST:-localhost}" --username "${PGUSER:-duno}" --dbname "${PGDATABASE:-duno_migration_test}" --set ON_ERROR_STOP=1 --command "DROP TABLE IF EXISTS public.$probe; DROP TABLE IF EXISTS public.$reconcile_probe" >/dev/null 2>&1 || true
   rm -f "$holder_log" "$contender_log"
 }
 trap cleanup EXIT
@@ -114,5 +116,35 @@ for _ in $(seq 1 100); do
 done
 test "$rolled_back" = "0"
 echo "Crash injection: uncommitted database transaction rolled back"
+
+# Exercise stale recovery with the same session advisory-lock key and conditional heartbeat update.
+"${PSQL[@]}" --command "CREATE TABLE public.$reconcile_probe (execution_id BIGINT PRIMARY KEY, status VARCHAR(16) NOT NULL, last_heartbeat_at TIMESTAMPTZ NOT NULL); INSERT INTO public.$reconcile_probe VALUES (9002, 'PREPARING', CURRENT_TIMESTAMP - INTERVAL '10 minutes')"
+reconcile_lock="((1146441807::bigint << 32) | (9002::bigint & 4294967295))"
+reconcile_app="ci-quarantine-reconcile-worker"
+reconcile_log="$(mktemp)"
+( exec env PGAPPNAME="$reconcile_app" psql --host "${PGHOST:-localhost}" --username "${PGUSER:-duno}" --dbname "${PGDATABASE:-duno_migration_test}" --no-psqlrc --set ON_ERROR_STOP=1 --command "SELECT pg_advisory_lock($reconcile_lock); SELECT pg_sleep(120)" ) >"$reconcile_log" 2>&1 &
+reconcile_pid=$!
+reconcile_backend=""
+for _ in $(seq 1 100); do
+  reconcile_backend=$("${PSQL[@]}" --command "SELECT pid FROM pg_stat_activity WHERE application_name='$reconcile_app' AND state='active' AND query LIKE '%pg_sleep(120)%' LIMIT 1")
+  [ -n "$reconcile_backend" ] && break
+  if ! kill -0 "$reconcile_pid" 2>/dev/null; then cat "$reconcile_log"; echo "Reconciliation worker exited before acquiring advisory lock" >&2; exit 1; fi
+  sleep 0.1
+done
+test -n "$reconcile_backend"
+active_lock=$("${PSQL[@]}" --command "SELECT pg_try_advisory_lock($reconcile_lock)")
+test "$active_lock" = "f"
+active_status=$("${PSQL[@]}" --command "SELECT status FROM public.$reconcile_probe WHERE execution_id=9002")
+test "$active_status" = "PREPARING"
+echo "Reconciliation guard: live worker lock prevents stale PREPARING recovery"
+terminated=$("${PSQL[@]}" --command "SELECT pg_terminate_backend($reconcile_backend)")
+test "$terminated" = "t"
+kill -9 "$reconcile_pid" 2>/dev/null || true
+wait "$reconcile_pid" 2>/dev/null || true
+reconcile_pid=""
+rm -f "$reconcile_log"
+recovered=$("${PSQL[@]}" --command "SELECT pg_try_advisory_lock($reconcile_lock); UPDATE public.$reconcile_probe SET status='FAILED', last_heartbeat_at=CURRENT_TIMESTAMP WHERE execution_id=9002 AND status='PREPARING' AND last_heartbeat_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes' RETURNING status; SELECT pg_advisory_unlock($reconcile_lock)")
+test "$(printf '%s,' "$recovered" | tr '\n' ',')" = "t,FAILED,t,"
+echo "Reconciliation recovery: abandoned worker lock acquired and stale PREPARING row conditionally marked FAILED"
 
 echo "PostgreSQL backend-crash rollback and advisory-lock release passed."

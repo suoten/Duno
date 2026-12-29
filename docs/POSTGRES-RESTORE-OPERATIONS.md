@@ -531,6 +531,14 @@ The PostgreSQL 16 CI probe exercises the deletion concurrency indexes and adviso
 These tests cover the filesystem move boundary and the database transaction boundary independently. They do not yet simulate a complete Spring service process crash with a live production deletion request and a real mounted backup volume.
 
 
+### Cross-instance quarantine deletion reconciliation
+
+Every Duno instance runs the quarantine deletion reconciliation scheduler. A candidate is eligible only after its heartbeat is older than the configured deletion timeout plus a five-minute grace period. The scheduler then attempts the execution-specific PostgreSQL **session-level advisory lock** used by the worker. If another instance still owns that lock, the candidate is left untouched.
+
+After acquiring the lock, reconciliation inspects the original and deterministic staged paths, records the observed digest/size classification, and changes the execution to `FAILED` only with a conditional update that rechecks both `PREPARING` status and the stale-heartbeat threshold. The quarantine transition to `DELETE_FAILED` is committed in the same transaction. If any candidate cannot be inspected or updated, it remains protected and the scheduler continues with other candidates; committed staged-file cleanup is attempted independently.
+
+The PostgreSQL 16 CI probe additionally holds the exact execution-lock namespace while a stale `PREPARING` record exists and verifies that a contender cannot recover it. It then terminates the worker backend, confirms the lock is released, and performs the stale conditional transition while holding the acquired lock. This exercises the cross-instance coordination and recovery contract at the PostgreSQL session/transaction level. It is still not a full Spring application crash test with the production service and a mounted backup volume.
+
 ### Ambiguous quarantine deletion recovery evidence
 
 If both the original quarantine path and the execution-specific staging path exist after an interrupted deletion, reconciliation records `AMBIGUOUS_COPIES`. It does not select either copy, calculate a preferred digest, restore, retry deletion, or clean either file. The review queue exposes this category separately and recommends preserving both copies for storage-administrator investigation. The original managed quarantine directory and relative path are validated before the staging entry is inspected, so a staged file cannot bypass original-path safety checks.
