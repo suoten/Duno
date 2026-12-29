@@ -1,6 +1,10 @@
 package io.duno.server.developer;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -44,6 +48,68 @@ final class BackupQuarantineFileStager {
         }
         // No copy/delete fallback: atomicity is a safety requirement.
         return Files.move(normalizedSource, target, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    Path restore(long executionId, String relativePath, String expectedSha256, long expectedSizeBytes)
+            throws IOException, NoSuchAlgorithmException {
+        if (executionId < 1 || expectedSizeBytes < 0 || expectedSha256 == null
+                || !expectedSha256.matches("(?i)[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("invalid staged restore manifest");
+        }
+        Path root = configuredRoot.toRealPath();
+        Path quarantine = root.resolve(QUARANTINE_DIRECTORY);
+        if (Files.isSymbolicLink(quarantine)
+                || !Files.isDirectory(quarantine, LinkOption.NOFOLLOW_LINKS)
+                || !quarantine.toRealPath().equals(quarantine)) {
+            throw new IOException("quarantine directory is missing or unsafe");
+        }
+        if (relativePath == null || relativePath.indexOf('\\\\') >= 0) {
+            throw new IOException("quarantine restore path is unsafe");
+        }
+        Path relative = Path.of(relativePath);
+        if (relative.isAbsolute() || relative.getNameCount() != 2
+                || !QUARANTINE_DIRECTORY.equals(relative.getName(0).toString())) {
+            throw new IOException("quarantine restore path is outside the managed directory");
+        }
+        Path destination = root.resolve(relative).normalize();
+        if (!destination.startsWith(quarantine) || !destination.getParent().equals(quarantine)) {
+            throw new IOException("quarantine restore path is outside the managed directory");
+        }
+        Path staging = stagingDirectory(root, false);
+        Path staged = stagedPath(staging, executionId);
+        if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(destination) || !Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)
+                    || !matches(destination, expectedSha256, expectedSizeBytes)) {
+                throw new IOException("quarantine restore destination already exists or does not match manifest");
+            }
+            if (Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("both staged and original quarantine files exist; manual investigation required");
+            }
+            // Idempotent recovery when the file move succeeded but the review transaction did not commit.
+            return destination;
+        }
+        if (!Files.exists(staged, LinkOption.NOFOLLOW_LINKS)
+                || Files.isSymbolicLink(staged)
+                || !Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS)
+                || !matches(staged, expectedSha256, expectedSizeBytes)) {
+            throw new IOException("staged quarantine file is missing, unsafe, or does not match manifest");
+        }
+        if (!Files.getFileStore(staged).equals(Files.getFileStore(quarantine))) {
+            throw new IOException("quarantine restore must remain on the same filesystem");
+        }
+        return Files.move(staged, destination, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    private static boolean matches(Path file, String expectedSha256, long expectedSizeBytes)
+            throws IOException, NoSuchAlgorithmException {
+        if (Files.size(file) != expectedSizeBytes) return false;
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = Files.newInputStream(file)) {
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+        }
+        return HexFormat.of().formatHex(digest.digest()).equalsIgnoreCase(expectedSha256);
     }
 
     Path stagedPath(long executionId) throws IOException {

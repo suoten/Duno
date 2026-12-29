@@ -496,3 +496,27 @@ reconciliation inspects the deterministic staged path and records
 automatic retry approval: it remains preserved for independent escalation.
 This avoids treating a missing original path as proof that the file was lost.
 Atomic move is mandatory; filesystems that cannot provide it fail closed.
+
+
+## Manually restoring an interrupted staged quarantine deletion
+
+If reconciliation records `STAGED_MATCH`, the file was atomically moved to
+`.duno-quarantine-pending/{executionId}.pending` before the deletion transaction
+completed. It is not eligible for retry approval because the original quarantine
+path is absent.
+
+An independent reviewer (not the requester, approver, or executor) may submit
+`RESTORE_STAGED` through the existing deletion review endpoint. Duno rechecks
+the immutable SHA-256 and byte count against both the execution manifest and
+the observed recovery evidence, validates the quarantine destination and
+staging directory against symbolic links and path traversal, requires the
+original destination to be absent (or already contain the exact same file for
+idempotent recovery), and performs an atomic same-filesystem move. A conflicting
+destination or mismatched staged file fails closed.
+
+The append-only review record and security audit are committed in the same
+database transaction. If that transaction is interrupted after the file move,
+a repeated reviewed operation can confirm the exact original file already
+exists and complete the audit record without overwriting it. This operation
+restores the file to quarantine; it does not approve deletion or release the
+retention reservation.

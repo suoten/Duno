@@ -5,6 +5,10 @@ import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Value;
+import java.nio.file.Path;
+import java.io.IOException;
+import java.security.NoSuchAlgorithmException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,11 +28,14 @@ import java.util.Locale;
 public class BackupQuarantineDeletionReviewService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final String storageRoot;
 
     public BackupQuarantineDeletionReviewService(
-            JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+            JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+            @Value("${duno.backup.local-storage-root:}") String storageRoot) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.storageRoot = storageRoot;
     }
 
     @Transactional
@@ -43,14 +50,20 @@ public class BackupQuarantineDeletionReviewService {
         try {
             target = jdbc.queryForObject("""
                 SELECT e.id, e.quarantine_id, e.executed_by, e.recovery_assessment,
-                       r.requested_by, r.approved_by, e.error_code, e.status
+                       r.requested_by, r.approved_by, e.error_code, e.status,
+                       q.quarantine_relative_path, e.verified_sha256, e.verified_size_bytes,
+                       e.recovery_observed_sha256, e.recovery_observed_size_bytes
                   FROM duno_backup_quarantine_deletion_execution e
                   JOIN duno_backup_quarantine_deletion_request r ON r.id = e.deletion_request_id
+                  JOIN duno_backup_quarantine q ON q.id = e.quarantine_id
                  WHERE e.id = ?
                 """, (rs, row) -> new ReviewTarget(rs.getLong("id"), rs.getLong("quarantine_id"),
                     rs.getLong("executed_by"), rs.getString("recovery_assessment"),
                     rs.getLong("requested_by"), rs.getLong("approved_by"),
-                    rs.getString("error_code"), rs.getString("status")), executionId);
+                    rs.getString("error_code"), rs.getString("status"),
+                    rs.getString("quarantine_relative_path"), rs.getString("verified_sha256"),
+                    rs.getLong("verified_size_bytes"), rs.getString("recovery_observed_sha256"),
+                    nullableLong(rs, "recovery_observed_size_bytes")), executionId);
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("删除执行记录不存在");
         }
@@ -62,6 +75,25 @@ public class BackupQuarantineDeletionReviewService {
         if ("RETRY_APPROVED".equals(decision)
                 && !isRetryEligible(target.errorCode(), target.assessment())) {
             throw new IllegalStateException("仅中断或文件系统删除失败且文件摘要、大小均匹配时才允许批准重试");
+        }
+        if ("RESTORE_STAGED".equals(decision)) {
+            if (!"EXECUTION_INTERRUPTED".equals(target.errorCode())
+                    || !"STAGED_MATCH".equals(target.assessment())
+                    || target.observedSha256() == null
+                    || !target.expectedSha256().equalsIgnoreCase(target.observedSha256())
+                    || target.observedSizeBytes() == null
+                    || target.expectedSizeBytes() != target.observedSizeBytes()) {
+                throw new IllegalStateException("只有摘要和大小均匹配的中断暂存文件才允许恢复原位");
+            }
+            if (storageRoot == null || storageRoot.isBlank()) {
+                throw new IllegalStateException("未配置隔离文件存储根目录，拒绝恢复暂存文件");
+            }
+            try {
+                new BackupQuarantineFileStager(Path.of(storageRoot)).restore(
+                        executionId, target.relativePath(), target.expectedSha256(), target.expectedSizeBytes());
+            } catch (IOException | NoSuchAlgorithmException failure) {
+                throw new IllegalStateException("暂存文件恢复失败；原文件与暂存证据均予以保留", failure);
+            }
         }
         try {
             Review saved = jdbc.queryForObject("""
@@ -144,7 +176,7 @@ public class BackupQuarantineDeletionReviewService {
     static String validateAssessmentFilter(String assessment) {
         if (assessment == null || assessment.isBlank()) return null;
         String value = assessment.trim().toUpperCase(Locale.ROOT);
-        if (!List.of("PRESENT_MATCH", "PRESENT_MISMATCH", "MISSING", "UNSAFE_PATH", "UNAVAILABLE")
+        if (!List.of("PRESENT_MATCH", "PRESENT_MISMATCH", "STAGED_MATCH", "STAGED_MISMATCH", "MISSING", "UNSAFE_PATH", "UNAVAILABLE")
                 .contains(value)) {
             throw new IllegalArgumentException("不支持的文件恢复证据分类");
         }
@@ -176,6 +208,8 @@ public class BackupQuarantineDeletionReviewService {
         }
         return switch (assessment == null ? "" : assessment) {
             case "PRESENT_MATCH" -> "核对原始清单与现场文件；由独立审核人批准后才可重新执行，执行时仍会重新校验。";
+            case "STAGED_MATCH" -> "暂存文件与原始清单匹配；由独立审核人提交 RESTORE_STAGED 后原子恢复到隔离目录。";
+            case "STAGED_MISMATCH" -> "暂存文件与原始清单不匹配；禁止恢复或删除，保全证据并升级存储管理员。";
             case "PRESENT_MISMATCH" -> "禁止重试删除；保全文件与摘要证据，调查文件变更来源并升级存储管理员。";
             case "MISSING" -> "禁止将缺失视为删除成功；核对挂载、目录和存储快照，升级人工调查。";
             case "UNSAFE_PATH" -> "禁止访问或删除该路径；检查符号链接、目录权限与路径边界，升级安全调查。";
@@ -196,8 +230,8 @@ public class BackupQuarantineDeletionReviewService {
     }
 
     static void validateDecision(String disposition, String reason) {
-        if (!"RETRY_APPROVED".equals(disposition) && !"ESCALATED".equals(disposition)) {
-            throw new IllegalArgumentException("人工核查结论仅支持 RETRY_APPROVED 或 ESCALATED");
+        if (!List.of("RETRY_APPROVED", "ESCALATED", "RESTORE_STAGED").contains(disposition)) {
+            throw new IllegalArgumentException("人工核查结论仅支持 RETRY_APPROVED、ESCALATED 或 RESTORE_STAGED");
         }
         if (reason == null || reason.isBlank() || reason.length() > 500) {
             throw new IllegalArgumentException("人工核查原因必须为1到500个字符");
@@ -226,7 +260,8 @@ public class BackupQuarantineDeletionReviewService {
             rs.getTimestamp("reviewed_at").toInstant());
 
     private record ReviewTarget(long id, long quarantineId, long executedBy, String assessment,
-            long requestedBy, long approvedBy, String errorCode, String status) { }
+            long requestedBy, long approvedBy, String errorCode, String status, String relativePath,
+            String expectedSha256, long expectedSizeBytes, String observedSha256, Long observedSizeBytes) { }
 
     public record Review(long id, long executionId, long quarantineId, String disposition,
             String reason, long reviewedBy, Instant reviewedAt) { }

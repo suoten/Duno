@@ -7,6 +7,8 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -49,6 +51,67 @@ class BackupQuarantineFileStagerTest {
         assertEquals(staged, recovered);
         assertEquals("recoverable after crash", Files.readString(recovered));
         assertFalse(Files.exists(source));
+    }
+
+    @Test
+    void restoresMatchingStagedFileAtomicallyToOriginalQuarantinePath() throws Exception {
+        String content = "recoverable staged backup";
+        Path source = root.resolve(".duno-quarantine/backup.dump");
+        Files.writeString(source, content);
+        BackupQuarantineFileStager stager = stager();
+        stager.stage(source, 88);
+        String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        Path restored = stager.restore(88, ".duno-quarantine/backup.dump", sha,
+                content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+
+        assertEquals(source, restored);
+        assertEquals(content, Files.readString(source));
+        assertFalse(Files.exists(root.resolve(".duno-quarantine-pending/88.pending")));
+    }
+
+    @Test
+    void refusesRestoreWhenStagedFileDoesNotMatchManifest() throws Exception {
+        Path source = root.resolve(".duno-quarantine/backup.dump");
+        Files.writeString(source, "original");
+        BackupQuarantineFileStager stager = stager();
+        stager.stage(source, 89);
+
+        assertThrows(IOException.class, () -> stager.restore(89,
+                ".duno-quarantine/backup.dump", "0".repeat(64), 8));
+        assertFalse(Files.exists(source));
+        assertTrue(Files.exists(root.resolve(".duno-quarantine-pending/89.pending")));
+    }
+
+    @Test
+    void refusesRestoreWhenOriginalDestinationIsOccupied() throws Exception {
+        Path source = root.resolve(".duno-quarantine/backup.dump");
+        Files.writeString(source, "staged content");
+        BackupQuarantineFileStager stager = stager();
+        stager.stage(source, 90);
+        Files.writeString(source, "unrelated replacement");
+
+        assertThrows(IOException.class, () -> stager.restore(90,
+                ".duno-quarantine/backup.dump", "0".repeat(64), 14));
+        assertEquals("unrelated replacement", Files.readString(source));
+        assertTrue(Files.exists(root.resolve(".duno-quarantine-pending/90.pending")));
+    }
+
+    @Test
+    void restoreIsIdempotentAfterMoveSucceededButReviewCommitWasInterrupted() throws Exception {
+        String content = "already restored";
+        Path source = root.resolve(".duno-quarantine/backup.dump");
+        Files.writeString(source, content);
+        BackupQuarantineFileStager stager = stager();
+        stager.stage(source, 91);
+        String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        stager.restore(91, ".duno-quarantine/backup.dump", sha, content.length());
+
+        Path repeated = stager.restore(91, ".duno-quarantine/backup.dump", sha, content.length());
+        assertEquals(source, repeated);
+        assertEquals(content, Files.readString(source));
     }
 
     @Test
