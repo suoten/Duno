@@ -13,6 +13,7 @@ import io.duno.server.developer.BackupRetentionReservationService;
 import io.duno.server.developer.BackupQuarantineService;
 import io.duno.server.developer.BackupQuarantineDeletionApprovalService;
 import io.duno.server.developer.BackupQuarantineDeletionExecutionService;
+import io.duno.server.developer.BackupStorageCapacityService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -41,6 +42,7 @@ public class BackupArtifactController {
     private final BackupQuarantineService quarantine;
     private final BackupQuarantineDeletionApprovalService deletionApprovals;
     private final BackupQuarantineDeletionExecutionService deletionExecutions;
+    private final BackupStorageCapacityService storageCapacity;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
                                     BackupArtifactStorageService storage, PostgresBackupExecutionService postgresBackup,
@@ -49,7 +51,8 @@ public class BackupArtifactController {
                                     BackupRetentionReservationService retentionReservations,
                                     BackupQuarantineService quarantine,
                                     BackupQuarantineDeletionApprovalService deletionApprovals,
-                                    BackupQuarantineDeletionExecutionService deletionExecutions) {
+                                    BackupQuarantineDeletionExecutionService deletionExecutions,
+                                    BackupStorageCapacityService storageCapacity) {
         this.backups = backups;
         this.verification = verification;
         this.storage = storage;
@@ -62,6 +65,7 @@ public class BackupArtifactController {
         this.quarantine = quarantine;
         this.deletionApprovals = deletionApprovals;
         this.deletionExecutions = deletionExecutions;
+        this.storageCapacity = storageCapacity;
     }
 
     @GetMapping
@@ -75,6 +79,11 @@ public class BackupArtifactController {
             @Valid @RequestBody RegisterRequest body, HttpServletRequest request) {
         return ApiResponse.ok(backups.register(body.storageReference(), body.sha256(),
                 body.sizeBytes(), body.backupKind()), traceId(request));
+    }
+
+    @GetMapping("/storage-capacity")
+    public ApiResponse<BackupStorageCapacityService.StorageCapacity> storageCapacity(HttpServletRequest request) {
+        return ApiResponse.ok(storageCapacity.inspect(), traceId(request));
     }
 
     @GetMapping("/retention-plan")

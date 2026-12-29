@@ -1,0 +1,109 @@
+package io.duno.server.developer;
+
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileStoreAttributeView;
+import java.time.Instant;
+import java.util.List;
+
+/**
+ * Read-only view of the filesystem containing the configured backup root and the
+ * database's registered local backup manifests. Filesystem capacity is mount-wide,
+ * not a measurement of bytes owned exclusively by Duno.
+ */
+@Service
+public class BackupStorageCapacityService {
+    private final JdbcTemplate jdbc;
+    private final PermissionAuthorizationService authorization;
+    private final String storageRoot;
+    private final long minimumFreeBytes;
+    private final int lowSpaceThresholdPercent;
+
+    public BackupStorageCapacityService(JdbcTemplate jdbc,
+            PermissionAuthorizationService authorization,
+            @Value("${duno.backup.local-storage-root:}") String storageRoot,
+            @Value("${duno.backup.storage-minimum-free-bytes:0}") long minimumFreeBytes,
+            @Value("${duno.backup.storage-low-space-threshold-percent:15}") int lowSpaceThresholdPercent) {
+        this.jdbc = jdbc;
+        this.authorization = authorization;
+        this.storageRoot = storageRoot;
+        this.minimumFreeBytes = minimumFreeBytes;
+        this.lowSpaceThresholdPercent = lowSpaceThresholdPercent;
+    }
+
+    @Transactional(readOnly = true)
+    public StorageCapacity inspect() {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (minimumFreeBytes < 0 || lowSpaceThresholdPercent < 1 || lowSpaceThresholdPercent > 99) {
+            throw new IllegalStateException("DUNO_BACKUP_STORAGE capacity threshold configuration is invalid");
+        }
+
+        List<ArtifactStatusUsage> statusUsage = jdbc.query("""
+            SELECT status, COUNT(*) AS artifact_count, COALESCE(SUM(size_bytes), 0) AS total_size_bytes
+              FROM duno_backup_artifact
+             WHERE storage_reference LIKE 'local://%'
+             GROUP BY status ORDER BY status
+            """, (rs, rowNum) -> new ArtifactStatusUsage(
+                rs.getString("status"), rs.getLong("artifact_count"), rs.getLong("total_size_bytes")));
+
+        long registeredCount = statusUsage.stream().mapToLong(ArtifactStatusUsage::artifactCount).sum();
+        long registeredBytes = statusUsage.stream().mapToLong(ArtifactStatusUsage::totalSizeBytes).sum();
+        long attestedCount = statusUsage.stream().filter(row -> "ATTESTED".equals(row.status()))
+                .mapToLong(ArtifactStatusUsage::artifactCount).sum();
+        long attestedBytes = statusUsage.stream().filter(row -> "ATTESTED".equals(row.status()))
+                .mapToLong(ArtifactStatusUsage::totalSizeBytes).sum();
+
+        if (storageRoot == null || storageRoot.isBlank()) {
+            return unavailable("UNCONFIGURED", registeredCount, registeredBytes, attestedCount, attestedBytes,
+                    statusUsage, "尚未配置本地备份存储根目录；数据库清单统计仍然可用。");
+        }
+
+        try {
+            Path root = Path.of(storageRoot).toRealPath();
+            if (!Files.isDirectory(root)) {
+                return unavailable("STORAGE_UNAVAILABLE", registeredCount, registeredBytes,
+                        attestedCount, attestedBytes, statusUsage, "配置的备份存储根目录不可用或不是目录。");
+            }
+            var fileStore = Files.getFileStore(root);
+            long total = Math.max(0, fileStore.getTotalSpace());
+            long usable = Math.max(0, fileStore.getUsableSpace());
+            long used = Math.max(0, total - Math.min(total, usable));
+            int freePercent = total == 0 ? 0 : (int) Math.min(100, (usable * 100.0) / total);
+            String status = usable <= minimumFreeBytes || freePercent <= lowSpaceThresholdPercent
+                    ? "LOW_SPACE" : "HEALTHY";
+            String note = "文件系统容量为备份根目录所在挂载卷的整体容量，并非 Duno 独占容量；注册文件字节数来自数据库清单，不代表文件均存在或可读取。";
+            return new StorageCapacity(true, status, total, usable, used, freePercent,
+                    minimumFreeBytes, lowSpaceThresholdPercent, registeredCount, registeredBytes,
+                    attestedCount, attestedBytes, statusUsage, Instant.now(), note);
+        } catch (IOException | RuntimeException unavailable) {
+            return unavailable("STORAGE_UNAVAILABLE", registeredCount, registeredBytes,
+                    attestedCount, attestedBytes, statusUsage,
+                    "无法读取备份存储根目录所在文件系统的容量信息；请检查挂载状态和目录权限。");
+        }
+    }
+
+    private StorageCapacity unavailable(String status, long registeredCount, long registeredBytes,
+            long attestedCount, long attestedBytes, List<ArtifactStatusUsage> usage, String note) {
+        return new StorageCapacity(storageRoot != null && !storageRoot.isBlank(), status,
+                0, 0, 0, 0, minimumFreeBytes, lowSpaceThresholdPercent,
+                registeredCount, registeredBytes, attestedCount, attestedBytes,
+                usage, Instant.now(), note);
+    }
+
+    public record ArtifactStatusUsage(String status, long artifactCount, long totalSizeBytes) { }
+
+    public record StorageCapacity(boolean configured, String status,
+            long filesystemTotalBytes, long filesystemUsableBytes, long filesystemUsedBytes,
+            int filesystemFreePercent, long minimumFreeBytes, int lowSpaceThresholdPercent,
+            long registeredLocalArtifacts, long registeredLocalBytes,
+            long attestedLocalArtifacts, long attestedLocalBytes,
+            List<ArtifactStatusUsage> artifactStatusUsage, Instant measuredAt, String scopeNote) { }
+}

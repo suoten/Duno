@@ -1,0 +1,63 @@
+package io.duno.server.developer;
+
+import io.duno.server.identity.PermissionAuthorizationService;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class BackupStorageCapacityServiceTest {
+    @TempDir Path root;
+
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+
+    @Test
+    void reportsFilesystemAndRegisteredArtifactUsageSeparately() {
+        when(jdbc.query(contains("GROUP BY status"), any(RowMapper.class)))
+                .thenReturn(List.of(
+                        new BackupStorageCapacityService.ArtifactStatusUsage("ATTESTED", 3, 900L),
+                        new BackupStorageCapacityService.ArtifactStatusUsage("REGISTERED", 2, 300L)));
+
+        var result = new BackupStorageCapacityService(jdbc, authorization, root.toString(),
+                1, 15).inspect();
+
+        assertTrue(result.configured());
+        assertTrue(List.of("HEALTHY", "LOW_SPACE").contains(result.status()));
+        assertTrue(result.filesystemTotalBytes() >= result.filesystemUsableBytes());
+        assertEquals(5, result.registeredLocalArtifacts());
+        assertEquals(1200, result.registeredLocalBytes());
+        assertEquals(3, result.attestedLocalArtifacts());
+        assertEquals(900, result.attestedLocalBytes());
+        assertTrue(result.scopeNote().contains("并非 Duno 独占容量"));
+        verify(authorization).requireCurrentUserPermission(
+                io.duno.server.identity.PermissionCodes.Developer.MODEL_READ);
+    }
+
+    @Test
+    void reportsUnconfiguredStorageWithoutLosingDatabaseInventory() {
+        when(jdbc.query(contains("GROUP BY status"), any(RowMapper.class)))
+                .thenReturn(List.of(new BackupStorageCapacityService.ArtifactStatusUsage("REGISTERED", 1, 42L)));
+
+        var result = new BackupStorageCapacityService(jdbc, authorization, "", 0, 15).inspect();
+
+        assertEquals("UNCONFIGURED", result.status());
+        assertEquals(1, result.registeredLocalArtifacts());
+        assertEquals(42, result.registeredLocalBytes());
+        assertEquals(0, result.filesystemTotalBytes());
+    }
+
+    @Test
+    void rejectsInvalidCapacityThresholdConfiguration() {
+        var service = new BackupStorageCapacityService(jdbc, authorization, root.toString(), -1, 15);
+        assertThrows(IllegalStateException.class, service::inspect);
+        verifyNoInteractions(jdbc);
+    }
+}

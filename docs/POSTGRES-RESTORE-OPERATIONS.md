@@ -182,3 +182,24 @@ in the requested page. `eligibleCandidateCount` therefore describes file-verifie
 eligible entries in that page, while `databaseEligibleCandidateCount` describes all
 database-qualified entries before per-file revalidation. The endpoint remains preview-only
 and never deletes files.
+
+
+## Backup storage capacity monitoring
+
+The read-only endpoint `GET /api/v1/developer/backup-artifacts/storage-capacity`
+reports the filesystem capacity of the mount containing
+`DUNO_BACKUP_LOCAL_STORAGE_ROOT`, alongside registered local artifact counts and
+manifest bytes grouped by artifact status. It requires developer read permission and
+does not traverse every backup file.
+
+The filesystem figures are mount-wide, not Duno-exclusive usage. Registered manifest
+bytes are database metadata totals and do not prove that every file still exists or is
+readable. Use platform file verification and quarantine integrity checks for that
+evidence; do not subtract manifest bytes from filesystem usage to infer free capacity.
+
+The endpoint returns `UNCONFIGURED` when no root is configured,
+`STORAGE_UNAVAILABLE` when the mount cannot be inspected, `LOW_SPACE` when the
+free-space threshold is reached, and `HEALTHY` otherwise. Defaults are
+`DUNO_BACKUP_STORAGE_LOW_SPACE_THRESHOLD_PERCENT=15` and
+`DUNO_BACKUP_STORAGE_MINIMUM_FREE_BYTES=0`. Invalid threshold configuration fails
+closed. The endpoint is observational only and never triggers cleanup or deletion.
