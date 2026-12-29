@@ -63,7 +63,7 @@ class BackupQuarantineDeletionProcessCrashIntegrationTest {
             assertTrue(holder.waitFor(10, TimeUnit.SECONDS), "hard-killed holder JVM must exit");
             boolean recoveredLock = false;
             for (int attempt = 0; attempt < 30; attempt++) {
-                if (probe(java, classpath, jdbcUrl, username, password, executionId,
+                if (probe(javaExecutable, classpath, jdbcUrl, username, password, executionId,
                         root.resolve("probe-after-crash-" + attempt))) {
                     recoveredLock = true;
                     break;
