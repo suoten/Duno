@@ -21,14 +21,15 @@ class PostgresBackupExecutionServiceTest {
  PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
  @AfterEach void clearContext() { SecurityContextHolder.clearContext(); }
  @Test void rejectsSnapshotTimeoutThatCannotCoverBackupExecutionBeforeCreatingExecution() throws Exception {
+  var snapshotService = new PostgresBackupSnapshotService(mock(javax.sql.DataSource.class),
+    mock(PostgresTableDigestService.class));
   var field = PostgresBackupSnapshotService.class.getDeclaredField("snapshotMaxIdle");
   field.setAccessible(true);
-  field.set(snapshots, Duration.ofMinutes(14));
-  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
+  field.set(snapshotService, Duration.ofMinutes(14));
+  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshotService, authorization,
     root.toString(), "pg_dump", "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofMinutes(10));
   assertThrows(IllegalStateException.class, service::executeFullBackup);
-  verify(snapshots).validateForBackupTimeout(Duration.ofMinutes(10));
   verifyNoInteractions(jdbc, artifacts);
  }
  @Test void executesPgDumpAndRegistersItsDigest() throws Exception {
