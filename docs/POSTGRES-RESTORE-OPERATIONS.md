@@ -418,3 +418,13 @@ The request stores the terminal execution ID and completion timestamp. Database
 constraints and a transition trigger reject manual EXECUTED updates, mismatched
 execution IDs, or attempts to mark a request complete before all three conditions
 hold. This keeps approval history distinct from actual physical completion.
+
+
+### Concurrent physical deletion guard
+
+The deletion execution history now has two partial unique indexes: at most one
+PREPARING execution per deletion request and at most one PREPARING execution
+per quarantine record. This is a database-level backstop to the service's
+request/quarantine row locks and per-execution advisory lock. Failed attempts
+remain append-only and do not block a later manually reviewed retry. CI checks
+that both indexes are installed after all PostgreSQL migrations.
