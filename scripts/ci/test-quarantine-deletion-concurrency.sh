@@ -138,12 +138,13 @@ active_status=$("${PSQL[@]}" --command "SELECT status FROM public.$reconcile_pro
 test "$active_status" = "PREPARING"
 echo "Reconciliation guard: live worker lock prevents stale PREPARING recovery"
 terminated=$("${PSQL[@]}" --command "SELECT pg_terminate_backend($reconcile_backend)")
+echo "Reconciliation backend termination result: $terminated"
 test "$terminated" = "t"
-kill -9 "$reconcile_pid" 2>/dev/null || true
 wait "$reconcile_pid" 2>/dev/null || true
 reconcile_pid=""
 rm -f "$reconcile_log"
 recovered=$("${PSQL[@]}" --command "SELECT pg_try_advisory_lock($reconcile_lock); UPDATE public.$reconcile_probe SET status='FAILED', last_heartbeat_at=CURRENT_TIMESTAMP WHERE execution_id=9002 AND status='PREPARING' AND last_heartbeat_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes' RETURNING status; SELECT pg_advisory_unlock($reconcile_lock)")
+echo "Reconciliation conditional transition output: [$recovered]"
 test "$(printf '%s,' "$recovered" | tr '\n' ',')" = "t,FAILED,t,"
 echo "Reconciliation recovery: abandoned worker lock acquired and stale PREPARING row conditionally marked FAILED"
 
