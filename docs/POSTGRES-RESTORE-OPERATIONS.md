@@ -333,3 +333,17 @@ The quarantine record and its audit event retain the evaluation ID alongside
 the reservation ID. PostgreSQL independently enforces this provenance for
 new quarantine records. Historical quarantine records remain readable with a
 null evaluation ID.
+
+
+## Evaluation provenance through physical deletion
+
+Physical deletion requests and execution records now carry the retention
+evaluation ID from the quarantine record. New requests are accepted only when
+the quarantine, active reservation, successful evaluation, candidate
+snapshot, and current policy version still agree. Approval rechecks that
+relationship. Execution rechecks it after hashing the quarantined file and
+immediately before unlinking; a session-level PostgreSQL advisory lock also
+serializes the unlink window against retention policy version changes.
+Historical request and execution rows are backfilled where their quarantine
+records have evaluation provenance; legacy rows without that provenance
+remain readable but cannot be used to create a new physical deletion request.

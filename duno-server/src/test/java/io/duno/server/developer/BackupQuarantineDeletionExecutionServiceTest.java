@@ -8,6 +8,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Duration;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -67,6 +68,15 @@ class BackupQuarantineDeletionExecutionServiceTest {
         assertThrows(IllegalStateException.class, () -> invalid.execute(1));
         verifyNoInteractions(jdbc, transactions);
     }
+    @Test
+    void executionHistoryExposesEvaluationProvenance() {
+        BackupQuarantineDeletionExecutionService.Execution execution =
+                new BackupQuarantineDeletionExecutionService.Execution(1, 2, 3, 4, 44L,
+                        "SUCCEEDED", "a".repeat(64), 10, Instant.EPOCH, Instant.EPOCH,
+                        Instant.EPOCH.plusSeconds(1), 5, null);
+        assertEquals(44L, execution.evaluationId());
+    }
+
     @Test
     void staleTimeoutIncludesFiveMinuteGracePeriod() {
         assertEquals(Duration.ofHours(2).plusMinutes(5).toMillis(),

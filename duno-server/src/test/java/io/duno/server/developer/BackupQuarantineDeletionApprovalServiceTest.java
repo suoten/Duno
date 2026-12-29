@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Duration;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -47,6 +48,14 @@ class BackupQuarantineDeletionApprovalServiceTest {
     void listingLimitIsBounded() {
         assertThrows(IllegalArgumentException.class, () -> service().list(201));
         verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void deletionRequestExposesEvaluationProvenance() {
+        BackupQuarantineDeletionApprovalService.DeletionRequest request =
+                new BackupQuarantineDeletionApprovalService.DeletionRequest(1, 2, 3, 44L, 5,
+                        Instant.EPOCH, Instant.EPOCH.plusSeconds(1), "PENDING", null, null, null, null);
+        assertEquals(44L, request.evaluationId());
     }
 
     @Test

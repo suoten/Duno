@@ -63,19 +63,23 @@ public class BackupQuarantineDeletionApprovalService {
         try {
             request = jdbc.queryForObject("""
                 INSERT INTO duno_backup_quarantine_deletion_request
-                    (quarantine_id, backup_artifact_id, requested_by, status, not_before)
-                SELECT q.id, q.backup_artifact_id, ?, 'PENDING',
+                    (quarantine_id, backup_artifact_id, evaluation_id, requested_by, status, not_before)
+                SELECT q.id, q.backup_artifact_id, q.evaluation_id, ?, 'PENDING',
                        CURRENT_TIMESTAMP + (? * INTERVAL '1 millisecond')
                   FROM duno_backup_quarantine q
                   JOIN duno_backup_retention_reservation r
-                    ON r.id = q.retention_reservation_id AND r.status = 'RESERVED'
-                 WHERE q.id = ? AND q.status = 'QUARANTINED'
+                    ON r.id = q.retention_reservation_id AND r.status = 'RESERVED' AND r.evaluation_id = q.evaluation_id
+                  JOIN duno_backup_retention_evaluation e ON e.id = q.evaluation_id
+                   AND e.status = 'SUCCEEDED'
+                   AND e.policy_version = (SELECT MAX(version) FROM duno_backup_retention_policy_version)
+                   AND e.candidate_snapshot @> to_jsonb(q.backup_artifact_id)
+                 WHERE q.id = ? AND q.status = 'QUARANTINED' AND q.evaluation_id IS NOT NULL
                    AND q.integrity_status = 'MATCH'
                    AND q.last_integrity_check_at >= CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
                    AND q.completed_at <= CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
                    AND NOT EXISTS (SELECT 1 FROM duno_backup_restore_execution x
                                     WHERE x.backup_artifact_id = q.backup_artifact_id)
-                RETURNING id, quarantine_id, backup_artifact_id, requested_by, requested_at,
+                RETURNING id, quarantine_id, backup_artifact_id, evaluation_id, requested_by, requested_at,
                           not_before, status, approved_by, approved_at, cancelled_by, cancelled_at
                 """, MAPPER, actor, approvalCoolingPeriod.toMillis(), quarantineId,
                 integrityMaxAge.toMillis(), minimumQuarantineAge.toMillis());
@@ -93,6 +97,7 @@ public class BackupQuarantineDeletionApprovalService {
         long actor = actorId();
         DeletionRequest current = find(requestId);
         if (!"PENDING".equals(current.status())) throw new IllegalStateException("删除申请不处于待审批状态");
+        assertCurrentEvaluation(current);
         if (current.requestedBy() == actor) throw new IllegalStateException("物理删除申请人不能审批自己的申请");
         BackupQuarantineService.QuarantineRecord file = quarantine.verifyIntegrity(current.quarantineId());
         if (!"MATCH".equals(file.integrityStatus())
@@ -133,7 +138,7 @@ public class BackupQuarantineDeletionApprovalService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
-            SELECT id, quarantine_id, backup_artifact_id, requested_by, requested_at,
+            SELECT id, quarantine_id, backup_artifact_id, evaluation_id, requested_by, requested_at,
                    not_before, status, approved_by, approved_at, cancelled_by, cancelled_at
               FROM duno_backup_quarantine_deletion_request
              ORDER BY id DESC LIMIT ?
@@ -143,13 +148,41 @@ public class BackupQuarantineDeletionApprovalService {
     private DeletionRequest find(long id) {
         try {
             return jdbc.queryForObject("""
-                SELECT id, quarantine_id, backup_artifact_id, requested_by, requested_at,
+                SELECT id, quarantine_id, backup_artifact_id, evaluation_id, requested_by, requested_at,
                        not_before, status, approved_by, approved_at, cancelled_by, cancelled_at
                   FROM duno_backup_quarantine_deletion_request WHERE id = ?
                 """, MAPPER, id);
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("物理删除申请不存在");
         }
+    }
+
+    private void assertCurrentEvaluation(DeletionRequest request) {
+        Boolean valid = jdbc.queryForObject("""
+            SELECT EXISTS (
+                SELECT 1
+                  FROM duno_backup_quarantine_deletion_request dr
+                  JOIN duno_backup_quarantine q ON q.id = dr.quarantine_id
+                  JOIN duno_backup_retention_reservation r
+                    ON r.id = q.retention_reservation_id AND r.status = 'RESERVED'
+                   AND r.evaluation_id = dr.evaluation_id
+                  JOIN duno_backup_retention_evaluation e ON e.id = dr.evaluation_id
+                   AND e.status = 'SUCCEEDED'
+                   AND e.policy_version = (SELECT MAX(version) FROM duno_backup_retention_policy_version)
+                   AND e.candidate_snapshot @> to_jsonb(dr.backup_artifact_id)
+                 WHERE dr.id = ? AND dr.evaluation_id IS NOT NULL
+                   AND q.evaluation_id = dr.evaluation_id
+                   AND q.backup_artifact_id = dr.backup_artifact_id
+            )
+            """, Boolean.class, request.id());
+        if (!Boolean.TRUE.equals(valid)) {
+            throw new IllegalStateException("删除申请的评估来源已失效或保留策略已更新，拒绝继续审批");
+        }
+    }
+
+    private static Long nullableLong(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+        long value = rs.getLong(column);
+        return rs.wasNull() ? null : value;
     }
 
     private void validateConfiguration() {
@@ -167,9 +200,9 @@ public class BackupQuarantineDeletionApprovalService {
         jdbc.update("""
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES (?, ?, ?, jsonb_build_object('deletionRequestId', ?, 'quarantineId', ?,
-                'backupArtifactId', ?, 'requestedBy', ?, 'status', ?))
+                'backupArtifactId', ?, 'evaluationId', ?, 'requestedBy', ?, 'status', ?))
             """, event, actor, request.requestedBy(), request.id(), request.quarantineId(),
-                request.artifactId(), request.requestedBy(), request.status());
+                request.artifactId(), request.evaluationId(), request.requestedBy(), request.status());
     }
 
     private long actorId() {
@@ -196,13 +229,13 @@ public class BackupQuarantineDeletionApprovalService {
         Long cancelledBy = rs.wasNull() ? null : canceller;
         java.sql.Timestamp cancelledAt = rs.getTimestamp("cancelled_at");
         return new DeletionRequest(rs.getLong("id"), rs.getLong("quarantine_id"),
-            rs.getLong("backup_artifact_id"), rs.getLong("requested_by"),
+            rs.getLong("backup_artifact_id"), nullableLong(rs, "evaluation_id"), rs.getLong("requested_by"),
             rs.getTimestamp("requested_at").toInstant(), rs.getTimestamp("not_before").toInstant(),
             rs.getString("status"), approvedBy, approvedAt == null ? null : approvedAt.toInstant(),
             cancelledBy, cancelledAt == null ? null : cancelledAt.toInstant());
     };
 
-    public record DeletionRequest(long id, long quarantineId, long artifactId, long requestedBy,
+    public record DeletionRequest(long id, long quarantineId, long artifactId, Long evaluationId, long requestedBy,
             Instant requestedAt, Instant notBefore, String status, Long approvedBy, Instant approvedAt,
             Long cancelledBy, Instant cancelledAt) { }
 }
