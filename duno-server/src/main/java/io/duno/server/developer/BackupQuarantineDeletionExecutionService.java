@@ -183,6 +183,12 @@ public class BackupQuarantineDeletionExecutionService {
     }
 
     private Execution finish(Prepared prepared, long actor) {
+        int execution = jdbc.update("""
+            UPDATE duno_backup_quarantine_deletion_execution
+               SET status = 'SUCCEEDED', completed_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND status = 'PREPARING'
+            """, prepared.executionId());
+        if (execution != 1) throw new IllegalStateException("文件已删除，但执行记录提交失败，需要人工核查");
         int q = jdbc.update("""
             UPDATE duno_backup_quarantine
                SET status = 'DELETED', last_error = NULL
@@ -195,12 +201,6 @@ public class BackupQuarantineDeletionExecutionService {
              WHERE id = ? AND status = 'RESERVED'
             """, actor, prepared.reservationId());
         if (reservation != 1) throw new IllegalStateException("文件已删除，但清理预留释放失败，需要人工核查");
-        int execution = jdbc.update("""
-            UPDATE duno_backup_quarantine_deletion_execution
-               SET status = 'SUCCEEDED', completed_at = CURRENT_TIMESTAMP
-             WHERE id = ? AND status = 'PREPARING'
-            """, prepared.executionId());
-        if (execution != 1) throw new IllegalStateException("文件已删除，但执行记录提交失败，需要人工核查");
         jdbc.update("""
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES ('BACKUP_QUARANTINE_FILE_DELETED', ?, ?, jsonb_build_object(
@@ -219,14 +219,14 @@ public class BackupQuarantineDeletionExecutionService {
     private void markFailed(Prepared prepared, String errorCode) {
         transactions.executeWithoutResult(status -> {
             jdbc.update("""
-                UPDATE duno_backup_quarantine SET status = 'DELETE_FAILED', last_error = ?
-                 WHERE id = ? AND status = 'DELETING'
-                """, errorCode, prepared.quarantineId());
-            jdbc.update("""
                 UPDATE duno_backup_quarantine_deletion_execution
                    SET status = 'FAILED', completed_at = CURRENT_TIMESTAMP, error_code = ?
                  WHERE id = ? AND status = 'PREPARING'
                 """, errorCode, prepared.executionId());
+            jdbc.update("""
+                UPDATE duno_backup_quarantine SET status = 'DELETE_FAILED', last_error = ?
+                 WHERE id = ? AND status = 'DELETING'
+                """, errorCode, prepared.quarantineId());
             jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('BACKUP_QUARANTINE_FILE_DELETE_FAILED', ?, ?, jsonb_build_object(
