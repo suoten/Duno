@@ -267,7 +267,7 @@ public class PostgresRestoreValidationService {
     }
 
 
-    private static String tableComparison(String table, long baselineRows, long restoredRows,
+    static String tableComparison(String table, long baselineRows, long restoredRows,
                                           String baselineSha256, String restoredSha256,
                                           boolean rowCountMatches, Boolean sha256Matches, int formatVersion) {
         var evidence = JSON.createObjectNode();
