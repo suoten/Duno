@@ -379,3 +379,23 @@ Manual review is available at POST /api/v1/developer/backup-artifacts/quarantine
 - ESCALATED records that the evidence requires out-of-band operator or storage-administrator investigation. It never enables retry.
 
 Each failed interrupted execution accepts one immutable review record. Missing, mismatched, unsafe or unavailable files can only be escalated; they cannot be approved for deletion retry. Review records are append-only and also emit a security audit event.
+
+
+### Pending manual deletion review queue
+
+Operators with developer read permission can retrieve the unreviewed interruption
+queue from GET /api/v1/developer/backup-artifacts/quarantine-deletion-reviews/pending.
+The optional `assessment` filter accepts only PRESENT_MATCH, PRESENT_MISMATCH,
+MISSING, UNSAFE_PATH, or UNAVAILABLE. Results are ordered oldest evidence first and
+include the expected manifest digest/size, the observed digest/size when safely
+available, a retry-eligibility flag, and a conservative next-action recommendation.
+The summary endpoint
+GET /api/v1/developer/backup-artifacts/quarantine-deletion-reviews/pending/summary
+returns pending counts by evidence category. Both endpoints exclude executions that
+already have an immutable human review record.
+
+Only PRESENT_MATCH is marked potentially retry-eligible; this is not permission to
+delete. A separate reviewer must still submit RETRY_APPROVED, and the execution
+path independently rechecks the current request, reservation, policy provenance,
+restore history, path safety, digest, and size. Every other evidence category is
+explicitly non-retryable and receives an investigation-oriented recommendation.

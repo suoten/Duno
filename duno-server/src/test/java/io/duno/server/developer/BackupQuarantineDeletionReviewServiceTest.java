@@ -21,4 +21,34 @@ class BackupQuarantineDeletionReviewServiceTest {
         assertThrows(IllegalArgumentException.class, () ->
                 BackupQuarantineDeletionReviewService.validateDecision("ESCALATED", "x".repeat(501)));
     }
+
+    @Test
+    void pendingQueueAcceptsOnlyKnownEvidenceFilters() {
+        assertNull(BackupQuarantineDeletionReviewService.validateAssessmentFilter(null));
+        assertEquals("PRESENT_MATCH",
+                BackupQuarantineDeletionReviewService.validateAssessmentFilter(" present_match "));
+        assertThrows(IllegalArgumentException.class,
+                () -> BackupQuarantineDeletionReviewService.validateAssessmentFilter("UNKNOWN"));
+    }
+
+    @Test
+    void onlyExactManifestMatchCanBeMarkedRetryEligible() {
+        assertTrue(BackupQuarantineDeletionReviewService.isRetryEligible("PRESENT_MATCH"));
+        for (String assessment : new String[] {
+                "PRESENT_MISMATCH", "MISSING", "UNSAFE_PATH", "UNAVAILABLE", null
+        }) {
+            assertFalse(BackupQuarantineDeletionReviewService.isRetryEligible(assessment));
+        }
+    }
+
+    @Test
+    void everyEvidenceCategoryHasAConservativeOperatorAction() {
+        assertTrue(BackupQuarantineDeletionReviewService.recommendedAction("PRESENT_MATCH").contains("独立审核人"));
+        for (String assessment : new String[] {
+                "PRESENT_MISMATCH", "MISSING", "UNSAFE_PATH", "UNAVAILABLE"
+        }) {
+            assertTrue(BackupQuarantineDeletionReviewService.recommendedAction(assessment).contains("禁止"));
+        }
+        assertTrue(BackupQuarantineDeletionReviewService.recommendedAction("UNKNOWN").contains("升级"));
+    }
 }

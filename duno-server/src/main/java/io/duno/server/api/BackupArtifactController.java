@@ -231,6 +231,20 @@ public class BackupArtifactController {
                 traceId(request));
     }
 
+
+    @GetMapping("/quarantine-deletion-reviews/pending")
+    public ApiResponse<List<BackupQuarantineDeletionReviewService.PendingReview>> pendingQuarantineDeletionReviews(
+            @RequestParam(defaultValue = "100") @Min(1) int limit,
+            @RequestParam(required = false) String assessment, HttpServletRequest request) {
+        return ApiResponse.ok(deletionReviews.pending(limit, assessment), traceId(request));
+    }
+
+    @GetMapping("/quarantine-deletion-reviews/pending/summary")
+    public ApiResponse<BackupQuarantineDeletionReviewService.ReviewQueueSummary> pendingQuarantineDeletionReviewSummary(
+            HttpServletRequest request) {
+        return ApiResponse.ok(deletionReviews.pendingSummary(), traceId(request));
+    }
+
     @GetMapping("/quarantine-deletion-reviews")
     public ApiResponse<List<BackupQuarantineDeletionReviewService.Review>> quarantineDeletionReviews(
             @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {

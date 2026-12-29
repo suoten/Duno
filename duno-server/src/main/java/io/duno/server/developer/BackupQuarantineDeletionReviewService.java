@@ -94,6 +94,85 @@ public class BackupQuarantineDeletionReviewService {
             """, MAPPER, limit);
     }
 
+
+    @Transactional(readOnly = true)
+    public List<PendingReview> pending(int limit, String assessment) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        String filter = validateAssessmentFilter(assessment);
+        return jdbc.query("""
+            SELECT e.id, e.deletion_request_id, e.quarantine_id, e.backup_artifact_id,
+                   e.recovery_assessment, e.recovery_checked_at, e.verified_sha256,
+                   e.verified_size_bytes, e.recovery_observed_sha256, e.recovery_observed_size_bytes
+              FROM duno_backup_quarantine_deletion_execution e
+              LEFT JOIN duno_backup_quarantine_deletion_review r
+                ON r.deletion_execution_id = e.id
+             WHERE e.status = 'FAILED' AND e.error_code = 'EXECUTION_INTERRUPTED'
+               AND e.recovery_assessment IS NOT NULL AND r.id IS NULL
+               AND (? IS NULL OR e.recovery_assessment = ?)
+             ORDER BY e.recovery_checked_at ASC, e.id ASC
+             LIMIT ?
+            """, (rs, row) -> {
+                String evidence = rs.getString("recovery_assessment");
+                return new PendingReview(rs.getLong("id"), rs.getLong("deletion_request_id"),
+                    rs.getLong("quarantine_id"), rs.getLong("backup_artifact_id"), evidence,
+                    rs.getTimestamp("recovery_checked_at").toInstant(), rs.getString("verified_sha256"),
+                    rs.getLong("verified_size_bytes"), rs.getString("recovery_observed_sha256"),
+                    nullableLong(rs, "recovery_observed_size_bytes"), isRetryEligible(evidence),
+                    recommendedAction(evidence));
+            }, filter, filter, limit);
+    }
+
+    @Transactional(readOnly = true)
+    public ReviewQueueSummary pendingSummary() {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        return jdbc.queryForObject("""
+            SELECT COUNT(*) AS total_pending,
+                   COUNT(*) FILTER (WHERE e.recovery_assessment = 'PRESENT_MATCH') AS present_match,
+                   COUNT(*) FILTER (WHERE e.recovery_assessment = 'PRESENT_MISMATCH') AS present_mismatch,
+                   COUNT(*) FILTER (WHERE e.recovery_assessment = 'MISSING') AS missing,
+                   COUNT(*) FILTER (WHERE e.recovery_assessment = 'UNSAFE_PATH') AS unsafe_path,
+                   COUNT(*) FILTER (WHERE e.recovery_assessment = 'UNAVAILABLE') AS unavailable
+              FROM duno_backup_quarantine_deletion_execution e
+              LEFT JOIN duno_backup_quarantine_deletion_review r
+                ON r.deletion_execution_id = e.id
+             WHERE e.status = 'FAILED' AND e.error_code = 'EXECUTION_INTERRUPTED'
+               AND e.recovery_assessment IS NOT NULL AND r.id IS NULL
+            """, (rs, row) -> new ReviewQueueSummary(rs.getLong("total_pending"),
+                rs.getLong("present_match"), rs.getLong("present_mismatch"), rs.getLong("missing"),
+                rs.getLong("unsafe_path"), rs.getLong("unavailable")));
+    }
+
+    static String validateAssessmentFilter(String assessment) {
+        if (assessment == null || assessment.isBlank()) return null;
+        String value = assessment.trim().toUpperCase(Locale.ROOT);
+        if (!List.of("PRESENT_MATCH", "PRESENT_MISMATCH", "MISSING", "UNSAFE_PATH", "UNAVAILABLE")
+                .contains(value)) {
+            throw new IllegalArgumentException("不支持的文件恢复证据分类");
+        }
+        return value;
+    }
+
+    static boolean isRetryEligible(String assessment) {
+        return "PRESENT_MATCH".equals(assessment);
+    }
+
+    static String recommendedAction(String assessment) {
+        return switch (assessment == null ? "" : assessment) {
+            case "PRESENT_MATCH" -> "核对原始清单与现场文件；由独立审核人批准后才可重新执行，执行时仍会重新校验。";
+            case "PRESENT_MISMATCH" -> "禁止重试删除；保全文件与摘要证据，调查文件变更来源并升级存储管理员。";
+            case "MISSING" -> "禁止将缺失视为删除成功；核对挂载、目录和存储快照，升级人工调查。";
+            case "UNSAFE_PATH" -> "禁止访问或删除该路径；检查符号链接、目录权限与路径边界，升级安全调查。";
+            case "UNAVAILABLE" -> "存储证据不可用；先恢复只读检查能力，再由人工重新评估，不得直接重试。";
+            default -> "证据分类未知；保持失败状态并升级人工调查。";
+        };
+    }
+
+    private static Long nullableLong(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+        long value = rs.getLong(column);
+        return rs.wasNull() ? null : value;
+    }
+
     static void validateDecision(String disposition, String reason) {
         if (!"RETRY_APPROVED".equals(disposition) && !"ESCALATED".equals(disposition)) {
             throw new IllegalArgumentException("人工核查结论仅支持 RETRY_APPROVED 或 ESCALATED");
