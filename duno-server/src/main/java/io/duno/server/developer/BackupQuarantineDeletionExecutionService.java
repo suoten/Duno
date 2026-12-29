@@ -113,18 +113,17 @@ public class BackupQuarantineDeletionExecutionService {
     }
 
     private void acquireExecutionLock(Connection connection, long executionId) throws SQLException {
-        int key = Math.toIntExact(executionId);
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT pg_advisory_lock(" + ADVISORY_LOCK_NAMESPACE + ", ?)")) {
-            statement.setInt(1, key);
+                "SELECT pg_advisory_lock((" + ADVISORY_LOCK_NAMESPACE + "::bigint << 32) | (?::bigint & 4294967295))")) {
+            statement.setLong(1, executionId);
             statement.execute();
         }
     }
 
     private void releaseExecutionLock(Connection connection, long executionId) {
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT pg_advisory_unlock(" + ADVISORY_LOCK_NAMESPACE + ", ?)")) {
-            statement.setInt(1, Math.toIntExact(executionId));
+                "SELECT pg_advisory_unlock((" + ADVISORY_LOCK_NAMESPACE + "::bigint << 32) | (?::bigint & 4294967295))")) {
+            statement.setLong(1, executionId);
             statement.execute();
         } catch (SQLException failure) {
             System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
@@ -191,8 +190,8 @@ public class BackupQuarantineDeletionExecutionService {
 
     private boolean tryAcquireExecutionLock(Connection connection, long executionId) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT pg_try_advisory_lock(" + ADVISORY_LOCK_NAMESPACE + ", ?)")) {
-            statement.setInt(1, Math.toIntExact(executionId));
+                "SELECT pg_try_advisory_lock((" + ADVISORY_LOCK_NAMESPACE + "::bigint << 32) | (?::bigint & 4294967295))")) {
+            statement.setLong(1, executionId);
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) throw new SQLException("Could not inspect deletion execution lock");
                 return rows.getBoolean(1);
