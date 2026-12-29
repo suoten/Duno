@@ -39,3 +39,11 @@ For operational inspection, query PostgreSQL `pg_stat_activity` for `application
 The database backup execution history exposes a stage, last heartbeat, and elapsed duration. Stages are `PREPARING`, `SNAPSHOTTING`, `DUMPING`, and `FINALIZING`; terminal stages are `COMPLETED` and `FAILED`. While `pg_dump` is running, Duno refreshes the heartbeat every 10 seconds. The execution history endpoint `GET /api/v1/developer/backup-artifacts/executions` returns these fields so operators can distinguish snapshot capture, archive generation, and final artifact registration.
 
 The heartbeat is an execution-progress signal, not a database liveness guarantee. A stale heartbeat should be investigated together with the execution status and PostgreSQL activity; it must not be treated as proof that a backup process is safe to terminate.
+
+## Backup execution reconciliation
+
+Backup workers identify their PostgreSQL sessions with `PGAPPNAME=duno-backup-{executionId}`. A scheduled reconciler checks executions whose heartbeat is older than the configured backup timeout plus a five-minute grace period. It releases a stale RUNNING row only when neither that execution's `pg_dump` session nor an exported-snapshot transaction is visible in `pg_stat_activity`. The snapshot-session check is intentionally conservative because snapshot capture currently uses a shared application name.
+
+If PostgreSQL activity cannot be inspected, reconciliation fails closed and leaves the execution row RUNNING. The scheduler retries on its next interval. Operators can tune the schedule with `DUNO_BACKUP_RECONCILIATION_INTERVAL_MS` and `DUNO_BACKUP_RECONCILIATION_INITIAL_DELAY_MS`; these settings do not change the stale timeout or grace period.
+
+The process is also forcibly terminated from the execution method's `finally` path if a stage update or another operation fails after `pg_dump` has started. This prevents an in-process worker from leaving an untracked child process behind.

@@ -22,6 +22,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -78,6 +80,7 @@ public class PostgresBackupExecutionService {
         Path stored = null;
         PostgresBackupSnapshotService.SnapshotSession snapshotSession = null;
         boolean artifactRegistered = false;
+        Process process = null;
         try {
             updateProgress(executionId, "PREPARING");
             Path root = Path.of(storageRoot).toRealPath();
@@ -109,7 +112,8 @@ public class PostgresBackupExecutionService {
             if (systemRoot != null) builder.environment().put("SystemRoot", systemRoot);
             builder.environment().put("PGPASSWORD", databasePassword == null ? "" : databasePassword);
             builder.environment().put("PGCONNECT_TIMEOUT", "15");
-            Process process = builder.start();
+            builder.environment().put("PGAPPNAME", backupApplicationName(executionId));
+            process = builder.start();
             updateProgress(executionId, "DUMPING");
             Instant deadline = Instant.now().plus(timeout);
             Instant nextSnapshotNotice = Instant.now().plusSeconds(60);
@@ -172,6 +176,7 @@ public class PostgresBackupExecutionService {
             fail(executionId, safeDetail(failure));
             throw failure;
         } finally {
+            if (process != null && process.isAlive()) terminate(process);
             deleteQuietly(temporary);
             deleteQuietly(errorLog);
             if (snapshotSession != null) {
@@ -191,6 +196,75 @@ public class PostgresBackupExecutionService {
                 """, detail, executionId);
     }
 
+
+
+    /**
+     * Reclaims only stale executions whose pg_dump connection is no longer visible.
+     * A live exported-snapshot transaction also blocks reclamation because snapshot capture
+     * precedes pg_dump and currently uses a shared application_name.
+     */
+    public int reconcileAbandonedExecutions() {
+        long staleAfterMillis = timeout.plus(Duration.ofMinutes(5)).toMillis();
+        List<Long> staleIds = jdbc.query("""
+            SELECT id
+              FROM duno_backup_execution
+             WHERE status = 'RUNNING'
+               AND last_heartbeat_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond')
+             ORDER BY id
+            """, (rs, row) -> rs.getLong(1), staleAfterMillis);
+        int recovered = 0;
+        for (Long executionId : staleIds) {
+            boolean active;
+            try {
+                active = hasActiveBackupConnection(backupApplicationName(executionId));
+            } catch (Exception unavailable) {
+                throw new IllegalStateException(
+                        "无法确认历史备份进程是否仍在运行；为避免误终止备份，暂不回收遗留任务");
+            }
+            if (!active) {
+                recovered += jdbc.update("""
+                    UPDATE duno_backup_execution
+                       SET status = 'FAILED', progress_stage = 'FAILED',
+                           completed_at = CURRENT_TIMESTAMP, last_heartbeat_at = CURRENT_TIMESTAMP,
+                           duration_ms = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM
+                               (CURRENT_TIMESTAMP - started_at)) * 1000)::BIGINT),
+                           detail = '备份任务超过超时与宽限期限，且未发现对应 PostgreSQL 活动连接；已回收遗留执行状态'
+                     WHERE id = ? AND status = 'RUNNING'
+                    """, executionId);
+            }
+        }
+        return recovered;
+    }
+
+    private boolean hasActiveBackupConnection(String applicationName) throws java.sql.SQLException {
+        Properties properties = new Properties();
+        properties.setProperty("user", databaseUsername);
+        properties.setProperty("password", databasePassword == null ? "" : databasePassword);
+        properties.setProperty("connectTimeout", "10");
+        properties.setProperty("socketTimeout", "15");
+        properties.setProperty("ApplicationName", "duno-backup-reconciler");
+        try (java.sql.Connection connection = java.sql.DriverManager.getConnection(databaseUrl, properties);
+             java.sql.PreparedStatement statement = connection.prepareStatement("""
+                 SELECT
+                     EXISTS (SELECT 1 FROM pg_stat_activity
+                              WHERE application_name = ? AND datname = current_database())
+                     OR
+                     EXISTS (SELECT 1 FROM pg_stat_activity
+                              WHERE application_name = 'duno-backup-snapshot'
+                                AND datname = current_database())
+                 """)) {
+            statement.setString(1, applicationName);
+            try (java.sql.ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) throw new java.sql.SQLException("Could not inspect PostgreSQL activity");
+                return rows.getBoolean(1);
+            }
+        }
+    }
+
+    static String backupApplicationName(long executionId) {
+        if (executionId < 1) throw new IllegalArgumentException("备份执行 ID 无效");
+        return "duno-backup-" + executionId;
+    }
 
     private void updateProgress(long executionId, String stage) {
         int updated = jdbc.update("""

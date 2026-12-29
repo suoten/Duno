@@ -14,6 +14,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 class PostgresBackupExecutionServiceTest {
+ @Test void assignsStablePostgresApplicationNamesToBackupExecutions() {
+  assertEquals("duno-backup-1", PostgresBackupExecutionService.backupApplicationName(1));
+  assertEquals("duno-backup-987654", PostgresBackupExecutionService.backupApplicationName(987654));
+  assertThrows(IllegalArgumentException.class, () -> PostgresBackupExecutionService.backupApplicationName(0));
+ }
  @TempDir Path root;
  JdbcTemplate jdbc = mock(JdbcTemplate.class);
  BackupArtifactService artifacts = mock(BackupArtifactService.class);
@@ -47,6 +52,7 @@ class PostgresBackupExecutionServiceTest {
     {"formatVersion":1,"capturedAt":"2026-12-29T00:00:00Z","migrationVersion":"35","tableRowCounts":{}}
     """));
   when(artifacts.register(anyString(), anyString(), anyLong(), eq("FULL"), anyString())).thenReturn(artifact);
+  when(jdbc.update(contains("SET progress_stage = ?"), any(), anyLong())).thenReturn(1);
   PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
     root.toString(), executable.toString(), "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofSeconds(10));
