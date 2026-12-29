@@ -55,6 +55,29 @@ class BackupStorageCapacityServiceTest {
     }
 
     @Test
+    void persistsCapacitySamplesAndPrunesHistoryOlderThanNinetyDays() {
+        when(jdbc.query(contains("GROUP BY status"), any(RowMapper.class)))
+                .thenReturn(List.of(new BackupStorageCapacityService.ArtifactStatusUsage("ATTESTED", 1, 64L)));
+
+        var service = new BackupStorageCapacityService(jdbc, authorization, root.toString(), 0, 15);
+        var result = service.recordSample();
+
+        assertNotNull(result.measuredAt());
+        verify(jdbc).update(contains("INSERT INTO duno_backup_storage_capacity_sample"),
+                eq(result.status()), eq(result.filesystemTotalBytes()), eq(result.filesystemUsableBytes()),
+                eq(result.filesystemUsedBytes()), eq(result.filesystemFreePercent()),
+                eq(1L), eq(64L), eq(1L), eq(64L), any(java.sql.Timestamp.class));
+        verify(jdbc).update(contains("INTERVAL '90 days'"));
+    }
+
+    @Test
+    void validatesHistoryLimitBeforeQuery() {
+        var service = new BackupStorageCapacityService(jdbc, authorization, root.toString(), 0, 15);
+        assertThrows(IllegalArgumentException.class, () -> service.history(1001));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void rejectsInvalidCapacityThresholdConfiguration() {
         var service = new BackupStorageCapacityService(jdbc, authorization, root.toString(), -1, 15);
         assertThrows(IllegalStateException.class, service::inspect);
