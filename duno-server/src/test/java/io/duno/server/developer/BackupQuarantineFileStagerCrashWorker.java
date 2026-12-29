@@ -47,7 +47,13 @@ public final class BackupQuarantineFileStagerCrashWorker {
             }
             acquireDeletionLock(connection, executionId);
             new BackupQuarantineFileStager(root).stage(source, executionId);
-            Files.writeString(readyFile, "staged-and-locked");
+            long backendPid;
+            try (Statement statement = connection.createStatement();
+                 ResultSet rows = statement.executeQuery("SELECT pg_backend_pid()")) {
+                if (!rows.next()) throw new IllegalStateException("Could not identify PostgreSQL backend");
+                backendPid = rows.getLong(1);
+            }
+            Files.writeString(readyFile, Long.toString(backendPid));
             try (Statement statement = connection.createStatement()) {
                 statement.execute("SELECT pg_sleep(120)");
             }

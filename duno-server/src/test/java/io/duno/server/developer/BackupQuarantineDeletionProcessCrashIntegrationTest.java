@@ -53,6 +53,7 @@ class BackupQuarantineDeletionProcessCrashIntegrationTest {
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
         try {
             awaitFile(ready, holder, Duration.ofSeconds(15));
+            long backendPid = Long.parseLong(Files.readString(ready));
             Path staged = root.resolve(".duno-quarantine-pending").resolve(executionId + ".pending");
             assertFalse(Files.exists(source), "production staging move must have completed before crash");
             assertEquals(content, Files.readString(staged));
@@ -61,6 +62,17 @@ class BackupQuarantineDeletionProcessCrashIntegrationTest {
 
             holder.destroyForcibly();
             assertTrue(holder.waitFor(10, TimeUnit.SECONDS), "hard-killed holder JVM must exit");
+            // A hard-killed client can leave a backend visible until PostgreSQL observes the
+            // broken TCP session. Explicitly terminate that backend, as the CI shell crash
+            // harness does, so the test covers deterministic server-side session cleanup.
+            try (Connection connection = DriverManager.getConnection(jdbcUrl, username, password);
+                 var statement = connection.prepareStatement("SELECT pg_terminate_backend(?)")) {
+                statement.setLong(1, backendPid);
+                try (var rows = statement.executeQuery()) {
+                    assertTrue(rows.next(), "backend termination probe must return a result");
+                }
+            }
+
             boolean recoveredLock = false;
             for (int attempt = 0; attempt < 30; attempt++) {
                 if (probe(javaExecutable, classpath, jdbcUrl, username, password, executionId,
