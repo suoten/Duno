@@ -63,8 +63,10 @@ public class PostgresRestoreValidationService {
                      WHERE success = TRUE AND version IS NOT NULL
                      ORDER BY installed_rank DESC LIMIT 1
                     """, String.class);
+            List<String> checks = new ArrayList<>();
             if (expectedVersion == null || expectedVersion.isBlank()) {
-                return VerificationResult.failed("当前应用数据库没有可比较的 Flyway 迁移版本");
+                checks.add(check("application_migration_version", false, "missing", "当前应用数据库没有可比较的 Flyway 迁移版本"));
+                return VerificationResult.failed("当前应用数据库没有可比较的 Flyway 迁移版本", checksJson(checks));
             }
 
             Properties properties = new Properties();
@@ -77,34 +79,40 @@ public class PostgresRestoreValidationService {
                 connection.setReadOnly(true);
                 String actualVersion = latestSuccessfulVersion(connection);
                 if (actualVersion == null) {
-                    return VerificationResult.failed("恢复目标缺少成功的 Flyway 迁移记录");
+                    checks.add(check("migration_version", false, "missing", "恢复目标缺少成功的 Flyway 迁移记录"));
+                    return VerificationResult.failed("恢复目标缺少成功的 Flyway 迁移记录", checksJson(checks));
                 }
-                if (!sameMigrationVersion(expectedVersion, actualVersion)) {
+                boolean migrationMatches = sameMigrationVersion(expectedVersion, actualVersion);
+                checks.add(check("migration_version", migrationMatches, actualVersion,
+                        "application=" + expectedVersion + "; target=" + actualVersion));
+                if (!migrationMatches) {
                     return VerificationResult.failed("数据库迁移版本不兼容：应用版本 " + expectedVersion
-                            + "，恢复目标版本 " + actualVersion);
+                            + "，恢复目标版本 " + actualVersion, checksJson(checks));
                 }
 
                 List<String> missing = new ArrayList<>();
                 for (String table : REQUIRED_TABLES) {
                     if (!tableExists(connection, table)) missing.add(table);
                 }
+                checks.add(check("required_tables", missing.isEmpty(), REQUIRED_TABLES.size() - missing.size(),
+                        missing.isEmpty() ? "全部必要表存在" : "missing=" + String.join(",", missing)));
                 if (!missing.isEmpty()) {
-                    return VerificationResult.failed("恢复目标缺少必要数据表：" + String.join(", ", missing));
+                    return VerificationResult.failed("恢复目标缺少必要数据表：" + String.join(", ", missing), checksJson(checks));
                 }
-
                 long invalidForeignKeys = scalarLong(connection,
                         "SELECT count(*) FROM pg_constraint WHERE contype='f' AND NOT convalidated");
+                checks.add(check("validated_foreign_keys", invalidForeignKeys == 0, invalidForeignKeys, "未验证外键约束数量"));
                 if (invalidForeignKeys != 0) {
-                    return VerificationResult.failed("恢复目标存在 " + invalidForeignKeys + " 个未验证的外键约束");
+                    return VerificationResult.failed("恢复目标存在 " + invalidForeignKeys + " 个未验证的外键约束", checksJson(checks));
                 }
-
                 List<String> businessFailures = new ArrayList<>();
-                for (IntegrityCheck check : BUSINESS_INTEGRITY_CHECKS) {
-                    long violations = scalarLong(connection, check.sql());
-                    if (violations != 0) businessFailures.add(check.name() + "=" + violations);
+                for (IntegrityCheck integrityCheck : BUSINESS_INTEGRITY_CHECKS) {
+                    long violations = scalarLong(connection, integrityCheck.sql());
+                    checks.add(check(integrityCheck.name(), violations == 0, violations, "孤立关系记录数量"));
+                    if (violations != 0) businessFailures.add(integrityCheck.name() + "=" + violations);
                 }
                 if (!businessFailures.isEmpty()) {
-                    return VerificationResult.failed("恢复目标业务关系检查失败：" + String.join(", ", businessFailures));
+                    return VerificationResult.failed("恢复目标业务关系检查失败：" + String.join(", ", businessFailures), checksJson(checks));
                 }
 
                 long auditChainViolations = scalarLong(connection, """
@@ -123,21 +131,23 @@ public class PostgresRestoreValidationService {
                                 id, event_type, actor_user_id, subject_user_id,
                                 detail_json, occurred_at, previous_hash)
                         """);
+                checks.add(check("audit_hash_chain", auditChainViolations == 0, auditChainViolations,
+                        "安全审计哈希链异常事件数量"));
                 if (auditChainViolations != 0) {
                     return VerificationResult.failed("恢复目标存在 " + auditChainViolations
-                            + " 条安全审计哈希链完整性异常");
+                            + " 条安全审计哈希链完整性异常", checksJson(checks));
                 }
-
                 List<String> counts = new ArrayList<>();
                 for (String table : REQUIRED_TABLES) {
                     counts.add(table + "=" + scalarLong(connection, "SELECT count(*) FROM public.\"" + table + "\""));
                 }
+                checks.add(check("required_table_row_counts", true, REQUIRED_TABLES.size(), String.join(", ", counts)));
                 return new VerificationResult("PASSED", REQUIRED_TABLES.size(), expectedVersion,
                         "迁移版本、必要表、外键约束、业务关系及安全审计哈希链检查通过；"
-                                + "业务关系异常=0，审计链异常=0；关键表记录数：" + String.join(", ", counts));
+                                + "业务关系异常=0，审计链异常=0；关键表记录数：" + String.join(", ", counts), checksJson(checks));
             }
         } catch (SQLException | RuntimeException failure) {
-            return VerificationResult.failed("恢复后数据库验证失败，连接或结构检查未通过");
+            return VerificationResult.failed("恢复后数据库验证失败，连接或结构检查未通过", "[]");
         }
     }
 
@@ -173,10 +183,21 @@ public class PostgresRestoreValidationService {
         }
     }
 
+    private static String check(String name, boolean passed, Object observedValue, String detail) {
+        return "{\"name\":\"" + json(name) + "\",\"status\":\"" + (passed ? "PASSED" : "FAILED")
+                + "\",\"observedValue\":\"" + json(String.valueOf(observedValue))
+                + "\",\"detail\":\"" + json(detail) + "\"}";
+    }
+    private static String checksJson(List<String> checks) { return "[" + String.join(",", checks) + "]"; }
+    private static String json(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r");
+    }
     public record VerificationResult(String status, int verifiedTableCount,
-                                     String migrationVersion, String detail) {
-        static VerificationResult failed(String detail) {
-            return new VerificationResult("FAILED", 0, null, detail);
+                                     String migrationVersion, String detail, String checksJson) {
+        static VerificationResult failed(String detail) { return failed(detail, "[]"); }
+        static VerificationResult failed(String detail, String checksJson) {
+            return new VerificationResult("FAILED", 0, null, detail, checksJson);
         }
     }
 }

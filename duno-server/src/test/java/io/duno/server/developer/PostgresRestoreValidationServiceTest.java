@@ -29,11 +29,19 @@ class PostgresRestoreValidationServiceTest {
                 .anyMatch(check -> check.name().equals("operator_rehearsal_owners")));
     }
 
+    @Test void integrityCheckNamesAreStableForStructuredEvidence() {
+        assertEquals(PostgresRestoreValidationService.BUSINESS_INTEGRITY_CHECKS.size(),
+                PostgresRestoreValidationService.BUSINESS_INTEGRITY_CHECKS.stream()
+                        .map(PostgresRestoreValidationService.IntegrityCheck::name).distinct().count());
+        assertTrue(PostgresRestoreValidationService.BUSINESS_INTEGRITY_CHECKS.stream()
+                .allMatch(check -> check.name().matches("[a-z_]+")));
+    }
     @Test void failedVerificationHasNoVerifiedSchemaClaims() {
         var result = PostgresRestoreValidationService.VerificationResult.failed("schema mismatch");
         assertEquals("FAILED", result.status());
         assertEquals(0, result.verifiedTableCount());
         assertNull(result.migrationVersion());
         assertEquals("schema mismatch", result.detail());
+        assertEquals("[]", result.checksJson());
     }
 }

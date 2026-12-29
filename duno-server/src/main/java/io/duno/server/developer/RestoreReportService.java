@@ -2,6 +2,9 @@ package io.duno.server.developer;
 
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -16,6 +19,7 @@ import java.util.List;
  */
 @Service
 public class RestoreReportService {
+    private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
 
@@ -71,7 +75,7 @@ public class RestoreReportService {
                 SELECT id, status, started_by, started_at, completed_at, target_database, detail,
                        progress_stage, last_heartbeat_at, duration_ms, verification_status,
                        verification_completed_at, verified_table_count, verified_migration_version,
-                       verification_detail
+                       verification_detail, verification_checks::text AS verification_checks
                   FROM duno_backup_restore_execution
                  WHERE backup_artifact_id = ?
                  ORDER BY id DESC LIMIT ?
@@ -82,7 +86,7 @@ public class RestoreReportService {
                 rs.getTimestamp("last_heartbeat_at").toInstant(), nullableLong(rs, "duration_ms"),
                 rs.getString("verification_status"), instant(rs.getTimestamp("verification_completed_at")),
                 nullableInteger(rs, "verified_table_count"), rs.getString("verified_migration_version"),
-                rs.getString("verification_detail")), artifactId, limit);
+                rs.getString("verification_detail"), readVerificationChecks(rs)), artifactId, limit);
 
         List<OperatorRehearsalEvidence> rehearsals = jdbc.query("""
                 SELECT id, environment_name, reported_result, evidence_reference, notes,
@@ -101,6 +105,12 @@ public class RestoreReportService {
                         + "两类证据分开呈现，不将人工申报标记为平台自动验证。");
     }
 
+    private static JsonNode readVerificationChecks(java.sql.ResultSet rs) throws java.sql.SQLException {
+        try { return JSON.readTree(rs.getString("verification_checks")); }
+        catch (JsonProcessingException invalidJson) {
+            throw new java.sql.SQLException("Stored restore validation evidence is not valid JSON", invalidJson);
+        }
+    }
     private static Long nullableLong(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
         Object value = rs.getObject(column);
         return value == null ? null : ((Number) value).longValue();
@@ -128,7 +138,7 @@ public class RestoreReportService {
                                            String progressStage, Instant lastHeartbeatAt, Long durationMs,
                                            String verificationStatus, Instant verificationCompletedAt,
                                            Integer verifiedTableCount, String verifiedMigrationVersion,
-                                           String verificationDetail) { }
+                                           String verificationDetail, JsonNode verificationChecks) { }
     public record OperatorRehearsalEvidence(long id, String environmentName, String reportedResult,
                                             String evidenceReference, String notes, long recordedBy,
                                             Instant recordedAt) { }

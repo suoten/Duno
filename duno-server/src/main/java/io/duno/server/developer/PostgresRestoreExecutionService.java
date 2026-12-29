@@ -3,6 +3,9 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -27,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 
 @Service
 public class PostgresRestoreExecutionService {
+    private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
     private final PostgresRestoreValidationService restoreValidation;
@@ -141,14 +145,15 @@ public class PostgresRestoreExecutionService {
                    duration_ms=GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - started_at)) * 1000)::BIGINT),
                    detail=?, verification_status=?,
                    verification_completed_at=CASE WHEN ?='NOT_RUN' THEN NULL ELSE CURRENT_TIMESTAMP END,
-                   verified_table_count=?, verified_migration_version=?, verification_detail=?
+                   verified_table_count=?, verified_migration_version=?, verification_detail=?, verification_checks=?::jsonb
              WHERE id=? AND status='RUNNING'
             """, status, terminalStage, detail,
                 verification == null ? "NOT_RUN" : verification.status(),
                 verification == null ? "NOT_RUN" : verification.status(),
                 verification == null ? null : verification.verifiedTableCount(),
                 verification == null ? null : verification.migrationVersion(),
-                verification == null ? "恢复执行阶段未到达验证步骤" : verification.detail(), executionId);
+                verification == null ? "恢复执行阶段未到达验证步骤" : verification.detail(),
+                verification == null ? "[]" : verification.checksJson(), executionId);
         jdbc.update("""
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES (?, ?, ?, jsonb_build_object('backupArtifactId', ?, 'restoreExecutionId', ?, 'targetDatabase', ?, 'status', ?))
@@ -167,7 +172,8 @@ public class PostgresRestoreExecutionService {
         return jdbc.query("""
             SELECT id, backup_artifact_id, status, started_by, started_at, completed_at, target_database, detail,
                    progress_stage, last_heartbeat_at, duration_ms,
-                   verification_status, verification_completed_at, verified_table_count, verified_migration_version, verification_detail
+                   verification_status, verification_completed_at, verified_table_count, verified_migration_version, verification_detail,
+                   verification_checks::text AS verification_checks
               FROM duno_backup_restore_execution ORDER BY id DESC LIMIT ?
             """, (rs,n)->new RestoreHistory(rs.getLong("id"),rs.getLong("backup_artifact_id"),
             rs.getString("status"),rs.getLong("started_by"),rs.getTimestamp("started_at").toInstant(),
@@ -177,7 +183,7 @@ public class PostgresRestoreExecutionService {
             rs.getString("verification_status"),
             rs.getTimestamp("verification_completed_at")==null?null:rs.getTimestamp("verification_completed_at").toInstant(),
             (Integer)rs.getObject("verified_table_count"),rs.getString("verified_migration_version"),
-            rs.getString("verification_detail")),limit);
+            rs.getString("verification_detail"), readVerificationChecks(rs)),limit);
     }
 
     /**
@@ -217,6 +223,12 @@ public class PostgresRestoreExecutionService {
         return recovered;
     }
 
+    private static JsonNode readVerificationChecks(java.sql.ResultSet rs) throws java.sql.SQLException {
+        try { return JSON.readTree(rs.getString("verification_checks")); }
+        catch (JsonProcessingException invalidJson) {
+            throw new java.sql.SQLException("Stored restore validation evidence is not valid JSON", invalidJson);
+        }
+    }
     private void updateProgress(long executionId, String stage) {
         int updated = jdbc.update("""
             UPDATE duno_backup_restore_execution
@@ -337,5 +349,6 @@ public class PostgresRestoreExecutionService {
     public record RestoreHistory(long executionId,long backupArtifactId,String status,long startedBy,Instant startedAt,Instant completedAt,
             String targetDatabase,String detail,String progressStage,Instant lastHeartbeatAt,Long durationMs,
             String verificationStatus,Instant verificationCompletedAt,
-            Integer verifiedTableCount,String verifiedMigrationVersion,String verificationDetail) {}
+            Integer verifiedTableCount,String verifiedMigrationVersion,String verificationDetail,
+            JsonNode verificationChecks) {}
 }
