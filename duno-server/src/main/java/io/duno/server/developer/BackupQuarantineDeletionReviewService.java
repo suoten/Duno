@@ -163,7 +163,7 @@ public class BackupQuarantineDeletionReviewService {
             case "PRESENT_MISMATCH" -> "禁止重试删除；保全文件与摘要证据，调查文件变更来源并升级存储管理员。";
             case "MISSING" -> "禁止将缺失视为删除成功；核对挂载、目录和存储快照，升级人工调查。";
             case "UNSAFE_PATH" -> "禁止访问或删除该路径；检查符号链接、目录权限与路径边界，升级安全调查。";
-            case "UNAVAILABLE" -> "存储证据不可用；先恢复只读检查能力，再由人工重新评估，不得直接重试。";
+            case "UNAVAILABLE" -> "存储证据不可用；禁止直接重试，先恢复只读检查能力，再由人工重新评估。";
             default -> "证据分类未知；保持失败状态并升级人工调查。";
         };
     }
