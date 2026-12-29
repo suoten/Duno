@@ -46,20 +46,24 @@ class BackupRetentionServiceTest {
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any()))
                 .thenReturn(List.of(candidate));
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact", Long.class)).thenReturn(245L);
 
         var plan = service.preview(30, 3, 100);
 
         assertEquals(30, plan.minimumAgeDays());
         assertEquals(3, plan.retainLatestPerKind());
-        assertEquals(1, plan.evaluatedArtifacts());
+        assertEquals(245, plan.totalArtifacts());
+        assertEquals(1, plan.returnedArtifacts());
         assertEquals(1, plan.eligibleCandidateCount());
         assertTrue(plan.candidates().get(0).eligible());
+        verify(jdbc).queryForObject("SELECT COUNT(*) FROM duno_backup_artifact", Long.class);
         verify(jdbc).query(contains("duno_backup_verification"), any(RowMapper.class), eq(3), eq(30), eq(100));
     }
 
     @Test
     void sqlRequiresAllIndependentSafetyEvidenceBeforeEligibility() {
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any())).thenReturn(List.of());
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM duno_backup_artifact", Long.class)).thenReturn(0L);
         service.preview(45, 5, 50);
 
         var sql = org.mockito.ArgumentCaptor.forClass(String.class);

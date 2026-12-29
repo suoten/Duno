@@ -60,3 +60,6 @@ The developer backup workspace exposes `GET /api/v1/developer/backup-artifacts/r
 A backup is listed as a cleanup candidate only when it is older than the minimum age, outside the newest retained set for its kind, has an `ATTESTED` manifest, its latest platform file verification is `MATCH`, its latest archive inspection is `ARCHIVE_VALID`, it has no restore execution history, and it uses the configured local `local://` storage scheme. The preview also reports why other artifacts are retained.
 
 This endpoint is deliberately read-only. It does not delete files, alter append-only artifact manifests, or remove audit evidence. The candidate list is a safety assessment, not authorization to delete. Physical cleanup requires a separate audited lifecycle design that coordinates with restore execution and preserves historical evidence.
+
+
+The retention preview response distinguishes the total number of registered artifacts from the number of rows returned by the bounded preview query. The UI allows operators to change the minimum age and per-kind keep count before requesting a fresh preview; these values are validated both in the browser and by the API. The result limit remains capped at 200 to keep the operator view bounded.

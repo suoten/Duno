@@ -84,14 +84,17 @@ public class BackupRetentionService {
                 "ELIGIBLE_PREVIEW_ONLY".equals(rs.getString("retention_reason"))
             ), retainLatestPerKind, minimumAgeDays, limit);
 
+        Long totalArtifacts = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM duno_backup_artifact", Long.class);
         long eligible = candidates.stream().filter(RetentionCandidate::eligible).count();
-        return new RetentionPlan(minimumAgeDays, retainLatestPerKind, candidates.size(), eligible,
+        return new RetentionPlan(minimumAgeDays, retainLatestPerKind,
+                totalArtifacts == null ? 0 : totalArtifacts, candidates.size(), eligible,
                 Instant.now(), candidates,
                 "仅为清理候选预览，不会删除备份文件或审计记录。只有本地文件、完整性校验 MATCH、归档检查 ARCHIVE_VALID、已提交见证且没有恢复历史的旧备份才会列为候选。");
     }
 
-    public record RetentionPlan(int minimumAgeDays, int retainLatestPerKind, int evaluatedArtifacts,
-                                long eligibleCandidateCount, Instant evaluatedAt,
+    public record RetentionPlan(int minimumAgeDays, int retainLatestPerKind, long totalArtifacts,
+                                int returnedArtifacts, long eligibleCandidateCount, Instant evaluatedAt,
                                 List<RetentionCandidate> candidates, String safetyNote) { }
 
     public record RetentionCandidate(long artifactId, String storageReference, String sha256,

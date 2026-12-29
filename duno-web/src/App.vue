@@ -1481,7 +1481,7 @@ type BackupArtifact = { id: number; storageReference: string; sha256: string; si
 type BackupExecution = { executionId: number; status: string; backupArtifactId: number | null; startedBy: number; startedAt: string; completedAt: string | null; detail: string | null; progressStage: string; lastHeartbeatAt: string | null; durationMs: number | null; heartbeatAgeMs: number | null }
 type RestoreExecution = { executionId: number; backupArtifactId: number; status: string; startedBy: number; startedAt: string; completedAt: string | null; targetDatabase: string; detail: string | null; progressStage: string; lastHeartbeatAt: string | null; durationMs: number | null; heartbeatAgeMs: number | null; verificationStatus: string | null; verificationCompletedAt: string | null; verifiedTableCount: number | null; verifiedMigrationVersion: string | null; verificationDetail: string | null }
 type RetentionCandidate = { artifactId: number; storageReference: string; sha256: string; sizeBytes: number; backupKind: string; artifactStatus: string; createdAt: string; retentionRank: number; latestVerificationStatus: string | null; latestArchiveStatus: string | null; restoreExecutionCount: number; reason: string; eligible: boolean }
-type RetentionPlan = { minimumAgeDays: number; retainLatestPerKind: number; evaluatedArtifacts: number; eligibleCandidateCount: number; evaluatedAt: string; candidates: RetentionCandidate[]; safetyNote: string }
+type RetentionPlan = { minimumAgeDays: number; retainLatestPerKind: number; totalArtifacts: number; returnedArtifacts: number; eligibleCandidateCount: number; evaluatedAt: string; candidates: RetentionCandidate[]; safetyNote: string }
 type RestoreVerificationCheck = { name: string; status: string; detail?: string; table?: string; baselineRowCount?: number; restoredRowCount?: number; rowCountMatches?: boolean; baselineSha256?: string | null; restoredSha256?: string | null; sha256Matches?: boolean | null }
 type RestoreReport = { artifact: { id: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<Omit<RestoreExecution, 'executionId' | 'backupArtifactId' | 'startedBy'> & { id: number; startedBy: number; verificationChecks: RestoreVerificationCheck[]; failureDiagnosis: { category: string; recommendedAction: string } | null }>; evidenceInterpretation: string }
 const backupArtifacts = ref<BackupArtifact[]>([])
@@ -1490,6 +1490,8 @@ const restoreExecutions = ref<RestoreExecution[]>([])
 const restoreReport = ref<RestoreReport | null>(null)
 const retentionPlan = ref<RetentionPlan | null>(null)
 const retentionPlanLoading = ref(false)
+const retentionMinimumAgeDays = ref(30)
+const retentionLatestPerKind = ref(3)
 const backupLoading = ref(false)
 const backupBusy = ref(false)
 const backupError = ref('')
@@ -1513,9 +1515,15 @@ function executionStatusLabel(value: string) {
   return ({ RUNNING: '运行中', SUCCEEDED: '成功', FAILED: '失败', PREPARING: '准备中', SNAPSHOTTING: '创建快照', DUMPING: '导出中', FINALIZING: '收尾中', RESTORING: '恢复中', VERIFYING: '验证中', COMPLETED: '已完成' } as Record<string, string>)[value] ?? value
 }
 async function loadRetentionPlan() {
+  if (!Number.isInteger(retentionMinimumAgeDays.value) || retentionMinimumAgeDays.value < 1 || retentionMinimumAgeDays.value > 3650
+      || !Number.isInteger(retentionLatestPerKind.value) || retentionLatestPerKind.value < 1 || retentionLatestPerKind.value > 100) {
+    backupError.value = '保存天数须为 1–3650，每种类型保留数量须为 1–100。'
+    return
+  }
   retentionPlanLoading.value = true
   try {
-    const response = await fetch('/api/v1/developer/backup-artifacts/retention-plan?minimumAgeDays=30&retainLatestPerKind=3&limit=200', {
+    const query = new URLSearchParams({ minimumAgeDays: String(retentionMinimumAgeDays.value), retainLatestPerKind: String(retentionLatestPerKind.value), limit: '200' })
+    const response = await fetch('/api/v1/developer/backup-artifacts/retention-plan?' + query.toString(), {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
     const body = await response.json() as ApiEnvelope<RetentionPlan>
@@ -1535,7 +1543,7 @@ async function loadBackupWorkspace() {
       fetch('/api/v1/developer/backup-artifacts?limit=100', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
       fetch('/api/v1/developer/backup-artifacts/executions?limit=50', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
       fetch('/api/v1/developer/backup-artifacts/restores?limit=50', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
-      fetch('/api/v1/developer/backup-artifacts/retention-plan?minimumAgeDays=30&retainLatestPerKind=3&limit=200', { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
+      fetch('/api/v1/developer/backup-artifacts/retention-plan?' + new URLSearchParams({ minimumAgeDays: String(retentionMinimumAgeDays.value), retainLatestPerKind: String(retentionLatestPerKind.value), limit: '200' }).toString(), { credentials: 'same-origin', headers: { Accept: 'application/json' } }),
     ])
     const [artifactBody, executionBody, restoreBody, retentionBody] = await Promise.all([
       artifactResponse.json() as Promise<ApiEnvelope<BackupArtifact[]>>,
@@ -2231,11 +2239,19 @@ watch(securityTab, (tab) => {
           <section class="permission-panel">
             <div class="permission-heading">
               <div><span class="detail-kicker">RETENTION POLICY PREVIEW</span><h2>备份保留策略</h2>
-                <p>默认规则：至少保留 30 天，并为每种备份类型保留最新 3 份。</p></div>
+                <p>调整保存期限和每种类型的保留数量，先预览影响范围，不会直接删除文件。</p></div>
               <button class="back-button" type="button" :disabled="retentionPlanLoading" @click="loadRetentionPlan">{{ retentionPlanLoading ? '正在评估…' : '重新评估' }}</button>
             </div>
+            <div class="model-workspace retention-controls">
+              <label>最小保存天数
+                <input v-model.number="retentionMinimumAgeDays" type="number" min="1" max="3650" step="1" />
+              </label>
+              <label>每种类型保留最新数量
+                <input v-model.number="retentionLatestPerKind" type="number" min="1" max="100" step="1" />
+              </label>
+            </div>
             <div v-if="retentionPlan" class="model-workspace">
-              <div class="security-note">已评估 {{ retentionPlan.evaluatedArtifacts }} 份备份 · {{ retentionPlan.eligibleCandidateCount }} 份满足候选条件 · 评估时间 {{ formatDate(retentionPlan.evaluatedAt) }}</div>
+              <div class="security-note">备份总数 {{ retentionPlan.totalArtifacts }} 份 · 本次展示 {{ retentionPlan.returnedArtifacts }} 份 · 其中 {{ retentionPlan.eligibleCandidateCount }} 份满足候选条件 · 评估时间 {{ formatDate(retentionPlan.evaluatedAt) }}</div>
               <div class="table-scroll"><table class="data-table"><thead><tr><th>备份</th><th>类型</th><th>创建时间</th><th>文件校验</th><th>归档检查</th><th>恢复历史</th><th>评估</th></tr></thead><tbody>
                 <tr v-for="candidate in retentionPlan.candidates" :key="'retention-' + candidate.artifactId">
                   <td>#{{ candidate.artifactId }}<small class="table-subtitle">{{ formatBytes(candidate.sizeBytes) }}</small></td>
