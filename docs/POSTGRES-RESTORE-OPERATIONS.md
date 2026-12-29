@@ -278,3 +278,20 @@ The candidate review page is bounded to 200 total entries per run. Policy update
 affect subsequent evaluations only; existing reservations retain their recorded
 minimum-age and keep-count values and still pass the database-side eligibility
 guards.
+
+
+## Retention reservation policy binding
+
+New retention reservations are created without caller-supplied age or keep-count
+values. The server locks policy-version creation, reads the artifact's backup
+kind, and snapshots the active policy version and that kind's exact rule into
+the reservation. The reservation response and audit event include the policy
+version. PostgreSQL independently verifies that the inserted version is still
+current and that both policy values exactly match the rule for the artifact's
+kind; direct SQL writes and stale application instances therefore cannot
+weaken the configured retention window.
+
+Existing reservations created before version binding remain readable and
+releasable with a null policy version. Their original recorded values are not
+rewritten or falsely attributed to a newer policy. The retention-reservation
+endpoint no longer accepts minimum-age or keep-count overrides.

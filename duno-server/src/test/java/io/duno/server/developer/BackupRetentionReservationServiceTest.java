@@ -25,27 +25,23 @@ class BackupRetentionReservationServiceTest {
     }
 
     @Test
-    void requiresManagePermissionBeforeReadingOrLockingArtifact() {
+    void requiresManagePermissionBeforeReadingPolicyOrArtifact() {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
-        assertThrows(IdentityAccessDeniedException.class, () -> service().reserve(1, 30, 3));
+        assertThrows(IdentityAccessDeniedException.class, () -> service().reserve(1));
         verifyNoInteractions(jdbc);
     }
 
     @Test
-    void rejectsInvalidPolicyBeforeDatabaseAccess() {
-        assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 0, 3));
-        assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 30, 0));
-        assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 3651, 3));
-        assertThrows(IllegalArgumentException.class, () -> service().reserve(1, 30, 101));
-        assertThrows(IllegalArgumentException.class, () -> service().reserve(0, 30, 3));
+    void rejectsInvalidArtifactIdBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service().reserve(0));
         verifyNoInteractions(jdbc);
     }
 
     @Test
     void refusesToReserveWhenStorageRootIsNotConfigured() {
         var unconfigured = new BackupRetentionReservationService(jdbc, authorization, "");
-        assertThrows(IllegalStateException.class, () -> unconfigured.reserve(1, 30, 3));
+        assertThrows(IllegalStateException.class, () -> unconfigured.reserve(1));
         verifyNoInteractions(jdbc);
     }
 
@@ -65,21 +61,49 @@ class BackupRetentionReservationServiceTest {
 
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
-    void rechecksCurrentFileBytesAndRejectsStaleManifestBeforeReservationInsert() throws Exception {
+    void derivesRetentionValuesFromCurrentPolicyAndRejectsStaleFileBeforeInsert() throws Exception {
         Files.writeString(storageRoot.resolve("backup.dump"), "changed bytes");
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                 new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
                         "operator", "secret", java.util.List.of()));
         when(jdbc.queryForObject(eq("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'"),
                 eq(Long.class), eq("operator"))).thenReturn(42L);
+        when(jdbc.queryForObject(contains("SELECT backup_kind FROM duno_backup_artifact"),
+                eq(String.class), eq(9L))).thenReturn("FULL");
+        when(jdbc.queryForObject(eq("SELECT MAX(version) FROM duno_backup_retention_policy_version"),
+                eq(Long.class))).thenReturn(7L);
+        when(jdbc.queryForObject(contains("FROM duno_backup_retention_policy_rule"), any(RowMapper.class),
+                eq(7L), eq("FULL"))).thenReturn(new BackupRetentionReservationService.PolicyRule(45, 4));
         when(jdbc.queryForObject(contains("FROM duno_backup_artifact a"), any(RowMapper.class),
-                eq(9L), eq(30), eq(3)))
+                eq(9L), eq(45), eq(4)))
                 .thenReturn(new BackupRetentionReservationService.Artifact(
                         "local://backup.dump", "a".repeat(64), 10));
         try {
-            assertThrows(IllegalStateException.class, () -> service().reserve(9, 30, 3));
+            assertThrows(IllegalStateException.class, () -> service().reserve(9));
+            verify(jdbc).queryForObject(contains("FROM duno_backup_artifact a"), any(RowMapper.class),
+                    eq(9L), eq(45), eq(4));
             verify(jdbc, never()).queryForObject(contains("INSERT INTO duno_backup_retention_reservation"),
-                    any(RowMapper.class), any(), any(), any(), any());
+                    any(RowMapper.class), any(), any(), any(), any(), any());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void failsClosedWhenNoVersionedPolicyExists() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        "operator", "secret", java.util.List.of()));
+        when(jdbc.queryForObject(eq("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'"),
+                eq(Long.class), eq("operator"))).thenReturn(42L);
+        when(jdbc.queryForObject(contains("SELECT backup_kind FROM duno_backup_artifact"),
+                eq(String.class), eq(9L))).thenReturn("FULL");
+        when(jdbc.queryForObject(eq("SELECT MAX(version) FROM duno_backup_retention_policy_version"),
+                eq(Long.class))).thenReturn(null);
+        try {
+            assertThrows(IllegalStateException.class, () -> service().reserve(9));
+            verify(jdbc, never()).queryForObject(contains("INSERT INTO duno_backup_retention_reservation"),
+                    any(RowMapper.class), any(), any(), any(), any(), any());
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }

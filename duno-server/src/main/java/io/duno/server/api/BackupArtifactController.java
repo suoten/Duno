@@ -137,10 +137,8 @@ public class BackupArtifactController {
 
     @PostMapping("/{artifactId}/retention-reservation")
     public ApiResponse<BackupRetentionReservationService.Reservation> reserveForRetention(
-            @PathVariable long artifactId, @Valid @RequestBody RetentionReservationRequest body,
-            HttpServletRequest request) {
-        return ApiResponse.ok(retentionReservations.reserve(artifactId, body.minimumAgeDays(),
-                body.retainLatestPerKind()), traceId(request));
+            @PathVariable long artifactId, HttpServletRequest request) {
+        return ApiResponse.ok(retentionReservations.reserve(artifactId), traceId(request));
     }
 
     @GetMapping("/retention-reservations")
@@ -299,8 +297,6 @@ public class BackupArtifactController {
     public record RetentionPolicyUpdateRequest(@Valid List<BackupRetentionPolicyService.PolicyRule> rules,
             @NotBlank @Size(max = 500) String reason) { }
 
-    public record RetentionReservationRequest(@Min(1) int minimumAgeDays,
-                                              @Min(1) int retainLatestPerKind) { }
     public record AttestRequest(@NotBlank @Size(min = 64, max = 64) String observedSha256,
                                 @Min(1) long observedSizeBytes) { }
 }

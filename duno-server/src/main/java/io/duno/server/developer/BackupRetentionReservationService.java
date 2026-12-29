@@ -34,14 +34,38 @@ public class BackupRetentionReservationService {
     }
 
     @Transactional
-    public Reservation reserve(long artifactId, int minimumAgeDays, int retainLatestPerKind) {
+    public Reservation reserve(long artifactId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (artifactId < 1) throw new IllegalArgumentException("备份记录 ID 无效");
-        validatePolicy(minimumAgeDays, retainLatestPerKind);
         if (storageRoot == null || storageRoot.isBlank()) {
             throw new IllegalStateException("尚未配置 DUNO_BACKUP_LOCAL_STORAGE_ROOT");
         }
         long actor = actorId();
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(730202)", Object.class);
+        String backupKind;
+        try {
+            backupKind = jdbc.queryForObject("""
+                SELECT backup_kind FROM duno_backup_artifact WHERE id = ? FOR UPDATE
+                """, String.class, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("备份记录不存在");
+        }
+        Long policyVersion = jdbc.queryForObject(
+                "SELECT MAX(version) FROM duno_backup_retention_policy_version", Long.class);
+        if (policyVersion == null) throw new IllegalStateException("备份保留策略尚未初始化");
+        PolicyRule policy;
+        try {
+            policy = jdbc.queryForObject("""
+                SELECT minimum_age_days, retain_latest_per_kind
+                  FROM duno_backup_retention_policy_rule
+                 WHERE policy_version = ? AND backup_kind = ?
+                """, (rs, rowNum) -> new PolicyRule(rs.getInt("minimum_age_days"),
+                    rs.getInt("retain_latest_per_kind")), policyVersion, backupKind);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalStateException("当前备份类型没有有效保留策略");
+        }
+        int minimumAgeDays = policy.minimumAgeDays();
+        int retainLatestPerKind = policy.retainLatestPerKind();
         Artifact artifact;
         try {
             artifact = jdbc.queryForObject("""
@@ -68,12 +92,12 @@ public class BackupRetentionReservationService {
         verifyCurrentFile(artifact);
         Reservation saved = jdbc.queryForObject("""
             INSERT INTO duno_backup_retention_reservation
-                (backup_artifact_id, status, reserved_by, minimum_age_days, retain_latest_per_kind, policy_source)
-            VALUES (?, 'RESERVED', ?, ?, ?, 'RECORDED')
+                (backup_artifact_id, status, reserved_by, minimum_age_days, retain_latest_per_kind, policy_source, policy_version)
+            VALUES (?, 'RESERVED', ?, ?, ?, 'VERSIONED', ?)
             RETURNING id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
-                      minimum_age_days, retain_latest_per_kind, policy_source
-            """, RESERVATION_MAPPER, artifactId, actor, minimumAgeDays, retainLatestPerKind);
-        audit(actor, artifactId, saved.id(), "BACKUP_RETENTION_RESERVED", minimumAgeDays, retainLatestPerKind, "RECORDED");
+                      minimum_age_days, retain_latest_per_kind, policy_source, policy_version
+            """, RESERVATION_MAPPER, artifactId, actor, minimumAgeDays, retainLatestPerKind, policyVersion);
+        audit(actor, artifactId, saved.id(), "BACKUP_RETENTION_RESERVED", minimumAgeDays, retainLatestPerKind, "VERSIONED", policyVersion);
         return saved;
     }
 
@@ -86,7 +110,7 @@ public class BackupRetentionReservationService {
         try {
             current = jdbc.queryForObject("""
                 SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
-                       minimum_age_days, retain_latest_per_kind, policy_source
+                       minimum_age_days, retain_latest_per_kind, policy_source, policy_version
                   FROM duno_backup_retention_reservation WHERE id = ? FOR UPDATE
                 """, RESERVATION_MAPPER, reservationId);
         } catch (EmptyResultDataAccessException missing) {
@@ -110,10 +134,10 @@ public class BackupRetentionReservationService {
             """, actor, reservationId);
         if (updated != 1) throw new IllegalStateException("清理预留状态已发生变化，请重新读取");
         audit(actor, current.artifactId(), reservationId, "BACKUP_RETENTION_RESERVATION_RELEASED",
-                current.minimumAgeDays(), current.retainLatestPerKind(), current.policySource());
+                current.minimumAgeDays(), current.retainLatestPerKind(), current.policySource(), current.policyVersion());
         return jdbc.queryForObject("""
             SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
-                       minimum_age_days, retain_latest_per_kind, policy_source
+                       minimum_age_days, retain_latest_per_kind, policy_source, policy_version
               FROM duno_backup_retention_reservation WHERE id = ?
             """, RESERVATION_MAPPER, reservationId);
     }
@@ -124,7 +148,7 @@ public class BackupRetentionReservationService {
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
             SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
-                       minimum_age_days, retain_latest_per_kind, policy_source
+                       minimum_age_days, retain_latest_per_kind, policy_source, policy_version
               FROM duno_backup_retention_reservation ORDER BY id DESC LIMIT ?
             """, RESERVATION_MAPPER, limit);
     }
@@ -165,23 +189,15 @@ public class BackupRetentionReservationService {
     }
 
     private void audit(long actor, long artifactId, long reservationId, String event,
-                        Integer minimumAgeDaysForAudit, Integer retainLatestPerKindForAudit, String policySourceForAudit) {
+                        Integer minimumAgeDaysForAudit, Integer retainLatestPerKindForAudit, String policySourceForAudit,
+                        Long policyVersionForAudit) {
         jdbc.update("""
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES (?, ?, ?, jsonb_build_object('backupArtifactId', ?, 'reservationId', ?,
-                'minimumAgeDays', ?, 'retainLatestPerKind', ?, 'policySource', ?,
+                'minimumAgeDays', ?, 'retainLatestPerKind', ?, 'policySource', ?, 'policyVersion', ?,
                 'verificationMode', 'PLATFORM_FILE_READ'))
             """, event, actor, actor, artifactId, reservationId,
-                minimumAgeDaysForAudit, retainLatestPerKindForAudit, policySourceForAudit);
-    }
-
-    private static void validatePolicy(int minimumAgeDays, int retainLatestPerKind) {
-        if (minimumAgeDays < 1 || minimumAgeDays > 3650) {
-            throw new IllegalArgumentException("minimumAgeDays 必须在1到3650之间");
-        }
-        if (retainLatestPerKind < 1 || retainLatestPerKind > 100) {
-            throw new IllegalArgumentException("retainLatestPerKind 必须在1到100之间");
-        }
+                minimumAgeDaysForAudit, retainLatestPerKindForAudit, policySourceForAudit, policyVersionForAudit);
     }
 
     private static final RowMapper<Reservation> RESERVATION_MAPPER = (rs, rowNum) -> {
@@ -189,17 +205,19 @@ public class BackupRetentionReservationService {
         Long releaser = rs.wasNull() ? null : releasedBy;
         java.sql.Timestamp releasedAt = rs.getTimestamp("released_at");
         String policySource = rs.getString("policy_source");
-        boolean recorded = "RECORDED".equals(policySource);
+        long version = rs.getLong("policy_version");
+        Long policyVersion = rs.wasNull() ? null : version;
+        boolean recorded = "RECORDED".equals(policySource) || "VERSIONED".equals(policySource);
         return new Reservation(rs.getLong("id"), rs.getLong("backup_artifact_id"),
                 rs.getString("status"), rs.getLong("reserved_by"),
                 rs.getTimestamp("reserved_at").toInstant(), releaser,
                 releasedAt == null ? null : releasedAt.toInstant(),
                 recorded ? rs.getInt("minimum_age_days") : null,
-                recorded ? rs.getInt("retain_latest_per_kind") : null, policySource);
+                recorded ? rs.getInt("retain_latest_per_kind") : null, policySource, policyVersion);
     };
 
     record Artifact(String storageReference, String sha256, long sizeBytes) { }
     public record Reservation(long id, long artifactId, String status, long reservedBy,
                               Instant reservedAt, Long releasedBy, Instant releasedAt,
-                              Integer minimumAgeDays, Integer retainLatestPerKind, String policySource) { }
+                              Integer minimumAgeDays, Integer retainLatestPerKind, String policySource, Long policyVersion) { }
 }
