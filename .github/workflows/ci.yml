@@ -68,7 +68,7 @@ jobs:
           CREATE TABLE public.duno_snapshot_probe (id BIGINT PRIMARY KEY, payload TEXT NOT NULL);
           INSERT INTO public.duno_snapshot_probe VALUES (1, 'value-at-exported-snapshot');
           SQL
-          coproc SNAPSHOT_HOLDER { psql --host localhost --username duno --dbname duno_migration_test --no-psqlrc --tuples-only --no-align --quiet --set ON_ERROR_STOP=1; }
+          coproc SNAPSHOT_HOLDER { stdbuf -oL psql --host localhost --username duno --dbname duno_migration_test --no-psqlrc --tuples-only --no-align --quiet --set ON_ERROR_STOP=1; }
           holder_pid=$SNAPSHOT_HOLDER_PID
           cleanup() {
             kill "$holder_pid" 2>/dev/null || true
