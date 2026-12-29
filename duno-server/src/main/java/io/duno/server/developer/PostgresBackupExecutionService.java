@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 
 @Service
 public class PostgresBackupExecutionService {
+    private static final System.Logger LOGGER = System.getLogger(PostgresBackupExecutionService.class.getName());
     private final JdbcTemplate jdbc;
     private final BackupArtifactService artifacts;
     private final PostgresBackupSnapshotService snapshots;
@@ -107,6 +108,7 @@ public class PostgresBackupExecutionService {
             builder.environment().put("PGCONNECT_TIMEOUT", "15");
             Process process = builder.start();
             Instant deadline = Instant.now().plus(timeout);
+            Instant nextSnapshotNotice = Instant.now().plusSeconds(60);
             while (!process.waitFor(250, TimeUnit.MILLISECONDS)) {
                 if (Files.size(temporary) > maxBytes) {
                     terminate(process);
@@ -115,6 +117,12 @@ public class PostgresBackupExecutionService {
                 if (Instant.now().isAfter(deadline)) {
                     terminate(process);
                     throw new IllegalStateException("pg_dump 执行超时");
+                }
+                if (snapshotSession != null && !Instant.now().isBefore(nextSnapshotNotice)) {
+                    LOGGER.log(System.Logger.Level.INFO,
+                            "PostgreSQL backup exported snapshot remains open; executionId={0}, snapshotAgeSeconds={1}",
+                            executionId, snapshotSession.age().toSeconds());
+                    nextSnapshotNotice = Instant.now().plusSeconds(60);
                 }
             }
             if (process.exitValue() != 0) throw new IllegalStateException("pg_dump 执行失败，请检查数据库连接和服务端工具版本");
