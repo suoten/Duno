@@ -102,8 +102,8 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
 
 
     private static void assertInterruptedAuditUniqueness(JdbcTemplate jdbc) {
-        long executionId = java.util.UUID.randomUUID().getMostSignificantBits() & Long.MAX_VALUE;
-        if (executionId == 0) executionId = 1;
+        long randomExecutionId = java.util.UUID.randomUUID().getMostSignificantBits() & Long.MAX_VALUE;
+        final long executionId = randomExecutionId == 0 ? 1 : randomExecutionId;
         String insert = """
             INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
             VALUES ('BACKUP_QUARANTINE_FILE_DELETE_INTERRUPTED', NULL, NULL,
