@@ -29,6 +29,7 @@ public class PostgresBackupSnapshotService {
     }
 
     public SnapshotSession capture() throws SQLException {
+        validateSnapshotMaxIdle();
         Connection connection = dataSource.getConnection();
         try {
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
@@ -53,9 +54,6 @@ public class PostgresBackupSnapshotService {
                 throw new SQLException("PostgreSQL returned an invalid exported snapshot identifier");
             if (migrationVersion == null || migrationVersion.isBlank())
                 throw new SQLException("No successful Flyway migration version is available for backup baseline");
-            if (snapshotMaxIdle == null || snapshotMaxIdle.compareTo(Duration.ofMinutes(1)) < 0
-                    || snapshotMaxIdle.compareTo(Duration.ofHours(24)) > 0)
-                throw new IllegalStateException("DUNO_BACKUP_SNAPSHOT_MAX_IDLE must be between PT1M and PT24H");
             try (Statement settings = connection.createStatement()) {
                 settings.execute("SET LOCAL application_name = 'duno-backup-snapshot'");
                 settings.execute("SET LOCAL idle_in_transaction_session_timeout = '"
@@ -84,6 +82,12 @@ public class PostgresBackupSnapshotService {
             if (failure instanceof SQLException sql) throw sql;
             throw new SQLException("Could not capture a consistent PostgreSQL business baseline", failure);
         }
+    }
+
+    private void validateSnapshotMaxIdle() {
+        if (snapshotMaxIdle == null || snapshotMaxIdle.compareTo(Duration.ofMinutes(1)) < 0
+                || snapshotMaxIdle.compareTo(Duration.ofHours(24)) > 0)
+            throw new IllegalStateException("DUNO_BACKUP_SNAPSHOT_MAX_IDLE must be between PT1M and PT24H");
     }
 
     public static final class SnapshotSession implements AutoCloseable {
