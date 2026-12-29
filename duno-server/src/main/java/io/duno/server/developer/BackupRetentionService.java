@@ -39,7 +39,7 @@ public class BackupRetentionService {
 
     @Transactional(readOnly = true)
     public RetentionPlan previewForSystem(int minimumAgeDays, int retainLatestPerKind, int limit) {
-        return previewInternal(minimumAgeDays, retainLatestPerKind, limit);
+        return previewInternal(minimumAgeDays, retainLatestPerKind, limit, null);
     }
 
     @Transactional(readOnly = true)

@@ -296,7 +296,7 @@ public class BackupArtifactController {
     public record RegisterRequest(@NotBlank @Size(max = 512) String storageReference,
                                   @NotBlank @Size(min = 64, max = 64) String sha256,
                                   @Min(1) long sizeBytes, @NotBlank String backupKind) { }
-    public record RetentionPolicyUpdateRequest(@Valid List<RetentionPolicyService.PolicyRule> rules,
+    public record RetentionPolicyUpdateRequest(@Valid List<BackupRetentionPolicyService.PolicyRule> rules,
             @NotBlank @Size(max = 500) String reason) { }
 
     public record RetentionReservationRequest(@Min(1) int minimumAgeDays,

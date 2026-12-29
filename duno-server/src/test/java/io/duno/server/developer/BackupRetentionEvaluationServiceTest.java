@@ -61,7 +61,7 @@ class BackupRetentionEvaluationServiceTest {
         var service = new BackupRetentionEvaluationService(jdbc, retention, policies, authorization, mapper);
         service.recordFailure(new IllegalStateException("contains sensitive details"));
         verify(jdbc).update(contains("INSERT INTO duno_backup_retention_evaluation"),
-                eq(30), eq(3), eq(200), eq("IllegalStateException"));
+                eq("IllegalStateException"));
     }
 
 }
