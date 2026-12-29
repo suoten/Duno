@@ -8,6 +8,10 @@ import org.springframework.boot.web.servlet.context.ServletWebServerApplicationC
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.ExecutorService;
@@ -50,6 +54,8 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             assertTrue(firstPort > 0);
             assertTrue(secondPort > 0);
             assertNotEquals(firstPort, secondPort);
+            assertHealthyHttpEndpoint(firstPort);
+            assertHealthyHttpEndpoint(secondPort);
             assertNotSame(first.getBean(BackupQuarantineDeletionExecutionService.class),
                     second.getBean(BackupQuarantineDeletionExecutionService.class));
             assertNotSame(first.getBean(BackupQuarantineDeletionReconciliationScheduler.class),
@@ -74,6 +80,21 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                 workers.shutdownNow();
             }
         }
+    }
+
+    private static void assertHealthyHttpEndpoint(int port) throws Exception {
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofSeconds(5))
+                .build();
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + "/actuator/health"))
+                .timeout(java.time.Duration.ofSeconds(5))
+                .GET()
+                .build();
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), "health endpoint must be reachable over HTTP");
+        assertTrue(response.body().contains("\"status\":\"UP\""),
+                "health endpoint must report UP, including the configured PostgreSQL health check");
     }
 
     private ConfigurableApplicationContext boot(String url, String user, String password, String instanceId) {
