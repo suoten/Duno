@@ -15,6 +15,13 @@ class BackupQuarantineDeletionReviewServiceTest {
     }
 
     @Test
+    void stagedRestoreDispositionReturnsWorkflowToQuarantinedAndCancelsApproval() {
+        assertTrue(BackupQuarantineDeletionReviewService.restoresQuarantineAfterReview("RESTORE_STAGED"));
+        assertFalse(BackupQuarantineDeletionReviewService.restoresQuarantineAfterReview("RETRY_APPROVED"));
+        assertFalse(BackupQuarantineDeletionReviewService.restoresQuarantineAfterReview("ESCALATED"));
+    }
+
+    @Test
     void acceptsReviewedRestoreOfAnInterruptedStagedFile() {
         assertDoesNotThrow(() -> BackupQuarantineDeletionReviewService.validateDecision(
                 "RESTORE_STAGED", "Restore exact staged file to its quarantine path"));

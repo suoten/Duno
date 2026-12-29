@@ -539,3 +539,10 @@ If both the original quarantine path and the execution-specific staging path exi
 ### Hard-exit coverage for reviewed staged-file restoration
 
 The file-stager test suite also launches a separate JVM that performs the production `restore()` atomic move and immediately calls `Runtime.halt()`. The parent verifies the restored quarantine file and then repeats the restore operation, proving the file operation is idempotent across the boundary where the filesystem move succeeded but the surrounding review/audit transaction may not have committed. A separate test creates both original and staged paths and verifies that restore refuses to choose either copy and preserves both. This tests the filesystem boundary and retry primitive; it does not replace a full Spring transaction + PostgreSQL integration test of the review endpoint.
+
+
+### Completing the reviewed staged-file restoration state transition
+
+A successful `RESTORE_STAGED` review now completes both sides of the recovery operation in the same database transaction as the append-only review and audit records. After the production stager verifies and atomically restores the file, the quarantine returns from `DELETE_FAILED` to `QUARANTINED`, its integrity evidence is refreshed from the verified manifest, and the previously approved deletion request becomes `CANCELLED` while retaining its original requester and approver evidence. The reviewer is recorded as the cancellation actor. This releases the active deletion-request slot so a future deletion must go through a new cooling period and independent approval.
+
+The V71 migration adds guarded database transitions for this path and extends the deferred cross-table invariant: a failed execution may coexist with a restored `QUARANTINED` file only when its latest execution has a matching `RESTORE_STAGED` review, the original request is cancelled by that reviewer, and the retention reservation remains reserved. A filesystem move that succeeds before a database rollback remains safely retryable because the stager's restore operation is idempotent.

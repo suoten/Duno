@@ -80,7 +80,7 @@ public class BackupQuarantineDeletionReviewService {
                 && !isRetryEligible(target.errorCode(), target.assessment())) {
             throw new IllegalStateException("仅中断或文件系统删除失败且文件摘要、大小均匹配时才允许批准重试");
         }
-        if ("RESTORE_STAGED".equals(decision)) {
+        if (restoresQuarantineAfterReview(decision)) {
             if (!"EXECUTION_INTERRUPTED".equals(target.errorCode())
                     || !"STAGED_MATCH".equals(target.assessment())
                     || target.observedSha256() == null
@@ -195,6 +195,10 @@ public class BackupQuarantineDeletionReviewService {
         return List.of("EXECUTION_INTERRUPTED", "FILESYSTEM_DELETE_FAILED", "DELETE_VALIDATION_FAILED",
                 "DIGEST_MISMATCH", "SIZE_MISMATCH", "FILE_MISSING_OR_UNSAFE", "SHA256_UNAVAILABLE")
                 .contains(errorCode);
+    }
+
+    static boolean restoresQuarantineAfterReview(String disposition) {
+        return "RESTORE_STAGED".equals(disposition);
     }
 
     static boolean isRetryEligible(String assessment) {
