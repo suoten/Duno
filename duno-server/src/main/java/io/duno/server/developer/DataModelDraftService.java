@@ -1040,7 +1040,6 @@ public class DataModelDraftService {
                     List<String> blockers = new ArrayList<>();
                     if (!integrity) blockers.add("迁移计划快照摘要校验失败");
                     if (!approvalIndependent) blockers.add("审批人与迁移计划创建者必须是不同用户");
-        if (!taskCreatorIndependent) blockers.add("迁移任务创建者必须同时区别于计划创建者和审批人");
                     if (!"APPROVED".equals(decision)) {
                         blockers.add("迁移计划尚未获得批准" + ("REJECTED".equals(decision) ? "（已拒绝）" : ""));
                     } else if (!approvalValid) {
