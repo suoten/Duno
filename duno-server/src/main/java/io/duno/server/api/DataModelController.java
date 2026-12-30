@@ -151,7 +151,8 @@ public class DataModelController {
     public ApiResponse<Boolean> update(@PathVariable long modelId,
             @Valid @RequestBody ModelUpdateRequest body, HttpServletRequest request) {
         return ApiResponse.ok(models.update(modelId, body.expectedVersion(), body.modelName(), body.description(),
-                body.fields().stream().map(FieldRequest::toDefinition).toList(), toIndexes(body.indexes())),
+                body.fields().stream().map(FieldRequest::toDefinition).toList(),
+                body.indexes() == null ? null : toIndexes(body.indexes())),
                 traceId(request));
     }
 
