@@ -72,6 +72,16 @@ class PostgresRestoreValidationServiceTest {
         assertEquals("PASSED", evidence.path("status").asText());
     }
 
+    @Test void versionThreeComparisonEvidenceCoversOperationalTables() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var evidence = mapper.readTree(PostgresRestoreValidationService.tableComparison(
+                "duno_user_notification", 7, 7, "c".repeat(64), "c".repeat(64), true, true, 3));
+        assertEquals("duno_user_notification", evidence.path("table").asText());
+        assertEquals("PASSED", evidence.path("status").asText());
+        assertTrue(evidence.path("sha256Matches").asBoolean());
+        assertTrue(evidence.path("detail").asText().contains("SHA-256"));
+    }
+
     @Test void perTableComparisonEvidenceExplainsContentMismatchAndLegacyBaseline() throws Exception {
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var mismatch = mapper.readTree(PostgresRestoreValidationService.tableComparison(
