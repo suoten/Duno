@@ -78,7 +78,21 @@ public class DataModelDraftService {
                 rs.getString("field_code"), rs.getString("field_name"), rs.getString("field_type"),
                 rs.getBoolean("required"), rs.getBoolean("unique_value"),
                 (Integer) rs.getObject("length_limit"), rs.getInt("sort_order")), modelId);
-        return new ModelDetail(model, fields);
+        List<IndexDefinition> indexes = jdbc.query("""
+                SELECT index_code, field_codes::text AS field_codes, unique_value, sort_order
+                  FROM duno_data_model_index
+                 WHERE model_id = ?
+                 ORDER BY sort_order, id
+                """, (rs, rowNum) -> {
+            try {
+                return new IndexDefinition(rs.getString("index_code"),
+                        JSON.readValue(rs.getString("field_codes"), new TypeReference<List<String>>() { }),
+                        rs.getBoolean("unique_value"), rs.getInt("sort_order"));
+            } catch (java.io.IOException invalidMetadata) {
+                throw new IllegalStateException("模型索引元数据无法读取", invalidMetadata);
+            }
+        }, modelId);
+        return new ModelDetail(model, fields, indexes);
     }
 
     /**
@@ -893,8 +907,15 @@ public class DataModelDraftService {
 
     @Transactional
     public long create(String code, String name, String description, List<FieldDefinition> fields) {
+        return create(code, name, description, fields, List.of());
+    }
+
+    @Transactional
+    public long create(String code, String name, String description, List<FieldDefinition> fields,
+                       List<IndexDefinition> indexes) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         validateModel(code, name, description, fields);
+        validateIndexes(fields, indexes);
         long actor = actorId();
         Long id = jdbc.queryForObject("""
                 INSERT INTO duno_data_model
@@ -904,17 +925,25 @@ public class DataModelDraftService {
                 """, Long.class, code, name, normalizeDescription(description), actor, actor);
         if (id == null) throw new IllegalStateException("数据模型创建失败");
         replaceFields(id, fields);
+        replaceIndexes(id, indexes);
         audit(actor, id, "DATA_MODEL_DRAFT_CREATED");
         return id;
     }
 
     @Transactional
     public boolean update(long modelId, int expectedVersion, String name, String description, List<FieldDefinition> fields) {
+        return update(modelId, expectedVersion, name, description, fields, List.of());
+    }
+
+    @Transactional
+    public boolean update(long modelId, int expectedVersion, String name, String description,
+                          List<FieldDefinition> fields, List<IndexDefinition> indexes) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
         if (expectedVersion < 1) throw new IllegalArgumentException("模型版本必须大于0");
         validateModelName(name, description);
         validateFields(fields);
+        validateIndexes(fields, indexes);
         long actor = actorId();
         String status = lockStatus(modelId);
         if (!"DRAFT".equals(status)) {
@@ -933,6 +962,7 @@ public class DataModelDraftService {
                 """, name, normalizeDescription(description), actor, modelId, expectedVersion);
         if (changed != 1) throw new IllegalArgumentException("数据模型不存在或状态已变化");
         replaceFields(modelId, fields);
+        replaceIndexes(modelId, indexes);
         audit(actor, modelId, "DATA_MODEL_DRAFT_UPDATED");
         return true;
     }
@@ -944,7 +974,7 @@ public class DataModelDraftService {
             throw new IdentityAccessDeniedException("只有草稿状态的数据模型可以生成建表预览");
         }
         return new ModelSqlPreview(physicalTableName(detail.model().modelCode()),
-                renderCreateTableSql(detail.model(), detail.fields()),
+                renderCreateTableSql(detail.model(), detail.fields(), detail.indexes()),
                 List.of("此内容仅为 SQL 预览，不会执行或修改数据库。",
                         "发布前仍需完成租户隔离、数据权限和字段迁移策略评审。",
                         "唯一值字段将生成唯一约束；PostgreSQL 允许唯一约束包含多个 NULL。"));
@@ -966,10 +996,16 @@ public class DataModelDraftService {
     }
 
     static String renderCreateTableSql(ModelSummary model, List<FieldDefinition> fields) {
+        return renderCreateTableSql(model, fields, List.of());
+    }
+
+    static String renderCreateTableSql(ModelSummary model, List<FieldDefinition> fields,
+                                       List<IndexDefinition> indexes) {
         if (model == null || fields == null || fields.size() > MAX_FIELDS) {
             throw new IllegalArgumentException("模型或字段定义无效");
         }
         validateFields(fields);
+        validateIndexes(fields, indexes);
         String table = physicalTableName(model.modelCode());
         List<String> columns = new ArrayList<>();
         columns.add("    \"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY");
@@ -991,8 +1027,27 @@ public class DataModelDraftService {
         }
         columns.add("    \"created_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP");
         columns.add("    \"updated_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP");
-        return "CREATE TABLE \"" + table + "\" (\n"
+        String createTable = "CREATE TABLE \"" + table + "\" (\n"
                 + String.join(",\n", columns) + "\n);";
+        List<String> statements = new ArrayList<>();
+        statements.add(createTable);
+        for (IndexDefinition index : indexes) {
+            String indexName = physicalIndexName(model.modelCode(), index.indexCode());
+            String columnList = index.fieldCodes().stream()
+                    .map(code -> "\"" + code + "\"")
+                    .collect(java.util.stream.Collectors.joining(", "));
+            statements.add("CREATE " + (index.uniqueValue() ? "UNIQUE " : "")
+                    + "INDEX \"" + indexName + "\" ON \"" + table + "\" (" + columnList + ");");
+        }
+        return String.join("\n", statements);
+    }
+
+    static String physicalIndexName(String modelCode, String indexCode) {
+        if (modelCode == null || !modelCode.matches("[a-z][a-z0-9_]{1,62}")
+                || indexCode == null || !indexCode.matches("[a-z][a-z0-9_]{0,47}")) {
+            throw new IllegalArgumentException("索引编码不符合安全标识符规则");
+        }
+        return "duno_ix_" + sha256(modelCode + ":" + indexCode).substring(0, 24);
     }
 
     @Transactional
@@ -1053,6 +1108,24 @@ public class DataModelDraftService {
         }
     }
 
+    private void replaceIndexes(long modelId, List<IndexDefinition> indexes) {
+        jdbc.update("DELETE FROM duno_data_model_index WHERE model_id = ?", modelId);
+        for (int index = 0; index < indexes.size(); index++) {
+            IndexDefinition definition = indexes.get(index);
+            try {
+                String fieldCodes = JSON.writeValueAsString(definition.fieldCodes());
+                jdbc.update("""
+                        INSERT INTO duno_data_model_index
+                            (model_id, index_code, field_codes, unique_value, sort_order)
+                        VALUES (?, ?, ?::jsonb, ?, ?)
+                        """, modelId, definition.indexCode(), fieldCodes,
+                        definition.uniqueValue(), definition.sortOrder() < 0 ? index : definition.sortOrder());
+            } catch (java.io.IOException serializationFailure) {
+                throw new IllegalStateException("索引定义无法安全序列化", serializationFailure);
+            }
+        }
+    }
+
     private void audit(long actor, long subject, String event) {
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
@@ -1083,6 +1156,37 @@ public class DataModelDraftService {
         }
         validateModelName(name, description);
         validateFields(fields);
+    }
+
+    static void validateIndexes(List<FieldDefinition> fields, List<IndexDefinition> indexes) {
+        if (fields == null || indexes == null || indexes.size() > 50) {
+            throw new IllegalArgumentException("索引定义集合不能为空，且单个模型最多支持50个索引");
+        }
+        Set<String> fieldCodes = new HashSet<>();
+        fields.forEach(field -> fieldCodes.add(field.fieldCode()));
+        Set<String> indexCodes = new HashSet<>();
+        for (IndexDefinition index : indexes) {
+            if (index == null || index.indexCode() == null
+                    || !index.indexCode().matches("[a-z][a-z0-9_]{0,47}")) {
+                throw new IllegalArgumentException("索引编码必须以小写字母开头，且仅包含小写字母、数字和下划线");
+            }
+            if (!indexCodes.add(index.indexCode())) {
+                throw new IllegalArgumentException("索引编码不能重复：" + index.indexCode());
+            }
+            if (index.fieldCodes() == null || index.fieldCodes().isEmpty() || index.fieldCodes().size() > 8) {
+                throw new IllegalArgumentException("每个索引必须包含1到8个字段");
+            }
+            Set<String> indexedFields = new HashSet<>();
+            for (String fieldCode : index.fieldCodes()) {
+                if (fieldCode == null || !fieldCodes.contains(fieldCode)) {
+                    throw new IllegalArgumentException("索引引用了不存在的模型字段：" + fieldCode);
+                }
+                if (!indexedFields.add(fieldCode)) {
+                    throw new IllegalArgumentException("同一索引不能重复引用字段：" + fieldCode);
+                }
+            }
+            if (index.sortOrder() < 0) throw new IllegalArgumentException("索引排序值不能小于0");
+        }
     }
 
     private static void validateModelName(String name, String description) {
@@ -1196,7 +1300,10 @@ public class DataModelDraftService {
     private record ExpectedColumn(String type, Integer length, boolean nullable,
                                   Integer precision, Integer scale, boolean unique,
                                   boolean primaryKey) { }
-    public record ModelDetail(ModelSummary model, List<FieldDefinition> fields) { }
+    public record ModelDetail(ModelSummary model, List<FieldDefinition> fields,
+                              List<IndexDefinition> indexes) { }
+    public record IndexDefinition(String indexCode, List<String> fieldCodes,
+                                  boolean uniqueValue, int sortOrder) { }
     public record ModelSqlPreview(String tableName, String sql, List<String> notes) { }
     public record ModelRelease(int releaseNumber, int sourceModelVersion, String tableName,
                                String sqlSha256, String snapshot, java.time.Instant releasedAt,
