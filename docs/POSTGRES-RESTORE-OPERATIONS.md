@@ -561,7 +561,7 @@ A quiet scheduler cycle with no pending work does not emit a summary log. Repeat
 
 ### Committed staged-file cleanup
 
-The reconciliation worker scans the deterministic staging directory rather than relying on a recent-execution time window. For each strictly parsed `{executionId}.pending` entry, it deletes the file only when the matching database execution is `SUCCEEDED`. Files belonging to `PREPARING`, `FAILED`, unknown, or malformed entries are preserved for recovery or manual investigation. This also catches staged files left behind by a crash after the success transaction committed, regardless of how old the execution record is.
+The reconciliation worker scans the deterministic staging directory rather than relying on a recent-execution time window. For each strictly parsed `{executionId}.pending` entry, it deletes the file only when the matching database execution is `SUCCEEDED`. Files belonging to `PREPARING`, `FAILED`, unknown, or malformed entries are preserved for recovery or manual investigation. This also catches staged files left behind by a crash after the success transaction committed, regardless of how old the execution record is. Before unlinking a committed staged file, the cleaner also reloads the immutable SHA-256 and byte count from the successful execution and verifies the staged file against both. A changed file, missing manifest, database lookup failure, symbolic link, or non-regular entry is retained; cleanup never treats `SUCCEEDED` alone as permission to delete arbitrary bytes at the deterministic path.
 
 ### Cross-instance quarantine deletion reconciliation
 

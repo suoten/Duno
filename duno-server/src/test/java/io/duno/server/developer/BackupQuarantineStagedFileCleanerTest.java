@@ -103,6 +103,10 @@ class BackupQuarantineStagedFileCleanerTest {
             }
             return true;
         });
+        when(jdbc.queryForObject(contains("SELECT verified_sha256"), eq(String.class), eq(106L)))
+                .thenReturn(sha256("committed-once"));
+        when(jdbc.queryForObject(contains("SELECT verified_size_bytes"), eq(Long.class), eq(106L)))
+                .thenReturn(13L);
 
         BackupQuarantineStagedFileCleaner firstInstance =
                 new BackupQuarantineStagedFileCleaner(jdbc, root.toString());

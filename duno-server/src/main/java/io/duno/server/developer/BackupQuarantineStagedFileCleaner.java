@@ -58,12 +58,35 @@ final class BackupQuarantineStagedFileCleaner {
                             )
                             """, Boolean.class, executionId);
                         if (Boolean.TRUE.equals(committed)) {
+                            String expectedSha256 = jdbc.queryForObject("""
+                                SELECT verified_sha256 FROM duno_backup_quarantine_deletion_execution
+                                 WHERE id = ? AND status = 'SUCCEEDED'
+                                """, String.class, executionId);
+                            Long expectedSizeBytes = jdbc.queryForObject("""
+                                SELECT verified_size_bytes FROM duno_backup_quarantine_deletion_execution
+                                 WHERE id = ? AND status = 'SUCCEEDED'
+                                """, Long.class, executionId);
+                            boolean manifestMatches;
+                            try {
+                                manifestMatches = expectedSha256 != null && expectedSizeBytes != null
+                                        && matches(staged, expectedSha256, expectedSizeBytes);
+                            } catch (java.nio.file.NoSuchFileException alreadyCleanedByAnotherInstance) {
+                                preserved.incrementAndGet();
+                                return;
+                            }
+                            if (!manifestMatches) {
+                                preserved.incrementAndGet();
+                                System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                                        "Committed staged file does not match immutable deletion manifest; executionId={0}",
+                                        executionId);
+                                return;
+                            }
                             if (Files.deleteIfExists(staged)) deleted.incrementAndGet();
                             else preserved.incrementAndGet();
                         } else {
                             preserved.incrementAndGet();
                         }
-                    } catch (IOException | RuntimeException unavailable) {
+                    } catch (IOException | java.security.NoSuchAlgorithmException | RuntimeException unavailable) {
                         failures.incrementAndGet();
                         System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
                                 "Could not reconcile committed quarantine staging file; executionId={0}",
@@ -78,6 +101,18 @@ final class BackupQuarantineStagedFileCleaner {
                     unavailable);
         }
         return new CleanupResult(scanned.get(), deleted.get(), preserved.get(), failures.get());
+    }
+
+    private static boolean matches(Path file, String expectedSha256, long expectedSizeBytes)
+            throws IOException, java.security.NoSuchAlgorithmException {
+        if (expectedSizeBytes < 0 || Files.size(file) != expectedSizeBytes) return false;
+        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+        try (java.io.InputStream input = Files.newInputStream(file)) {
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+        }
+        return java.util.HexFormat.of().formatHex(digest.digest()).equalsIgnoreCase(expectedSha256);
     }
 
     record CleanupResult(int scanned, int deleted, int preserved, int failures) { }
