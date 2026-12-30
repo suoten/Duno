@@ -102,14 +102,14 @@ public class DataModelDraftService {
     @Transactional(readOnly = true)
     public ModelSchemaDrift schemaDrift(long modelId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
-        findSummary(modelId);
+        ModelSummary model = findSummary(modelId);
         return jdbc.query("""
                 SELECT table_name, sql_sha256, snapshot::text AS snapshot
                   FROM duno_data_model_release
                  WHERE model_id = ? ORDER BY release_number DESC LIMIT 1
                 """, rs -> {
             if (!rs.next()) {
-                return new ModelSchemaDrift(modelId, null, "NOT_PUBLISHED", false, List.of(),
+                return new ModelSchemaDrift(modelId, null, "NOT_PUBLISHED", false, List.of(), List.of(),
                         List.of("模型尚无已发布版本，暂时没有物理结构契约可供比对。"));
             }
             String table = rs.getString("table_name");
@@ -124,7 +124,7 @@ public class DataModelDraftService {
                        AND table_type = 'BASE TABLE'
                     """, Integer.class, table);
             if (tableCount == null || tableCount == 0) {
-                return new ModelSchemaDrift(modelId, table, "TABLE_MISSING", true, List.of(),
+                return new ModelSchemaDrift(modelId, table, "TABLE_MISSING", true, List.of(), List.of(),
                         List.of("已发布表在当前 schema 中不存在；本检查不会自动创建表。"));
             }
             java.util.Set<String> uniqueColumns = new java.util.HashSet<>(jdbc.query("""
@@ -177,21 +177,99 @@ public class DataModelDraftService {
                     (Integer) rs2.getObject("numeric_scale"),
                     uniqueColumns.contains(rs2.getString("column_name")),
                     primaryKeyColumns.contains(rs2.getString("column_name"))), table);
+            List<ActualIndex> actualIndexes = jdbc.query("""
+                    SELECT idx.relname AS index_name,
+                           ix.indisunique AS unique_value,
+                           ix.indisvalid AS valid_value,
+                           ix.indpred IS NOT NULL AS has_predicate,
+                           ix.indexprs IS NOT NULL AS has_expression,
+                           ix.indnatts <> ix.indnkeyatts AS has_include_columns,
+                           string_agg(att.attname, ',' ORDER BY key_column.ordinality)
+                               FILTER (WHERE key_column.ordinality <= ix.indnkeyatts) AS field_codes
+                      FROM pg_index ix
+                      JOIN pg_class tbl ON tbl.oid = ix.indrelid
+                      JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+                      JOIN pg_class idx ON idx.oid = ix.indexrelid
+                      LEFT JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY
+                           AS key_column(attnum, ordinality) ON TRUE
+                      LEFT JOIN pg_attribute att
+                           ON att.attrelid = tbl.oid AND att.attnum = key_column.attnum
+                     WHERE ns.nspname = current_schema() AND tbl.relname = ?
+                       AND NOT ix.indisprimary
+                       AND NOT EXISTS (SELECT 1 FROM pg_constraint con
+                                        WHERE con.conindid = ix.indexrelid)
+                     GROUP BY idx.relname, ix.indisunique, ix.indisvalid,
+                              ix.indpred, ix.indexprs, ix.indnatts, ix.indnkeyatts
+                    """, (rs2, rowNum) -> {
+                String codes = rs2.getString("field_codes");
+                return new ActualIndex(rs2.getString("index_name"),
+                        codes == null || codes.isBlank() ? List.of() : List.of(codes.split(",", -1)),
+                        rs2.getBoolean("unique_value"), rs2.getBoolean("valid_value"),
+                        rs2.getBoolean("has_predicate"), rs2.getBoolean("has_expression"),
+                        rs2.getBoolean("has_include_columns"));
+            }, table);
             try {
                 var root = JSON.readTree(snapshot);
                 List<FieldDefinition> fields = JSON.convertValue(root.path("fields"),
                         new TypeReference<List<FieldDefinition>>() { });
+                List<IndexDefinition> indexes = root.has("indexes")
+                        ? JSON.convertValue(root.path("indexes"),
+                                new TypeReference<List<IndexDefinition>>() { })
+                        : List.of();
                 List<SchemaColumnDrift> differences = comparePhysicalColumns(fields, actual);
+                List<SchemaIndexDrift> indexDifferences =
+                        comparePhysicalIndexes(model.modelCode(), indexes, actualIndexes);
+                boolean inSync = differences.isEmpty() && indexDifferences.isEmpty();
                 return new ModelSchemaDrift(modelId, table,
-                        differences.isEmpty() ? "IN_SYNC" : "DRIFTED", true, differences,
-                        List.of("比对范围为当前 PostgreSQL schema 中的列名、类型、STRING 长度、NULL 约束、单列 UNIQUE 约束、DECIMAL 精度/小数位数及单列主键归属。",
-                                "发布快照已保存声明式索引定义，但普通/复合索引的物理存在性尚未纳入漂移比对；外键及数据内容也不在检查范围内。",
-                                "IN_SYNC 仅代表上述已覆盖维度一致；本接口不会执行 DDL，也不会自动修复结构漂移。"));
+                        inSync ? "IN_SYNC" : "DRIFTED", true, differences, indexDifferences,
+                        List.of("列检查覆盖列名、类型、STRING 长度、NULL 约束、单列 UNIQUE 约束、DECIMAL 精度/小数位数及单列主键归属。",
+                                "索引检查覆盖声明式索引的物理名称、键字段及顺序、唯一性；表达式、部分索引、INCLUDE 列或无效索引不会被视为匹配。",
+                                "未由约束拥有的额外普通索引会报告为 UNEXPECTED；外键及数据内容仍不在检查范围内。",
+                                "IN_SYNC 仅代表上述已覆盖维度一致；本接口只读，不执行 DDL，也不会自动修复结构漂移。"));
             } catch (java.io.IOException | IllegalArgumentException invalidSnapshot) {
                 throw new IllegalStateException("已发布模型字段快照无法读取，已阻止物理结构比对",
                         invalidSnapshot);
             }
         }, modelId);
+    }
+
+    static List<SchemaIndexDrift> comparePhysicalIndexes(
+            String modelCode, List<IndexDefinition> expectedIndexes, List<ActualIndex> actualIndexes) {
+        if (modelCode == null || expectedIndexes == null || actualIndexes == null) {
+            throw new IllegalArgumentException("索引结构比对输入不能为空");
+        }
+        java.util.Map<String, ActualIndex> actualByName = new java.util.LinkedHashMap<>();
+        for (ActualIndex index : actualIndexes) {
+            if (index == null || index.name() == null || actualByName.put(index.name(), index) != null) {
+                throw new IllegalArgumentException("物理索引名称为空或重复");
+            }
+        }
+        List<SchemaIndexDrift> differences = new ArrayList<>();
+        for (IndexDefinition expected : expectedIndexes) {
+            if (expected == null) throw new IllegalArgumentException("声明式索引不能为空");
+            String physicalName = physicalIndexName(modelCode, expected.indexCode());
+            ActualIndex actualIndex = actualByName.remove(physicalName);
+            if (actualIndex == null) {
+                differences.add(new SchemaIndexDrift(expected.indexCode(), physicalName, "MISSING",
+                        expected.fieldCodes(), null, expected.uniqueValue(), null));
+                continue;
+            }
+            boolean supportedShape = actualIndex.valid() && !actualIndex.hasPredicate()
+                    && !actualIndex.hasExpression() && !actualIndex.hasIncludeColumns();
+            boolean matches = supportedShape
+                    && expected.fieldCodes().equals(actualIndex.fieldCodes())
+                    && expected.uniqueValue() == actualIndex.unique();
+            if (!matches) {
+                differences.add(new SchemaIndexDrift(expected.indexCode(), physicalName, "MISMATCH",
+                        expected.fieldCodes(), actualIndex.fieldCodes(),
+                        expected.uniqueValue(), actualIndex.unique()));
+            }
+        }
+        for (ActualIndex unexpected : actualByName.values()) {
+            differences.add(new SchemaIndexDrift(null, unexpected.name(), "UNEXPECTED",
+                    null, unexpected.fieldCodes(), null, unexpected.unique()));
+        }
+        return List.copyOf(differences);
     }
 
     static List<SchemaColumnDrift> comparePhysicalColumns(
@@ -1355,7 +1433,14 @@ public class DataModelDraftService {
                                String status, int version, int fieldCount, java.time.Instant updatedAt) { }
     public record ModelSchemaDrift(long modelId, String tableName, String status,
                                    boolean releaseIntegrityVerified,
-                                   List<SchemaColumnDrift> differences, List<String> notes) { }
+                                   List<SchemaColumnDrift> differences,
+                                   List<SchemaIndexDrift> indexDifferences, List<String> notes) { }
+    public record SchemaIndexDrift(String indexCode, String physicalName, String status,
+                                   List<String> expectedFieldCodes, List<String> actualFieldCodes,
+                                   Boolean expectedUnique, Boolean actualUnique) { }
+    record ActualIndex(String name, List<String> fieldCodes, boolean unique,
+                       boolean valid, boolean hasPredicate, boolean hasExpression,
+                       boolean hasIncludeColumns) { }
     public record SchemaColumnDrift(String columnName, String status, String expectedType,
                                     String actualType, Boolean expectedNullable,
                                     Boolean actualNullable, Integer expectedLength,
