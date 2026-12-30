@@ -142,6 +142,12 @@ public class DataModelDraftService {
                        AND kcu.table_name = tc.table_name
                      WHERE tc.constraint_type = 'PRIMARY KEY'
                        AND tc.table_schema = current_schema() AND tc.table_name = ?
+                       AND (SELECT COUNT(*) FROM information_schema.key_column_usage k2
+                             WHERE k2.constraint_catalog = tc.constraint_catalog
+                               AND k2.constraint_schema = tc.constraint_schema
+                               AND k2.constraint_name = tc.constraint_name
+                               AND k2.table_schema = tc.table_schema
+                               AND k2.table_name = tc.table_name) = 1
                     """, (rs2, rowNum) -> rs2.getString("column_name"), table));
             List<ActualColumn> actual = jdbc.query("""
                     SELECT column_name, data_type, udt_name, is_nullable,
