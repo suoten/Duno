@@ -40,7 +40,7 @@ Duno 是面向企业应用开发的安全优先后台框架。目标是让开发
 
 ### 在线建模
 - 已实现的是“元数据设计、版本快照、迁移计划、审批和预备任务”。
-- 新增 `GET /api/v1/developer/models/{id}/schema-drift`，使用最新完整性校验通过的发布快照，比对当前 PostgreSQL schema 中物理表的列名、类型、STRING 长度和 NULL 约束；报告缺失列、多余列和不匹配列。该接口只读，不修复、不执行 DDL；唯一约束、索引、外键和数据内容尚未纳入比对。
+- 新增 `GET /api/v1/developer/models/{id}/schema-drift`，使用最新完整性校验通过的发布快照，比对当前 PostgreSQL schema 中物理表的列名、类型、STRING 长度、NULL 约束、单列 UNIQUE 约束和 DECIMAL 精度/小数位数；报告缺失列、多余列和不匹配列。该接口只读，不修复、不执行 DDL；复合唯一约束、普通索引、外键和数据内容尚未纳入比对。
 - `PREPARED` 任务不会执行 SQL；检查接口始终报告 `executionEnabled=false`。
 - 目前没有动态创建业务表、自动 CRUD 或独立源码生成。不能将 SQL 预览或审批界面宣传为已经具备自动建表能力。
 
