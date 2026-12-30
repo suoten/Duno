@@ -52,6 +52,7 @@ class UserPositionAssignmentServiceTest {
         when(jdbc.update(contains("INSERT INTO duno_security_event"), eq("USER_POSITION_ASSIGNED"),
                 eq(2L), eq(7L), eq("engineer"))).thenReturn(1);
 
+        verify(dataScopes).requireUserWithinCurrentScope(7L);
         assertTrue(service.assign(7L, "engineer"));
         verify(jdbc).update(contains("INSERT INTO duno_security_event"), eq("USER_POSITION_ASSIGNED"),
                 eq(2L), eq(7L), eq("engineer"));
