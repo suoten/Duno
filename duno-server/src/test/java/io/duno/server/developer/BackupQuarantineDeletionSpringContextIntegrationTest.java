@@ -359,13 +359,12 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                 assertEquals(1, jdbc.queryForObject(
                         "SELECT COUNT(*) FROM pg_temp.duno_backup_quarantine_deletion_retry_consumption",
                         Integer.class));
-                jdbc.update("""
-                    INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
-                    VALUES ('BACKUP_QUARANTINE_DELETION_RETRY_APPROVAL_CONSUMED', ?, ?, jsonb_build_object(
-                        'deletionRequestId', ?, 'quarantineId', ?, 'priorExecutionId', ?,
-                        'retryExecutionId', ?, 'reviewId', ?, 'evaluationId', ?, 'sha256', ?, 'sizeBytes', ?))
-                    """, retryExecutor, retryExecutor, retryRequestId, retryQuarantineId, priorExecutionId,
-                        retryExecutionId, retryReview.id(), evaluationId, expectedDigest, 128);
+                assertEquals(1, jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM duno_security_event
+                     WHERE event_type = 'BACKUP_QUARANTINE_DELETION_RETRY_APPROVAL_CONSUMED'
+                       AND detail_json ->> 'retryExecutionId' = ?
+                    """, Integer.class, Long.toString(retryExecutionId)),
+                    "database trigger must audit every retry consumption, even when inserted directly");
                 Boolean validRetryAudit = jdbc.queryForObject("""
                     SELECT e.event_hash = duno_audit_event_digest(
                                e.id, e.event_type, e.actor_user_id, e.subject_user_id,

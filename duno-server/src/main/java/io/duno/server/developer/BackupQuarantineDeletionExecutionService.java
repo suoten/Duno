@@ -597,14 +597,6 @@ public class BackupQuarantineDeletionExecutionService {
                 VALUES (?, ?, ?, ?)
                 """, retryReviewId, retryOfExecutionId, execution.id(), actor);
             if (consumed != 1) throw new IllegalStateException("重试批准消费记录写入失败，拒绝继续删除");
-            int audit = jdbc.update("""
-                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
-                VALUES ('BACKUP_QUARANTINE_DELETION_RETRY_APPROVAL_CONSUMED', ?, ?, jsonb_build_object(
-                    'deletionRequestId', ?, 'quarantineId', ?, 'priorExecutionId', ?,
-                    'retryExecutionId', ?, 'reviewId', ?, 'evaluationId', ?, 'sha256', ?, 'sizeBytes', ?))
-                """, actor, actor, request.id(), request.quarantineId(), retryOfExecutionId,
-                    execution.id(), retryReviewId, request.evaluationId(), request.sha256(), request.sizeBytes());
-            if (audit != 1) throw new IllegalStateException("重试批准消费审计写入失败，拒绝继续删除");
         }
         return new Prepared(execution.id(), request.id(), request.quarantineId(), request.artifactId(),
             request.relativePath(), request.sha256(), request.sizeBytes(), request.reservationId(),

@@ -94,6 +94,19 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM duno_user WHERE id = NEW.consumed_by AND status = 'ACTIVE') THEN
         RAISE EXCEPTION 'retry executor must be an active user' USING ERRCODE = '23514';
     END IF;
+
+    -- Keep the audit inseparable from consumption, including direct SQL attempts.
+    INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+    VALUES ('BACKUP_QUARANTINE_DELETION_RETRY_APPROVAL_CONSUMED',
+            NEW.consumed_by, NEW.consumed_by, jsonb_build_object(
+                'deletionRequestId', review_row.prior_request,
+                'quarantineId', review_row.prior_quarantine,
+                'priorExecutionId', NEW.prior_execution_id,
+                'retryExecutionId', NEW.retry_execution_id,
+                'reviewId', NEW.review_id,
+                'evaluationId', review_row.prior_evaluation,
+                'sha256', retry_row.verified_sha256,
+                'sizeBytes', retry_row.verified_size_bytes));
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
