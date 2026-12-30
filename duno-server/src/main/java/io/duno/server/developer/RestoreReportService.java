@@ -167,6 +167,9 @@ public class RestoreReportService {
                 if ("required_tables".equals(name))
                     return new FailureDiagnosis("REQUIRED_TABLE_MISSING",
                             "检查备份是否完整以及 PostgreSQL 恢复日志；确认目标库包含当前版本要求的核心表。");
+                if ("required_operational_tables".equals(name))
+                    return new FailureDiagnosis("OPERATIONAL_TABLE_MISSING",
+                            "检查备份是否包含当前版本的告警、告警操作审计、SLA 升级和站内通知表；确认迁移版本与备份文件一致后重新恢复。");
                 if ("validated_foreign_keys".equals(name))
                     return new FailureDiagnosis("FOREIGN_KEY_VALIDATION_FAILED",
                             "检查恢复目标中的外键约束定义及数据完整性；不要通过禁用约束来绕过验证。");
@@ -179,7 +182,9 @@ public class RestoreReportService {
                 if (java.util.Set.of("department_parent", "user_department", "user_role_assignments",
                         "role_permission_grants", "position_department", "user_position_assignments",
                         "security_event_actors", "backup_artifact_owners", "backup_verification_owners",
-                        "archive_inspection_owners", "restore_execution_owners", "operator_rehearsal_owners")
+                        "archive_inspection_owners", "restore_execution_owners", "operator_rehearsal_owners",
+                        "backup_alert_owners", "backup_alert_action_references",
+                        "backup_alert_escalation_references", "user_notification_references")
                         .contains(name))
                     return new FailureDiagnosis("BUSINESS_INTEGRITY_FAILED",
                             "检查报告中的业务关系失败项及其引用完整性；先追溯数据来源并从可信备份恢复，不要直接删除孤立记录。");
