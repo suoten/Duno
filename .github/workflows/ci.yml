@@ -107,6 +107,12 @@ jobs:
           PGPASSWORD: duno_ci_only
         run: |
           set -euo pipefail
+          migration_dir="duno-server/src/main/resources/db/migration"
+          duplicate_versions=$(find "$migration_dir" -maxdepth 1 -type f -name 'V*.sql' -printf '%f\\n' | sed -E 's/^V([0-9]+)__.*/\\1/' | sort -n | uniq -d)
+          if [ -n "$duplicate_versions" ]; then
+            echo "Duplicate Flyway migration versions detected: $duplicate_versions" >&2
+            exit 1
+          fi
           while IFS= read -r migration; do
             echo "Applying $migration"
             psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --file "$migration"
