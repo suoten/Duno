@@ -13,10 +13,13 @@ import java.util.List;
 public class UserQueryService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public UserQueryService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public UserQueryService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                            UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional(readOnly = true)
@@ -39,16 +42,31 @@ public class UserQueryService {
         if (normalizedStatus != null && normalizedStatus.length() > 20) {
             throw new IllegalArgumentException("用户状态长度不能超过20");
         }
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         String filter = """
                 WHERE (CAST(? AS varchar) IS NULL OR u.username ILIKE '%' || ? || '%'
                        OR u.display_name ILIKE '%' || ? || '%')
                   AND (CAST(? AS varchar) IS NULL OR u.status = ?)
                   AND (CAST(? AS bigint) IS NULL OR u.department_id = ?)
+                  AND (? = TRUE OR u.id = ?
+                       OR (? = TRUE AND u.department_id = ?)
+                       OR (? = TRUE AND u.department_id IN (SELECT id FROM actor_department_tree)))
                 """;
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM duno_user u " + filter,
-                Long.class, normalizedKeyword, normalizedKeyword, normalizedKeyword,
-                normalizedStatus, normalizedStatus, departmentId, departmentId);
-        List<UserSummary> users = jdbc.query("""
+        String scopedCte = """
+                WITH RECURSIVE actor_department_tree(id) AS (
+                    SELECT id FROM duno_department WHERE id = ?
+                    UNION ALL
+                    SELECT child.id FROM duno_department child
+                    JOIN actor_department_tree parent ON child.parent_id = parent.id
+                    WHERE child.status = 'ACTIVE'
+                )
+                """;
+        Long total = jdbc.queryForObject(scopedCte + " SELECT COUNT(*) FROM duno_user u " + filter,
+                Long.class, scope.departmentId(), normalizedKeyword, normalizedKeyword, normalizedKeyword,
+                normalizedStatus, normalizedStatus, departmentId, departmentId,
+                scope.all(), scope.actorId(), scope.department(), scope.departmentId(),
+                scope.departmentTree());
+        List<UserSummary> users = jdbc.query(scopedCte + """
                 SELECT u.id, u.username, u.display_name, u.status, u.department_id,
                        d.department_name, u.last_login_at,
                        COALESCE((
@@ -74,9 +92,10 @@ public class UserQueryService {
                     lastLogin == null ? null : lastLogin.toInstant(),
                     splitCodes(rs.getString("role_codes")),
                     splitCodes(rs.getString("position_codes")));
-        }, normalizedKeyword, normalizedKeyword, normalizedKeyword,
+        }, scope.departmentId(), normalizedKeyword, normalizedKeyword, normalizedKeyword,
                 normalizedStatus, normalizedStatus, departmentId, departmentId,
-                size, Math.multiplyExact((long) page, size));
+                scope.all(), scope.actorId(), scope.department(), scope.departmentId(),
+                scope.departmentTree(), size, Math.multiplyExact((long) page, size));
         return new UserPage(users, total == null ? 0 : total, page, size);
     }
 
@@ -86,7 +105,15 @@ public class UserQueryService {
         if (userId < 1) {
             throw new IllegalArgumentException("用户ID必须大于0");
         }
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         List<UserSummary> users = jdbc.query("""
+                WITH RECURSIVE actor_department_tree(id) AS (
+                    SELECT id FROM duno_department WHERE id = ?
+                    UNION ALL
+                    SELECT child.id FROM duno_department child
+                    JOIN actor_department_tree parent ON child.parent_id = parent.id
+                    WHERE child.status = 'ACTIVE'
+                )
                 SELECT u.id, u.username, u.display_name, u.status, u.department_id,
                        d.department_name, u.last_login_at,
                        COALESCE((
@@ -104,6 +131,9 @@ public class UserQueryService {
                   FROM duno_user u
                   LEFT JOIN duno_department d ON d.id = u.department_id
                  WHERE u.id = ?
+                   AND (? = TRUE OR u.id = ?
+                        OR (? = TRUE AND u.department_id = ?)
+                        OR (? = TRUE AND u.department_id IN (SELECT id FROM actor_department_tree)))
                 """, (rs, rowNum) -> {
             Timestamp lastLogin = rs.getTimestamp("last_login_at");
             return new UserSummary(rs.getLong("id"), rs.getString("username"),
@@ -113,7 +143,8 @@ public class UserQueryService {
                     lastLogin == null ? null : lastLogin.toInstant(),
                     splitCodes(rs.getString("role_codes")),
                     splitCodes(rs.getString("position_codes")));
-        }, userId);
+        }, scope.departmentId(), userId, scope.all(), scope.actorId(),
+                scope.department(), scope.departmentId(), scope.departmentTree());
         if (users.isEmpty()) {
             throw new UserNotFoundException(userId);
         }
