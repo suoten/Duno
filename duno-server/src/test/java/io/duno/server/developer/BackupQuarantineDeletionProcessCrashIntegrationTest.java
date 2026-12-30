@@ -55,7 +55,7 @@ class BackupQuarantineDeletionProcessCrashIntegrationTest {
             awaitFile(ready, holder, Duration.ofSeconds(15));
             long backendPid = Long.parseLong(Files.readString(ready));
             Path staged = root.resolve(".duno-quarantine-pending").resolve(executionId + ".pending");
-            assertFalse(Files.exists(source), "production staging move must have completed before crash");
+            assertFalse(Files.exists(source), "production staging operation must have completed before crash");
             assertEquals(content, Files.readString(staged));
             assertFalse(probe(javaExecutable, classpath, jdbcUrl, username, password, executionId, root.resolve("probe-live")),
                     "a second JVM must not acquire the lock while the deletion worker is alive");

@@ -147,6 +147,19 @@ class BackupQuarantineDeletionExecutionServiceTest {
     }
 
     @Test
+    void recoveryLocationOnlyTreatsTwoNamesForTheSameFileAsRecoverableStagedEvidence() {
+        assertEquals("STAGED",
+                BackupQuarantineDeletionExecutionService.classifyRecoveryLocation(true, true, true),
+                "same-inode original and staged names are the interrupted hard-link publication window");
+        assertEquals("AMBIGUOUS_COPIES",
+                BackupQuarantineDeletionExecutionService.classifyRecoveryLocation(true, true, false),
+                "independent files remain ambiguous even if their contents happen to match");
+        assertEquals("AMBIGUOUS_COPIES",
+                BackupQuarantineDeletionExecutionService.classifyRecoveryLocation(true, true),
+                "the legacy classifier remains conservative when same-file identity is unknown");
+    }
+
+    @Test
     void staleTimeoutIncludesFiveMinuteGracePeriod() {
         assertEquals(Duration.ofHours(2).plusMinutes(5).toMillis(),
                 BackupQuarantineDeletionExecutionService.staleAfterMillis(Duration.ofHours(2)));

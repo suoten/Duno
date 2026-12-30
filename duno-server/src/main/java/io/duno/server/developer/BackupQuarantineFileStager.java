@@ -8,7 +8,6 @@ import java.util.HexFormat;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 
 /**
  * Moves an approved quarantine file into a deterministic same-filesystem staging area.
@@ -33,9 +32,9 @@ final class BackupQuarantineFileStager {
     }
 
     /**
-     * Revalidates the immutable database manifest immediately before the atomic move and again
+     * Revalidates the immutable database manifest before no-replace hard-link publication and again
      * at the deterministic staged path. A changed/replaced source is never treated as deletable.
-     * If the post-move check fails, the staged file is deliberately retained for manual recovery.
+     * If the post-publication check fails, both names are deliberately retained for manual recovery.
      */
     Path stage(Path source, long executionId, String expectedSha256, long expectedSizeBytes)
             throws IOException, NoSuchAlgorithmException {
@@ -67,12 +66,22 @@ final class BackupQuarantineFileStager {
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("staged deletion target already exists");
         }
-        // No copy/delete fallback: atomicity is a safety requirement.
-        Path moved = Files.move(normalizedSource, target, StandardCopyOption.ATOMIC_MOVE);
-        if (!matches(moved, expectedSha256, expectedSizeBytes)) {
-            throw new IOException("atomically staged quarantine file no longer matches the approved manifest");
+        // Publish with an atomic no-replace hard link. A competing file can never be
+        // overwritten as it could be with ATOMIC_MOVE on some file systems.
+        Files.createLink(target, normalizedSource);
+        if (Files.isSymbolicLink(target)
+                || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isSameFile(normalizedSource, target)
+                || !matches(target, expectedSha256, expectedSizeBytes)) {
+            // Keep both names as evidence. Reconciliation will distinguish a same-file
+            // interrupted publication from two independent/ambiguous copies.
+            throw new IOException("hard-link staged quarantine file no longer matches the approved manifest");
         }
-        return moved;
+        // Only unlink the original name after proving that it still identifies the
+        // exact staged file. If the process exits before this unlink, recovery can
+        // safely restore the original name from the same inode.
+        Files.delete(normalizedSource);
+        return target;
     }
 
     private static Manifest manifest(Path file) throws IOException, NoSuchAlgorithmException {

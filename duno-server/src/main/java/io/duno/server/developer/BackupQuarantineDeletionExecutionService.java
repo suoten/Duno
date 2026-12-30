@@ -410,6 +410,18 @@ public class BackupQuarantineDeletionExecutionService {
             boolean stagedExists = Files.exists(staged, LinkOption.NOFOLLOW_LINKS);
             boolean originalExists = Files.exists(original, LinkOption.NOFOLLOW_LINKS);
             if (stagedExists && originalExists) {
+                // A crash can occur after no-replace hard-link publication but before
+                // unlinking the original name. Two names for the same regular file are
+                // a recoverable intermediate state; independent files remain ambiguous.
+                if (Files.isSymbolicLink(original) || Files.isSymbolicLink(staged)
+                        || !Files.isRegularFile(original, LinkOption.NOFOLLOW_LINKS)
+                        || !Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS)) {
+                    return new RecoveryEvidence("UNSAFE_PATH", null, null);
+                }
+                String bothLocation = classifyRecoveryLocation(true, true, Files.isSameFile(original, staged));
+                if ("STAGED".equals(bothLocation)) {
+                    return classifyStagedEvidence(inspectEvidenceFile(staged, candidate));
+                }
                 return new RecoveryEvidence("AMBIGUOUS_COPIES", null, null);
             }
             String location = classifyRecoveryLocation(originalExists, stagedExists);
@@ -445,7 +457,11 @@ public class BackupQuarantineDeletionExecutionService {
     }
 
     static String classifyRecoveryLocation(boolean originalExists, boolean stagedExists) {
-        if (originalExists && stagedExists) return "AMBIGUOUS_COPIES";
+        return classifyRecoveryLocation(originalExists, stagedExists, false);
+    }
+
+    static String classifyRecoveryLocation(boolean originalExists, boolean stagedExists, boolean sameFile) {
+        if (originalExists && stagedExists) return sameFile ? "STAGED" : "AMBIGUOUS_COPIES";
         if (stagedExists) return "STAGED";
         if (originalExists) return "ORIGINAL";
         return "MISSING";
@@ -624,8 +640,8 @@ public class BackupQuarantineDeletionExecutionService {
         if (Files.size(file) != prepared.sizeBytes()) {
             throw new IllegalStateException("隔离文件大小与不可变清单不一致");
         }
-        // The stager performs the authoritative SHA-256 check immediately before and after
-        // the atomic move, avoiding a redundant full-file digest pass here.
+        // The stager performs the authoritative SHA-256 checks around no-replace
+        // hard-link publication and original-name unlink, avoiding a redundant digest here.
         return file;
     }
 

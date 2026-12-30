@@ -480,30 +480,44 @@ allowing its transaction to commit.
 ## Quarantine physical deletion staging protocol
 
 Approved physical deletion no longer unlinks the quarantine file directly. After
-re-validating its immutable SHA-256 and size, Duno atomically moves it (without a
-copy/delete fallback) into the same-filesystem `.duno-quarantine-pending`
-directory using the deletion execution ID as the deterministic filename.
+re-validating its immutable SHA-256 and size, Duno publishes a deterministic
+staging name in the same-filesystem `.duno-quarantine-pending` directory using
+the deletion execution ID. Publication uses atomic hard-link creation without
+replacement; Duno verifies that the staged name and original name identify the
+same regular file and that the staged content still matches the approved
+manifest before unlinking the original name. There is no copy/delete fallback.
+Filesystems or permissions that do not support hard links fail closed before
+the original quarantine name is removed.
 
-Only after the atomic move does Duno commit the successful execution, quarantine
-terminal state, retention reservation release, deletion request terminal state,
-and security audit together. The staged file is then unlinked. If that final
-unlink fails, the database lifecycle remains committed and the deterministic
-staged file is left for operational cleanup.
+Only after the original name has been unlinked does Duno commit the successful
+execution, quarantine terminal state, retention reservation release, deletion
+request terminal state, and security audit together. The staged file is then
+unlinked. If that final unlink fails, the database lifecycle remains committed
+and the deterministic staged file is left for operational cleanup.
 
-If the process stops after the move but before the database transaction commits,
-reconciliation inspects the deterministic staged path and records
-`STAGED_MATCH` or `STAGED_MISMATCH` evidence. Such a file is not eligible for
-automatic retry approval: it remains preserved for independent escalation.
-This avoids treating a missing original path as proof that the file was lost.
-Atomic move is mandatory; filesystems that cannot provide it fail closed. Atomic staging also revalidates the approved SHA-256 and byte count immediately before the move and again at the deterministic staged path after the move. A mismatch before the move leaves the original untouched; a mismatch after the move leaves the staged copy preserved and records recovery evidence for manual investigation. The preliminary path/size check does not perform a redundant full-file digest; the stager owns both authoritative digest checks.
-
+If the process stops after hard-link publication but before the original name
+is unlinked, both paths remain but point to the same file object. Reconciliation
+checks file identity as well as path existence: a same-file pair is inspected
+against the immutable SHA-256 and size and can be recorded as `STAGED_MATCH`
+or `STAGED_MISMATCH`; two independent files remain `AMBIGUOUS_COPIES`, even
+if their contents happen to match. If the process stops after the original name
+is unlinked but before the database transaction commits, reconciliation inspects
+the deterministic staged path and records the same digest-based evidence. Such
+evidence is not eligible for automatic retry approval: it remains preserved for
+independent review. This avoids treating a missing original path as proof that
+the file was lost. Atomic no-replace hard-link publication is mandatory; staging
+also revalidates the approved SHA-256 and byte count before unlinking the original
+name. A mismatch leaves both names preserved for manual investigation. The
+preliminary path/size check does not perform a redundant full-file digest; the
+stager owns the authoritative digest checks.
 
 ## Manually restoring an interrupted staged quarantine deletion
 
-If reconciliation records `STAGED_MATCH`, the file was atomically moved to
-`.duno-quarantine-pending/{executionId}.pending` before the deletion transaction
-completed. It is not eligible for retry approval because the original quarantine
-path is absent.
+If reconciliation records `STAGED_MATCH`, the deterministic staged path
+`.duno-quarantine-pending/{executionId}.pending` matches the approved manifest.
+The original quarantine path may be absent, or it may still exist as a second
+name for the exact same file object after an interrupted hard-link publication.
+It is not eligible for retry approval.
 
 An independent reviewer (not the requester, approver, or executor) may submit
 `RESTORE_STAGED` through the existing deletion review endpoint. Duno rechecks

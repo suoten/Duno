@@ -28,7 +28,7 @@ class BackupQuarantineFileStagerTest {
     }
 
     @Test
-    void atomicallyMovesQuarantineFileToDeterministicExecutionPath() throws Exception {
+    void publishesVerifiedFileAtDeterministicNoReplaceStagingPath() throws Exception {
         Path source = root.resolve(".duno-quarantine").resolve("backup.dump");
         Files.writeString(source, "approved backup content");
 
@@ -146,6 +146,32 @@ class BackupQuarantineFileStagerTest {
                 content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length));
         assertTrue(Files.exists(source));
         assertFalse(Files.exists(staged));
+        assertEquals(content, Files.readString(source));
+    }
+
+    @Test
+    void restoresSafelyWhenStagePublicationWasInterruptedBeforeOriginalUnlink() throws Exception {
+        String content = "same inode after interrupted staging publication";
+        Path source = root.resolve(".duno-quarantine/interrupted-stage.dump");
+        Files.writeString(source, content);
+        Path stagingDirectory = Files.createDirectories(root.resolve(".duno-quarantine-pending"));
+        Path staged = stagingDirectory.resolve("97.pending");
+        Files.createLink(staged, source);
+        assertTrue(Files.isSameFile(source, staged));
+        assertEquals("STAGED",
+                BackupQuarantineDeletionExecutionService.classifyRecoveryLocation(
+                        true, true, Files.isSameFile(source, staged)),
+                "reconciliation must recognize an interrupted hard-link staging publication");
+
+        String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        Path restored = stager().restore(97, ".duno-quarantine/interrupted-stage.dump", sha,
+                content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+
+        assertEquals(source, restored);
+        assertTrue(Files.isRegularFile(source));
+        assertFalse(Files.exists(staged), "only the redundant staging name may be removed");
         assertEquals(content, Files.readString(source));
     }
 

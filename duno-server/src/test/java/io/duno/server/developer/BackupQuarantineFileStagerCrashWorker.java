@@ -8,7 +8,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
 
-/** Child JVM used to hard-stop immediately after the production staging move. */
+/** Child JVM used to hard-stop immediately after the production staging operation. */
 public final class BackupQuarantineFileStagerCrashWorker {
     private BackupQuarantineFileStagerCrashWorker() { }
 
