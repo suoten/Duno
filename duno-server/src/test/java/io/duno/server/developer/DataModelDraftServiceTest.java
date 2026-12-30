@@ -21,6 +21,66 @@ class DataModelDraftServiceTest {
     private final DataModelDraftService service = new DataModelDraftService(jdbc, authorization);
 
     @Test
+    void physicalIndexDriftComparisonChecksNamesColumnsOrderUniquenessAndUnexpectedIndexes() {
+        String modelCode = "customer_profile";
+        var expected = List.of(
+                new DataModelDraftService.IndexDefinition("by_tenant_name",
+                        List.of("tenant_id", "name"), false, 0),
+                new DataModelDraftService.IndexDefinition("by_email",
+                        List.of("email"), true, 1));
+        var actual = List.of(
+                new DataModelDraftService.ActualIndex(
+                        DataModelDraftService.physicalIndexName(modelCode, "by_tenant_name"),
+                        List.of("name", "tenant_id"), false, true, false, false, false),
+                new DataModelDraftService.ActualIndex(
+                        DataModelDraftService.physicalIndexName(modelCode, "by_email"),
+                        List.of("email"), false, true, false, false, false),
+                new DataModelDraftService.ActualIndex(
+                        "legacy_lookup", List.of("legacy_code"), false, true, false, false, false));
+
+        var drift = DataModelDraftService.comparePhysicalIndexes(modelCode, expected, actual);
+
+        assertEquals(3, drift.size());
+        assertTrue(drift.stream().anyMatch(item -> item.indexCode().equals("by_tenant_name")
+                && item.status().equals("MISMATCH")
+                && item.expectedFieldCodes().equals(List.of("tenant_id", "name"))
+                && item.actualFieldCodes().equals(List.of("name", "tenant_id"))));
+        assertTrue(drift.stream().anyMatch(item -> item.indexCode().equals("by_email")
+                && item.status().equals("MISMATCH")
+                && Boolean.TRUE.equals(item.expectedUnique())
+                && Boolean.FALSE.equals(item.actualUnique())));
+        assertTrue(drift.stream().anyMatch(item -> item.physicalName().equals("legacy_lookup")
+                && item.status().equals("UNEXPECTED")));
+    }
+
+    @Test
+    void physicalIndexDriftComparisonReportsMissingAndUnsupportedIndexShapes() {
+        String modelCode = "customer_profile";
+        var expected = List.of(
+                new DataModelDraftService.IndexDefinition("by_missing", List.of("code"), false, 0),
+                new DataModelDraftService.IndexDefinition("by_partial", List.of("email"), false, 1),
+                new DataModelDraftService.IndexDefinition("by_include", List.of("tenant_id"), false, 2),
+                new DataModelDraftService.IndexDefinition("by_invalid", List.of("name"), false, 3));
+        var actual = List.of(
+                new DataModelDraftService.ActualIndex(
+                        DataModelDraftService.physicalIndexName(modelCode, "by_partial"),
+                        List.of("email"), false, true, true, false, false),
+                new DataModelDraftService.ActualIndex(
+                        DataModelDraftService.physicalIndexName(modelCode, "by_include"),
+                        List.of("tenant_id"), false, true, false, false, true),
+                new DataModelDraftService.ActualIndex(
+                        DataModelDraftService.physicalIndexName(modelCode, "by_invalid"),
+                        List.of("name"), false, false, false, false, false));
+
+        var drift = DataModelDraftService.comparePhysicalIndexes(modelCode, expected, actual);
+
+        assertEquals(4, drift.size());
+        assertTrue(drift.stream().anyMatch(item -> item.indexCode().equals("by_missing")
+                && item.status().equals("MISSING")));
+        assertEquals(3, drift.stream().filter(item -> item.status().equals("MISMATCH")).count());
+    }
+
+    @Test
     void schemaDriftComparisonAcceptsMatchingPostgresColumns() {
         var fields = List.of(new DataModelDraftService.FieldDefinition(
                 "name", "名称", "STRING", true, false, 80, 0));
