@@ -24,6 +24,10 @@ The restore API result and restore-history API expose the verification status an
 
 The verification uses the existing `DUNO_BACKUP_RESTORE_TARGET_URL`, `DUNO_BACKUP_RESTORE_TARGET_USERNAME`, and `DUNO_BACKUP_RESTORE_TARGET_PASSWORD` settings. The target account needs read access to the listed tables, Flyway history, and PostgreSQL constraint catalog.
 
+## Restore process failure reporting
+
+The executor enforces both a maximum stderr-log size and a wall-clock timeout. When either guard terminates the PostgreSQL restore process, the execution history retains the specific reason (log limit or timeout) instead of replacing it with the generic non-zero exit status. If the restore process exits unsuccessfully without triggering a guard, Duno records a bounded, non-sensitive generic failure explanation; raw stderr is not exposed through the API and temporary logs are removed after execution.
+
 ## Abandoned execution recovery
 
 Each `pg_restore` process and its post-restore verification connection use a stable PostgreSQL `application_name` of `duno-restore-{executionId}`. Before reserving a new restore slot, Duno checks RUNNING records older than the configured restore timeout plus a five-minute grace period.
