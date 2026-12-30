@@ -171,6 +171,21 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
         assertNotNull(evidence);
         assertArrayEquals(new long[] {1, 1, 1}, evidence,
                 "exactly one complete system-originated event must exist and be hash-chained");
+
+        Boolean validDigestAndLink = jdbc.queryForObject("""
+            SELECT e.event_hash = duno_audit_event_digest(
+                       e.id, e.event_type, e.actor_user_id, e.subject_user_id,
+                       e.detail_json, e.occurred_at, e.previous_hash)
+                   AND e.previous_hash = COALESCE(
+                       (SELECT prior.event_hash FROM duno_security_event prior
+                         WHERE prior.chain_position = e.chain_position - 1),
+                       repeat('0', 64)::CHAR(64))
+              FROM duno_security_event e
+             WHERE e.event_type = 'BACKUP_QUARANTINE_FILE_DELETE_INTERRUPTED'
+               AND e.detail_json ->> 'deletionExecutionId' = ?
+            """, Boolean.class, Long.toString(executionId));
+        assertEquals(Boolean.TRUE, validDigestAndLink,
+                "PostgreSQL must recompute the event digest and verify its predecessor link");
     }
 
     private ConfigurableApplicationContext boot(String url, String user, String password, String instanceId) {
