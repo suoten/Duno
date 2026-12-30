@@ -1507,6 +1507,7 @@ public class DataModelDraftService {
         if (!integrityVerified) blockers.add("迁移任务与原始计划快照摘要不一致");
         if (!approvalValid) blockers.add("迁移审批不存在、已失效或已过期");
         if (!approvalIndependent) blockers.add("审批人与迁移计划创建者必须是不同用户");
+        if (!taskCreatorIndependent) blockers.add("迁移任务创建者必须同时区别于计划创建者和审批人");
         if (!draftCurrent) blockers.add("模型草稿或已发布版本已变化");
         if (!"PREPARED".equals(status)) blockers.add("任务当前状态不是 PREPARED");
         if (executionEnabled) blockers.add("检测到执行开关异常开启");
