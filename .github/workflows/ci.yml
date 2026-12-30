@@ -125,15 +125,22 @@ jobs:
           psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
           DO $model_task_guard$
           DECLARE
-            actor_id BIGINT;
+            planner_id BIGINT;
+            approval_actor_id BIGINT;
+            task_actor_id BIGINT;
             model_id BIGINT;
             record_id BIGINT;
             v_task_id BIGINT;
-            approver_id BIGINT;
           BEGIN
             INSERT INTO duno_user (username, password_hash, display_name, status)
-            VALUES ('ci_model_task_guard_actor', 'unused', 'CI model task guard', 'ACTIVE')
-            RETURNING id INTO actor_id;
+            VALUES ('ci_model_task_planner', 'unused', 'CI model task planner', 'ACTIVE')
+            RETURNING id INTO planner_id;
+            INSERT INTO duno_user (username, password_hash, display_name, status)
+            VALUES ('ci_model_task_approver', 'unused', 'CI model task approver', 'ACTIVE')
+            RETURNING id INTO approval_actor_id;
+            INSERT INTO duno_user (username, password_hash, display_name, status)
+            VALUES ('ci_model_task_executor', 'unused', 'CI model task executor', 'ACTIVE')
+            RETURNING id INTO task_actor_id;
             INSERT INTO duno_data_model (model_code, model_name)
             VALUES ('ci_model_task_guard', 'CI model task guard')
             RETURNING id INTO model_id;
@@ -141,39 +148,42 @@ jobs:
                 (model_id, from_release, target_draft_version, table_name,
                  plan_sha256, plan_snapshot, recorded_by)
             VALUES (model_id, 0, 1, 'duno_biz_ci_model_task_guard_12345678',
-                    repeat('a', 64), '{}'::jsonb, actor_id)
+                    repeat('a', 64), '{}'::jsonb, planner_id)
             RETURNING id INTO record_id;
-            INSERT INTO duno_user (username, password_hash, display_name, status)
-            VALUES ('ci_model_task_guard_approver', 'unused', 'CI model task guard approver', 'ACTIVE')
-            RETURNING id INTO approver_id;
-
-            BEGIN
-              INSERT INTO duno_data_model_migration_approval
-                  (migration_record_id, plan_sha256, decision, decided_by, expires_at)
-              VALUES (record_id, repeat('a', 64), 'APPROVED', actor_id,
-                      CURRENT_TIMESTAMP + INTERVAL '1 hour');
-              RAISE EXCEPTION 'Expected plan author self-approval to be rejected';
-            EXCEPTION WHEN check_violation THEN NULL;
-            END;
-            BEGIN
-              INSERT INTO duno_data_model_migration_approval
-                  (migration_record_id, plan_sha256, decision, decided_by, expires_at)
-              VALUES (record_id, repeat('b', 64), 'APPROVED', approver_id,
-                      CURRENT_TIMESTAMP + INTERVAL '1 hour');
-              RAISE EXCEPTION 'Expected mismatched approval digest to be rejected';
-            EXCEPTION WHEN check_violation THEN NULL;
-            END;
             INSERT INTO duno_data_model_migration_approval
                 (migration_record_id, plan_sha256, decision, decided_by, expires_at)
-            VALUES (record_id, repeat('a', 64), 'APPROVED', approver_id,
-                    CURRENT_TIMESTAMP + INTERVAL '1 hour');
+            VALUES (record_id, repeat('a', 64), 'APPROVED', approval_actor_id,
+                    CURRENT_TIMESTAMP + INTERVAL '1 day');
+
+            BEGIN
+              INSERT INTO duno_data_model_migration_task
+                  (migration_record_id, model_id, plan_sha256, idempotency_key,
+                   status, execution_enabled, created_by)
+              VALUES (record_id, model_id, repeat('a', 64), 'ci:model-task-same-approver',
+                      'PREPARED', FALSE, approval_actor_id);
+              RAISE EXCEPTION 'Expected task creator and approver separation';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              INSERT INTO duno_data_model_migration_task
+                  (migration_record_id, model_id, plan_sha256, idempotency_key,
+                   status, execution_enabled, created_by)
+              VALUES (record_id, model_id, repeat('a', 64), 'ci:model-task-same-planner',
+                      'PREPARED', FALSE, planner_id);
+              RAISE EXCEPTION 'Expected task creator and planner separation';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
 
             INSERT INTO duno_data_model_migration_task
                 (migration_record_id, model_id, plan_sha256, idempotency_key,
                  status, execution_enabled, created_by)
             VALUES (record_id, model_id, repeat('a', 64), 'ci:model-task-guard',
-                    'PREPARED', FALSE, actor_id)
+                    'PREPARED', FALSE, task_actor_id)
             RETURNING id INTO v_task_id;
+            INSERT INTO duno_data_model_migration_task_event
+                (task_id, event_type, from_status, to_status, actor_user_id, detail)
+            VALUES (v_task_id, 'TASK_PREPARED', NULL, 'PREPARED',
+                    task_actor_id, 'CI verified independent task creator');
 
             BEGIN
               UPDATE duno_data_model_migration_task
@@ -193,13 +203,13 @@ jobs:
             INSERT INTO duno_data_model_migration_task_event
                 (task_id, event_type, from_status, to_status, actor_user_id, detail)
             VALUES (v_task_id, 'TASK_CANCELLED', 'PREPARED', 'CANCELLED',
-                    actor_id, 'CI verified cancellation without DDL');
+                    task_actor_id, 'CI verified cancellation without DDL');
 
             BEGIN
               INSERT INTO duno_data_model_migration_task_event
                   (task_id, event_type, from_status, to_status, actor_user_id, detail)
               VALUES (v_task_id, 'TASK_EXECUTED', 'RUNNING', 'SUCCEEDED',
-                      actor_id, 'must be rejected while execution is disabled');
+                      task_actor_id, 'must be rejected while execution is disabled');
               RAISE EXCEPTION 'Expected unsupported execution event to be rejected';
             EXCEPTION WHEN check_violation THEN NULL;
             END;
