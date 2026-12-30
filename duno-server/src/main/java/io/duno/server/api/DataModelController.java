@@ -70,6 +70,12 @@ public class DataModelController {
         return ApiResponse.ok(relations.preview(modelId), traceId(request));
     }
 
+    @GetMapping("/{modelId}/relations/schema-drift")
+    public ApiResponse<DataModelRelationService.RelationSchemaDrift> relationSchemaDrift(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(relations.schemaDrift(modelId), traceId(request));
+    }
+
     @GetMapping("/{modelId}/schema-drift")
     public ApiResponse<DataModelDraftService.ModelSchemaDrift> schemaDrift(
             @PathVariable long modelId, HttpServletRequest request) {
