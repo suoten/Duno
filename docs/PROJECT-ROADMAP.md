@@ -49,7 +49,7 @@ Duno 是面向企业应用开发的安全优先后台框架。目标是让开发
 
 - V86 新增模型关系元数据表，支持模型字段映射、目标模型发布版本要求、字段类型/长度兼容校验、单列唯一目标校验、ON DELETE/ON UPDATE 安全动作白名单和草稿版本乐观锁。
 - 已提供关系读取、替换和只读外键 SQL 预览 API；预览不执行 DDL。
-- 尚未将关系写入不可变发布快照、SQL digest、迁移计划和审批快照；schema-drift 也尚未核对 PostgreSQL 外键目录。真实外键执行和关联 CRUD 均未交付。
+- 关系已写入不可变发布快照，外键 SQL 纳入 release digest；迁移计划已分类新增/修改/删除风险；新增只读 PostgreSQL pg_constraint 漂移检查，识别 MISSING/MISMATCH/UNEXPECTED 及未验证约束。真实外键 DDL 执行和关联 CRUD 均未交付。
 
 ## 审计
 - 服务端支持事件检索、受权限保护的 CSV 导出和哈希链核验。
