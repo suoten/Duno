@@ -178,8 +178,8 @@ jobs:
             EXCEPTION WHEN check_violation THEN NULL;
             END;
             BEGIN
-              UPDATE duno_data_model_migration_task_event
-                 SET detail = 'tampered' WHERE task_id = task_id;
+              UPDATE duno_data_model_migration_task_event AS event_row
+                 SET detail = 'tampered' WHERE event_row.task_id = task_id;
               RAISE EXCEPTION 'Expected task event mutation to be rejected';
             EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
             END;
