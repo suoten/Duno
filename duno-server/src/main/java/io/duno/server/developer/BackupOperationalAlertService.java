@@ -135,6 +135,18 @@ public class BackupOperationalAlertService {
                       sla_escalation_count, last_sla_escalated_at
             """, this::mapAlert, targetUserId, reason, alertId);
         recordAction(alertId, actor, action, reason, targetUserId);
+        String notificationType = "ASSIGNED".equals(action)
+                ? "BACKUP_ALERT_ASSIGNED" : "BACKUP_ALERT_REASSIGNED";
+        jdbc.update("""
+            INSERT INTO duno_user_notification
+                (user_id, notification_type, title, message, related_alert_id, dedupe_key)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (dedupe_key) DO NOTHING
+            """, targetUserId, notificationType,
+            "收到备份运维告警",
+            "告警 " + saved.eventType() + " 已" + ("ASSIGNED".equals(action) ? "分派" : "转交")
+                    + "给你：" + saved.summary(),
+            alertId, "backup-alert-assignment-" + alertId + "-" + saved.assignedAt().toEpochMilli());
         return saved;
     }
 
@@ -190,6 +202,48 @@ public class BackupOperationalAlertService {
                       last_seen_at DESC, id DESC
              LIMIT ?
             """, this::mapAlert, currentUserId, limit);
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationInbox notifications(int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("limit 必须在1到100之间");
+        long userId = actorId();
+        long unread = jdbc.queryForObject("""
+            SELECT COUNT(*) FROM duno_user_notification WHERE user_id = ? AND read_at IS NULL
+            """, Long.class, userId);
+        List<AlertNotification> items = jdbc.query("""
+            SELECT id, notification_type, title, message, related_alert_id, created_at, read_at
+              FROM duno_user_notification
+             WHERE user_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?
+            """, (rs, row) -> new AlertNotification(rs.getLong("id"), rs.getString("notification_type"),
+                rs.getString("title"), rs.getString("message"), nullableLong(rs, "related_alert_id"),
+                instant(rs.getTimestamp("created_at")), instant(rs.getTimestamp("read_at"))), userId, limit);
+        return new NotificationInbox(unread, items);
+    }
+
+    @Transactional
+    public boolean markNotificationRead(long notificationId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (notificationId < 1) throw new IllegalArgumentException("通知 ID 无效");
+        int changed = jdbc.update("""
+            UPDATE duno_user_notification
+               SET read_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND user_id = ? AND read_at IS NULL
+            """, notificationId, actorId());
+        return changed == 1;
+    }
+
+    @Transactional
+    public int markAllNotificationsRead() {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        return jdbc.update("""
+            UPDATE duno_user_notification
+               SET read_at = CURRENT_TIMESTAMP
+             WHERE user_id = ? AND read_at IS NULL
+            """, actorId());
     }
 
     @Transactional(readOnly = true)
@@ -321,6 +375,11 @@ public class BackupOperationalAlertService {
             String note, Instant createdAt, Long targetUserId) { }
 
     public record AlertAssigneeCandidate(long id, String username, String displayName) { }
+
+    public record AlertNotification(long id, String notificationType, String title, String message,
+            Long relatedAlertId, Instant createdAt, Instant readAt) { }
+
+    public record NotificationInbox(long unreadCount, List<AlertNotification> notifications) { }
 
     public record AlertMetrics(long openCount, long acknowledgedCount, long criticalCount,
             long eventsLast30Days, Double averageAcknowledgementMs, Double averageResolutionMs) { }

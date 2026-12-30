@@ -146,6 +146,14 @@ class BackupOperationalAlertServiceTest {
                 eq("首轮分派"), eq(84L));
         verify(jdbc).update(contains("target_user_id"), eq(1L), eq(42L), eq("REASSIGNED"),
                 eq("转交二线"), eq(85L));
+        verify(jdbc).update(contains("INSERT INTO duno_user_notification"),
+                eq(84L), eq("BACKUP_ALERT_ASSIGNED"), eq("收到备份运维告警"),
+                contains("首轮分派"), eq(1L),
+                eq("backup-alert-assignment-1-" + assigned.assignedAt().toEpochMilli()));
+        verify(jdbc).update(contains("INSERT INTO duno_user_notification"),
+                eq(85L), eq("BACKUP_ALERT_REASSIGNED"), eq("收到备份运维告警"),
+                contains("转交二线"), eq(1L),
+                eq("backup-alert-assignment-1-" + reassigned.assignedAt().toEpochMilli()));
     }
 
     @Test

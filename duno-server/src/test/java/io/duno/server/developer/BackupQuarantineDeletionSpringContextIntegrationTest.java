@@ -94,6 +94,8 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             BackupOperationalAlertService alertService = first.getBean(BackupOperationalAlertService.class);
             var operationalAlert = alertService.observe(
                     "CI_OPERATIONAL_ALERT_LIFECYCLE", "WARNING", "integration alert");
+            var slaAlert = alertService.observe("CI_ALERT_SLA_" + System.nanoTime(),
+                    "INFO", "SLA integration alert");
             assertEquals("OPEN", operationalAlert.status());
             String operatorName = historyJdbc.queryForObject("""
                     SELECT username FROM duno_user WHERE status = 'ACTIVE' ORDER BY id LIMIT 1
@@ -120,6 +122,17 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                         .anyMatch(candidate -> candidate.id() == operatorId));
                 assertTrue(assignmentProbe.assignedToCurrentUser(20).stream()
                         .anyMatch(item -> item.id() == operationalAlert.id()));
+                assertTrue(assignmentProbe.notifications(20).notifications().stream()
+                        .anyMatch(item -> operationalAlert.id() == item.relatedAlertId()));
+                assertTrue(historyJdbc.queryForObject("""
+                        SELECT COUNT(*) FROM duno_user_notification
+                         WHERE user_id = ? AND related_alert_id = ?
+                           AND notification_type = 'BACKUP_ALERT_ASSIGNED'
+                        """, Integer.class, operatorId, operationalAlert.id()) == 1);
+                assignmentProbe.assign(slaAlert.id(), operatorId, "CI SLA owner");
+                assertTrue(assignmentProbe.notifications(20).unreadCount() >= 2);
+                assertTrue(assignmentProbe.markAllNotificationsRead() >= 2);
+                assertEquals(0L, assignmentProbe.notifications(20).unreadCount());
 
             } finally {
                 org.springframework.security.core.context.SecurityContextHolder.clearContext();
@@ -131,8 +144,6 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             assertEquals("自动巡检确认问题已恢复", historyJdbc.queryForObject("""
                     SELECT resolution_reason FROM duno_backup_operational_alert WHERE id = ?
                     """, String.class, operationalAlert.id()));
-            var slaAlert = alertService.observe("CI_ALERT_SLA_" + System.nanoTime(),
-                    "INFO", "SLA integration alert");
             historyJdbc.update("""
                 UPDATE duno_backup_operational_alert
                    SET first_seen_at = CURRENT_TIMESTAMP - INTERVAL '31 minutes'
@@ -147,6 +158,12 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     SELECT COUNT(*) FROM duno_backup_operational_alert_escalation
                      WHERE alert_id = ? AND stage = 'ACKNOWLEDGEMENT'
                     """, Integer.class, slaAlert.id()));
+            assertEquals(1, historyJdbc.queryForObject("""
+                    SELECT COUNT(*) FROM duno_user_notification
+                     WHERE user_id = ? AND related_alert_id = ?
+                       AND notification_type = 'BACKUP_ALERT_SLA_ESCALATED'
+                    """, Integer.class, operatorId, slaAlert.id()));
+
             assertEquals(0, slaService.escalateOverdueAlerts());
             historyJdbc.update("""
                 UPDATE duno_backup_operational_alert

@@ -1488,8 +1488,14 @@ type OperationalAlert = { id: number; eventType: string; severity: string; statu
 type OperationalAlertAction = { id: number; alertId: number; actorUserId: number; action: string; note: string; createdAt: string; targetUserId: number | null }
 type OperationalAlertAssigneeCandidate = { id: number; username: string; displayName: string }
 type OperationalAlertMetrics = { openCount: number; acknowledgedCount: number; criticalCount: number; eventsLast30Days: number; averageAcknowledgementMs: number | null; averageResolutionMs: number | null }
+type OperationalAlertNotification = { id: number; notificationType: string; title: string; message: string; relatedAlertId: number | null; createdAt: string; readAt: string | null }
+type OperationalAlertNotificationInbox = { unreadCount: number; notifications: OperationalAlertNotification[] }
 const operationalAlerts = ref<OperationalAlert[]>([])
 const operationalAlertMetrics = ref<OperationalAlertMetrics | null>(null)
+const operationalAlertNotificationInbox = ref<OperationalAlertNotificationInbox>({ unreadCount: 0, notifications: [] })
+const operationalAlertNotificationLoading = ref(false)
+const operationalAlertNotificationBusyId = ref<number | null>(null)
+const operationalAlertNotificationError = ref('')
 const operationalAlertStatusFilter = ref('ACTIVE')
 const operationalAlertSeverityFilter = ref('ALL')
 const operationalAlertSearch = ref('')
@@ -1565,6 +1571,57 @@ async function loadRetentionPlan() {
     retentionPlanLoading.value = false
   }
 }
+async function loadOperationalAlertNotifications() {
+  if (operationalAlertNotificationLoading.value) return
+  operationalAlertNotificationLoading.value = true
+  operationalAlertNotificationError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/backup-artifacts/operational-alerts/notifications?limit=50', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<OperationalAlertNotificationInbox>
+    if (!response.ok || !body.success) throw new Error(body.message || '站内通知读取失败。')
+    operationalAlertNotificationInbox.value = body.data
+  } catch (cause) {
+    operationalAlertNotificationError.value = cause instanceof Error ? cause.message : '站内通知读取失败。'
+  } finally {
+    operationalAlertNotificationLoading.value = false
+  }
+}
+async function markOperationalAlertNotificationRead(notification: OperationalAlertNotification) {
+  if (notification.readAt || operationalAlertNotificationBusyId.value !== null) return
+  operationalAlertNotificationBusyId.value = notification.id
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch(`/api/v1/developer/backup-artifacts/operational-alerts/notifications/${notification.id}/read`, {
+      method: 'POST', credentials: 'same-origin', headers,
+    })
+    const body = await response.json() as ApiEnvelope<boolean>
+    if (!response.ok || !body.success) throw new Error(body.message || '通知已读状态更新失败。')
+    await loadOperationalAlertNotifications()
+  } catch (cause) {
+    operationalAlertNotificationError.value = cause instanceof Error ? cause.message : '通知已读状态更新失败。'
+  } finally {
+    operationalAlertNotificationBusyId.value = null
+  }
+}
+async function markAllOperationalAlertNotificationsRead() {
+  if (operationalAlertNotificationBusyId.value !== null || operationalAlertNotificationInbox.value.unreadCount === 0) return
+  operationalAlertNotificationBusyId.value = 0
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/backup-artifacts/operational-alerts/notifications/read-all', {
+      method: 'POST', credentials: 'same-origin', headers,
+    })
+    const body = await response.json() as ApiEnvelope<number>
+    if (!response.ok || !body.success) throw new Error(body.message || '通知批量已读失败。')
+    await loadOperationalAlertNotifications()
+  } catch (cause) {
+    operationalAlertNotificationError.value = cause instanceof Error ? cause.message : '通知批量已读失败。'
+  } finally {
+    operationalAlertNotificationBusyId.value = null
+  }
+}
 async function loadOperationalAlerts() {
   operationalAlertLoading.value = true
   operationalAlertError.value = ''
@@ -1578,6 +1635,7 @@ async function loadOperationalAlerts() {
     const body = await response.json() as ApiEnvelope<OperationalAlert[]>
     if (!response.ok || !body.success) throw new Error(body.message || '运维告警读取失败。')
     operationalAlerts.value = body.data
+    void loadOperationalAlertNotifications()
     if (!operationalAlertMineOnly.value) {
       try {
         const metricsResponse = await fetch('/api/v1/developer/backup-artifacts/operational-alerts/metrics', {
@@ -2418,6 +2476,31 @@ watch(securityTab, (tab) => {
             </div>
             <div v-if="operationalAlertError" class="feedback error-feedback" role="alert"><p>{{ operationalAlertError }}</p></div>
             <div v-if="operationalAlertMessage" class="action-success" role="status">{{ operationalAlertMessage }}</div>
+            <section class="alert-notification-inbox" aria-label="站内通知">
+              <div class="alert-notification-heading">
+                <div><strong>通知收件箱</strong><small>{{ operationalAlertNotificationInbox.unreadCount }} 条未读通知</small></div>
+                <div class="toolbar-actions">
+                  <button class="text-button" type="button" :disabled="operationalAlertNotificationLoading" @click="loadOperationalAlertNotifications">{{ operationalAlertNotificationLoading ? '刷新中…' : '刷新通知' }}</button>
+                  <button class="text-button" type="button" :disabled="operationalAlertNotificationBusyId !== null || operationalAlertNotificationInbox.unreadCount === 0" @click="markAllOperationalAlertNotificationsRead">全部标为已读</button>
+                </div>
+              </div>
+              <p v-if="operationalAlertNotificationError" class="alert-notification-error" role="alert">{{ operationalAlertNotificationError }}</p>
+              <div v-if="!operationalAlertNotificationInbox.notifications.length && !operationalAlertNotificationLoading" class="alert-notification-empty">暂无通知。负责人指派和 SLA 升级会在这里提醒你。</div>
+              <article v-for="notification in operationalAlertNotificationInbox.notifications" :key="notification.id"
+                class="alert-notification-item" :class="{ unread: !notification.readAt }">
+                <div class="alert-notification-copy">
+                  <strong>{{ notification.title }}</strong>
+                  <p>{{ notification.message }}</p>
+                  <small>{{ formatDate(notification.createdAt) }}<template v-if="notification.relatedAlertId"> · 告警 #{{ notification.relatedAlertId }}</template></small>
+                </div>
+                <button v-if="!notification.readAt" class="text-button" type="button"
+                  :disabled="operationalAlertNotificationBusyId !== null"
+                  @click="markOperationalAlertNotificationRead(notification)">
+                  {{ operationalAlertNotificationBusyId === notification.id ? '处理中…' : '标为已读' }}
+                </button>
+                <span v-else class="alert-notification-read">已读</span>
+              </article>
+            </section>
             <div v-if="operationalAlertMetrics && !operationalAlertMineOnly" class="alert-metrics-grid">
               <div class="alert-metric"><small>待处理</small><strong>{{ operationalAlertMetrics.openCount }}</strong></div>
               <div class="alert-metric"><small>已接手</small><strong>{{ operationalAlertMetrics.acknowledgedCount }}</strong></div>

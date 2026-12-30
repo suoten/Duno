@@ -271,6 +271,34 @@ against the alert row and are recorded in the append-only
 The alert response includes acknowledgement and resolution actor IDs, timestamps,
 and notes.
 
+### Durable in-app alert notifications
+
+Alert assignment and reassignment create a durable notification for the target
+active user in the same database transaction as the ownership change and action
+history. SLA escalation evidence is written to
+`duno_backup_operational_alert_escalation`; a PostgreSQL AFTER INSERT trigger
+creates the corresponding notification in that same transaction. A failed
+notification insert therefore rolls back the associated assignment or SLA
+escalation rather than silently losing a delivery.
+
+Notifications are stored in `duno_user_notification` with recipient, type,
+title, bounded message, related alert, a unique deduplication key, creation
+time, and optional read time. Inbox reads and read-state changes are always
+scoped to the authenticated active account; callers cannot read or mark another
+user's notifications. The API endpoints are:
+
+- `GET /api/v1/developer/backup-artifacts/operational-alerts/notifications?limit=50`
+  returns the latest notifications and the recipient's total unread count.
+- `POST /api/v1/developer/backup-artifacts/operational-alerts/notifications/{notificationId}/read`
+  marks one owned unread notification as read.
+- `POST /api/v1/developer/backup-artifacts/operational-alerts/notifications/read-all`
+  marks all of the current user's unread notifications as read.
+
+The alert center displays the inbox, unread count, timestamps, related alert IDs,
+and individual or bulk read actions. This is an in-app delivery channel; it does
+not imply SMTP, push, or external messaging delivery. Notifications remain
+available after a page refresh because they are persisted in PostgreSQL.
+
 ### Alert ownership and personal work queue
 
 The alert center exposes an active-user assignee search at

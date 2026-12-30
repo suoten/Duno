@@ -131,6 +131,23 @@ public class BackupArtifactController {
         return ApiResponse.ok(operationalAlerts.assignedToCurrentUser(limit), traceId(request));
     }
 
+    @GetMapping("/operational-alerts/notifications")
+    public ApiResponse<BackupOperationalAlertService.NotificationInbox> operationalAlertNotifications(
+            @RequestParam(defaultValue = "50") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlerts.notifications(limit), traceId(request));
+    }
+
+    @PostMapping("/operational-alerts/notifications/{notificationId}/read")
+    public ApiResponse<Boolean> markOperationalAlertNotificationRead(
+            @PathVariable long notificationId, HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlerts.markNotificationRead(notificationId), traceId(request));
+    }
+
+    @PostMapping("/operational-alerts/notifications/read-all")
+    public ApiResponse<Integer> markAllOperationalAlertNotificationsRead(HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlerts.markAllNotificationsRead(), traceId(request));
+    }
+
     @GetMapping("/operational-alerts/metrics")
     public ApiResponse<BackupOperationalAlertService.AlertMetrics> operationalAlertMetrics(
             HttpServletRequest request) {
