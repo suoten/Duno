@@ -3,6 +3,9 @@ package io.duno.server.api;
 import io.duno.core.api.ApiResponse;
 import io.duno.server.developer.DataModelDraftService;
 import io.duno.server.developer.DataModelDraftService.FieldDefinition;
+import io.duno.server.developer.DataModelRelationService;
+import io.duno.server.developer.DataModelRelationService.RelationDefinition;
+import io.duno.server.developer.DataModelRelationService.RelationSqlPreview;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -21,9 +24,11 @@ import java.util.List;
 @RequestMapping("/api/v1/developer/models")
 public class DataModelController {
     private final DataModelDraftService models;
+    private final DataModelRelationService relations;
 
-    public DataModelController(DataModelDraftService models) {
+    public DataModelController(DataModelDraftService models, DataModelRelationService relations) {
         this.models = models;
+        this.relations = relations;
     }
 
     @GetMapping
@@ -43,6 +48,26 @@ public class DataModelController {
                 body.fields().stream().map(FieldRequest::toDefinition).toList(),
                 toIndexes(body.indexes()));
         return ApiResponse.ok(id, traceId(request));
+    }
+
+    @GetMapping("/{modelId}/relations")
+    public ApiResponse<List<RelationDefinition>> relations(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(relations.list(modelId), traceId(request));
+    }
+
+    @PutMapping("/{modelId}/relations")
+    public ApiResponse<List<RelationDefinition>> replaceRelations(
+            @PathVariable long modelId, @Valid @RequestBody RelationUpdateRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(relations.replace(modelId, body.relations().stream()
+                .map(RelationRequest::toDefinition).toList()), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/relations/preview")
+    public ApiResponse<RelationSqlPreview> relationPreview(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(relations.preview(modelId), traceId(request));
     }
 
     @GetMapping("/{modelId}/schema-drift")
@@ -168,6 +193,22 @@ public class DataModelController {
     private static String traceId(HttpServletRequest request) {
         Object value = request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE);
         return value instanceof String id ? id : "unknown";
+    }
+
+    public record RelationUpdateRequest(@NotNull @Size(max = 50)
+                                        List<@NotNull @Valid RelationRequest> relations) { }
+    public record RelationRequest(
+            @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{0,47}") String relationCode,
+            @Min(1) long targetModelId,
+            @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{0,62}") String sourceFieldCode,
+            @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{0,62}") String targetFieldCode,
+            @NotBlank @Size(max = 16) String onDelete,
+            @NotBlank @Size(max = 16) String onUpdate,
+            @Min(0) int sortOrder) {
+        RelationDefinition toDefinition() {
+            return new RelationDefinition(relationCode, targetModelId, sourceFieldCode,
+                    targetFieldCode, onDelete, onUpdate, sortOrder);
+        }
     }
 
     public record PublishRequest(@Min(1) int expectedVersion) { }
