@@ -64,6 +64,20 @@ class PostgresRestoreExecutionServiceTest {
                 () -> PostgresRestoreExecutionService.staleAfterMillis(Duration.ofSeconds(Long.MAX_VALUE)));
     }
 
+    @Test void preservesTimeoutAndLogLimitReasonsWhenPgRestoreIsTerminated() {
+        assertEquals("数据库恢复执行超时，事务已终止",
+                PostgresRestoreExecutionService.processFailureDetail("数据库恢复执行超时，事务已终止"));
+        assertEquals("pg_restore 错误日志超过限制，已终止恢复",
+                PostgresRestoreExecutionService.processFailureDetail("pg_restore 错误日志超过限制，已终止恢复"));
+    }
+
+    @Test void usesSafeGenericDetailForUnclassifiedPgRestoreExitFailures() {
+        assertEquals("pg_restore 恢复失败；目标数据库事务已回滚，请检查工具日志和目标环境",
+                PostgresRestoreExecutionService.processFailureDetail(null));
+        assertEquals("pg_restore 恢复失败；目标数据库事务已回滚，请检查工具日志和目标环境",
+                PostgresRestoreExecutionService.processFailureDetail("  "));
+    }
+
     @Test void mapsOnlyTerminalExecutionStatesToTerminalProgressStages() {
         assertEquals("COMPLETED", PostgresRestoreExecutionService.terminalStage("SUCCEEDED"));
         assertEquals("FAILED", PostgresRestoreExecutionService.terminalStage("FAILED"));
