@@ -13,7 +13,8 @@ import static org.mockito.Mockito.*;
 class UserDepartmentAssignmentServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final UserDepartmentAssignmentService service = new UserDepartmentAssignmentService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final UserDepartmentAssignmentService service = new UserDepartmentAssignmentService(jdbc, authorization, dataScopes);
 
     @AfterEach
     void clearContext() {
