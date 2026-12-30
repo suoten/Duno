@@ -511,6 +511,20 @@ name. A mismatch leaves both names preserved for manual investigation. The
 preliminary path/size check does not perform a redundant full-file digest; the
 stager owns the authoritative digest checks.
 
+The scheduled staged-file cleaner removes a staged file only after the matching
+deletion execution is committed as `SUCCEEDED` and its immutable SHA-256 and byte
+count match. Each file cleanup runs in its own PostgreSQL transaction and first
+takes `pg_try_advisory_xact_lock` using the same execution-lock key as the physical
+deletion worker and manual review/restore endpoint. A busy lock means another
+instance is deleting or restoring that execution; the cleaner leaves the file
+untouched and retries on a later reconciliation. The transaction lock remains
+held through the final file verification and unlink, preventing cleanup from
+racing a manual restore across application instances. The cleaner also compares
+file identity metadata before and after hashing, rejects symlinks/non-regular
+entries, and preserves files when the database or manifest cannot be confirmed.
+A concurrent cleaner that finds the file already removed records it as preserved,
+not as a cleanup failure.
+
 ## Manually restoring an interrupted staged quarantine deletion
 
 If reconciliation records `STAGED_MATCH`, the deterministic staged path

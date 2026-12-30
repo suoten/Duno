@@ -3,6 +3,8 @@ package io.duno.server.developer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,7 +40,7 @@ class BackupQuarantineStagedFileCleanerTest {
                 .thenReturn(9L);
 
         BackupQuarantineStagedFileCleaner.CleanupResult result =
-                new BackupQuarantineStagedFileCleaner(jdbc, root.toString()).cleanupCommittedStagedFiles();
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString(), transactionManager()).cleanupCommittedStagedFiles();
 
         assertEquals(4, result.scanned());
         assertEquals(1, result.deleted());
@@ -48,7 +50,29 @@ class BackupQuarantineStagedFileCleanerTest {
         assertTrue(Files.exists(failed));
         assertTrue(Files.exists(unknown));
         assertTrue(Files.exists(malformed));
-        verify(jdbc, times(3)).queryForObject(anyString(), eq(Boolean.class), anyLong());
+        verify(jdbc, times(4)).queryForObject(anyString(), eq(Boolean.class), anyLong());
+    }
+
+    @Test
+    void preservesCommittedStagedFileWhenSharedExecutionLockIsBusy() throws Exception {
+        Path staging = Files.createDirectories(root.resolve(".duno-quarantine-pending"));
+        Path staged = Files.writeString(staging.resolve("107.pending"), "committed-but-being-reviewed");
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(contains("pg_try_advisory_xact_lock"), eq(Boolean.class), eq(107L)))
+                .thenReturn(false);
+
+        BackupQuarantineStagedFileCleaner.CleanupResult result =
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString(), transactionManager())
+                        .cleanupCommittedStagedFiles();
+
+        assertEquals(1, result.scanned());
+        assertEquals(0, result.deleted());
+        assertEquals(1, result.preserved());
+        assertEquals(0, result.failures());
+        assertTrue(Files.exists(staged), "a concurrent deletion or manual restore owns the execution lock");
+        verify(jdbc, times(1)).queryForObject(contains("pg_try_advisory_xact_lock"),
+                eq(Boolean.class), eq(107L));
+        verifyNoMoreInteractions(jdbc);
     }
 
     @Test
@@ -150,6 +174,12 @@ class BackupQuarantineStagedFileCleanerTest {
         assertNull(BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName(
                 "999999999999999999999999.pending"));
         assertNull(BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName(null));
+    }
+
+    private static PlatformTransactionManager transactionManager() {
+        PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
+        when(manager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
+        return manager;
     }
 
     private static String sha256(String value) throws Exception {

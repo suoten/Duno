@@ -62,7 +62,7 @@ public class BackupQuarantineDeletionExecutionService {
         this.integrityMaxAge = integrityMaxAge;
         this.executionTimeout = executionTimeout;
         this.transactions = new TransactionTemplate(transactionManager);
-        this.stagedFileCleaner = new BackupQuarantineStagedFileCleaner(jdbc, storageRoot);
+        this.stagedFileCleaner = new BackupQuarantineStagedFileCleaner(jdbc, storageRoot, transactionManager);
     }
 
     public Execution execute(long requestId) {
