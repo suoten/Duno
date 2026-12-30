@@ -99,4 +99,4 @@ Duno 是面向企业应用开发的安全优先后台框架。目标是让开发
 
 ## 当前数据库版本说明
 
-数据库 Flyway migration 当前已到 **V83**。并新增首个角色数据范围策略迁移。这与应用开发版本 `0.1.0-dev`、备份 manifest `formatVersion: 3` 和 Git commit SHA 是四种不同概念。后续只有实际数据库结构变更时才增加迁移。
+数据库 Flyway migration 当前已到 **V84**。V84 修复了仓库中两个 V76 文件造成的迁移版本冲突：将“重试审批必须已消费”的约束迁移重新编号为 V84；CI 现会在执行 PostgreSQL migration 前检查版本号唯一性。这与应用开发版本 `0.1.0-dev`、备份 manifest `formatVersion: 3` 和 Git commit SHA 是不同概念。后续只有实际数据库结构变更时才增加迁移。
