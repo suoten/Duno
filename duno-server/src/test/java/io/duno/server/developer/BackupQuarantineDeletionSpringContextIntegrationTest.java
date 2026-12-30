@@ -102,7 +102,8 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             assertEquals("自动巡检确认问题已恢复", historyJdbc.queryForObject("""
                     SELECT resolution_reason FROM duno_backup_operational_alert WHERE id = ?
                     """, String.class, operationalAlert.id()));
-            var alertMetrics = alertService.metrics();
+            var alertMetrics = new BackupOperationalAlertService(historyJdbc,
+                    mock(PermissionAuthorizationService.class)).metrics();
             assertTrue(alertMetrics.eventsLast30Days() >= 1);
             assertTrue(alertMetrics.openCount() >= 0);
             assertTrue(alertMetrics.acknowledgedCount() >= 0);
