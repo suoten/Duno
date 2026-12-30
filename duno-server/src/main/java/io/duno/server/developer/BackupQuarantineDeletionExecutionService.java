@@ -111,7 +111,7 @@ public class BackupQuarantineDeletionExecutionService {
                 Path file = verifiedQuarantineFile(prepared);
                 assertCurrentEvaluation(prepared);
                 BackupQuarantineFileStager stager = new BackupQuarantineFileStager(Path.of(storageRoot));
-                Path stagedFile = stager.stage(file, prepared.executionId());
+                Path stagedFile = stager.stage(file, prepared.executionId(), prepared.sha256(), prepared.sizeBytes());
                 Execution completed = transactions.execute(status -> finish(prepared, actor));
                 try {
                     Files.deleteIfExists(stagedFile);
