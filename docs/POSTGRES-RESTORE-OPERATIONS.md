@@ -256,6 +256,23 @@ are fixed safe messages; exception messages, filesystem paths, credentials, and
 backup contents are not persisted. This is an auditable in-product event history,
 not an email, SMS, or external paging integration.
 
+Alerts can now be manually acknowledged and resolved by an operator with developer
+model-manage permission. Acknowledge an open alert with
+`POST /api/v1/developer/backup-artifacts/operational-alerts/{alertId}/acknowledge`
+and JSON body `{"note":"已接手，正在排查"}`. Acknowledgement changes its status
+from `OPEN` to `ACKNOWLEDGED`, records the authenticated user and note, and keeps
+the alert active so repeated observations continue updating the same incident.
+Resolve it manually with
+`POST /api/v1/developer/backup-artifacts/operational-alerts/{alertId}/resolve`
+and a required note explaining the completed remediation. Both actions are serialized
+against the alert row and are recorded in the append-only
+`duno_backup_operational_alert_action` history. Read an alert's action history at
+`GET /api/v1/developer/backup-artifacts/operational-alerts/{alertId}/actions?limit=50`.
+The alert response includes acknowledgement and resolution actor IDs, timestamps,
+and notes. Automatic healthy-state resolution still works for both `OPEN` and
+`ACKNOWLEDGED` alerts; it records a safe system resolution reason without pretending
+a human operator closed the incident.
+
 
 ## Versioned per-kind backup retention policy
 

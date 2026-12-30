@@ -114,6 +114,27 @@ public class BackupArtifactController {
         return ApiResponse.ok(operationalAlerts.history(limit), traceId(request));
     }
 
+    @PostMapping("/operational-alerts/{alertId}/acknowledge")
+    public ApiResponse<BackupOperationalAlertService.Alert> acknowledgeOperationalAlert(
+            @PathVariable long alertId, @Valid @RequestBody AlertActionRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlerts.acknowledge(alertId, body.note()), traceId(request));
+    }
+
+    @PostMapping("/operational-alerts/{alertId}/resolve")
+    public ApiResponse<BackupOperationalAlertService.Alert> resolveOperationalAlert(
+            @PathVariable long alertId, @Valid @RequestBody AlertActionRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlerts.resolveManually(alertId, body.note()), traceId(request));
+    }
+
+    @GetMapping("/operational-alerts/{alertId}/actions")
+    public ApiResponse<List<BackupOperationalAlertService.AlertAction>> operationalAlertActions(
+            @PathVariable long alertId, @RequestParam(defaultValue = "50") @Min(1) int limit,
+            HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlerts.actions(alertId, limit), traceId(request));
+    }
+
     @GetMapping("/retention-policy")
     public ApiResponse<BackupRetentionPolicyService.PolicyVersion> retentionPolicy(HttpServletRequest request) {
         return ApiResponse.ok(retentionPolicies.current(), traceId(request));
@@ -350,6 +371,8 @@ public class BackupArtifactController {
 
     public record DeletionReviewRequest(@NotBlank String disposition,
             @NotBlank @Size(max = 500) String reason) { }
+
+    public record AlertActionRequest(@NotBlank @Size(max = 500) String note) { }
 
     public record AttestRequest(@NotBlank @Size(min = 64, max = 64) String observedSha256,
                                 @Min(1) long observedSizeBytes) { }

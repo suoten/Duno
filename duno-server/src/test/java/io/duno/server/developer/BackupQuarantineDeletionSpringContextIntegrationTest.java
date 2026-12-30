@@ -91,6 +91,18 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     UPDATE duno_backup_quarantine_deletion_reconciliation_run
                        SET outcome = 'FAILED' WHERE id = ?
                     """, historyId));
+            BackupOperationalAlertService alertService = first.getBean(BackupOperationalAlertService.class);
+            var operationalAlert = alertService.observe(
+                    "CI_OPERATIONAL_ALERT_LIFECYCLE", "WARNING", "integration alert");
+            assertEquals("OPEN", operationalAlert.status());
+            alertService.resolve("CI_OPERATIONAL_ALERT_LIFECYCLE");
+            assertEquals("RESOLVED", historyJdbc.queryForObject("""
+                    SELECT status FROM duno_backup_operational_alert WHERE id = ?
+                    """, String.class, operationalAlert.id()));
+            assertEquals("自动巡检确认问题已恢复", historyJdbc.queryForObject("""
+                    SELECT resolution_reason FROM duno_backup_operational_alert WHERE id = ?
+                    """, String.class, operationalAlert.id()));
+
             assertInterruptedAuditUniqueness(first.getBean(JdbcTemplate.class));
             assertNotSame(first.getBean(BackupQuarantineDeletionExecutionService.class),
                     second.getBean(BackupQuarantineDeletionExecutionService.class));
