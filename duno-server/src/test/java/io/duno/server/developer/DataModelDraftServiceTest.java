@@ -506,6 +506,50 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationPlanClassifiesIndexAddRemoveAndDefinitionChanges() {
+        var previous = List.of(
+                new DataModelDraftService.IndexDefinition("by_name", List.of("name"), false, 0),
+                new DataModelDraftService.IndexDefinition("by_tenant", List.of("tenant_code", "name"), true, 1));
+        var current = List.of(
+                new DataModelDraftService.IndexDefinition("by_name", List.of("name", "status"), false, 0),
+                new DataModelDraftService.IndexDefinition("by_email", List.of("email"), true, 1));
+
+        var changes = DataModelDraftService.compareIndexDefinitions(previous, current);
+
+        assertEquals(3, changes.size());
+        assertTrue(changes.stream().anyMatch(change -> change.operation().equals("MODIFY")
+                && change.indexCode().equals("by_name")
+                && change.previousFieldCodes().equals(List.of("name"))
+                && change.nextFieldCodes().equals(List.of("name", "status"))));
+        assertTrue(changes.stream().anyMatch(change -> change.operation().equals("ADD")
+                && change.indexCode().equals("by_email") && change.nextUnique()));
+        assertTrue(changes.stream().anyMatch(change -> change.operation().equals("REMOVE")
+                && change.indexCode().equals("by_tenant") && change.risk().equals("DESTRUCTIVE")));
+        assertTrue(changes.stream().allMatch(change -> change.risk().equals("REQUIRES_REVIEW")
+                || change.risk().equals("DESTRUCTIVE")));
+    }
+
+    @Test
+    void migrationPlanFlagsIndexChangesForReviewWithoutGeneratingIndexDdl() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 4, 2, java.time.Instant.EPOCH);
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("name", "名称", "STRING", false, false, 80, 0),
+                new DataModelDraftService.FieldDefinition("email", "邮箱", "STRING", false, false, 160, 1));
+        var previousIndexes = List.of(new DataModelDraftService.IndexDefinition(
+                "by_name", List.of("name"), false, 0));
+        var currentIndexes = List.of(new DataModelDraftService.IndexDefinition(
+                "by_email", List.of("email"), true, 0));
+
+        var plan = DataModelDraftService.buildMigrationPlan(model, 2, fields, fields,
+                previousIndexes, currentIndexes);
+
+        assertEquals(2, plan.indexChanges().size());
+        assertTrue(plan.manualReviewRequired());
+        assertTrue(plan.safeSqlSuggestions().isEmpty());
+    }
+
+    @Test
     void firstMigrationPlanNeverSuggestsExecutableDdl() {
         var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
                 "客户档案", "", "DRAFT", 1, 1, java.time.Instant.EPOCH);
