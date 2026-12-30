@@ -152,7 +152,12 @@ public class RestoreReportService {
                                            Integer verifiedTableCount, String verifiedMigrationVersion,
                                            String verificationDetail, JsonNode verificationChecks,
                                            FailureDiagnosis failureDiagnosis) { }
-    public record FailureDiagnosis(String category, String recommendedAction) { }
+    public record FailureDiagnosis(String category, String recommendedAction,
+                                    String affectedTable, String mismatchType) {
+        public FailureDiagnosis(String category, String recommendedAction) {
+            this(category, recommendedAction, null, null);
+        }
+    }
 
     static FailureDiagnosis failureDiagnosis(String status, String stage,
                                               String verificationStatus, JsonNode checks) {
@@ -176,9 +181,23 @@ public class RestoreReportService {
                 if ("audit_hash_chain".equals(name))
                     return new FailureDiagnosis("AUDIT_CHAIN_INTEGRITY_FAILED",
                             "隔离该恢复结果并调查审计链完整性；不要修改或重建审计哈希来掩盖差异。");
-                if (name.startsWith("business_snapshot_"))
-                    return new FailureDiagnosis("BACKUP_SNAPSHOT_MISMATCH",
-                            "确认使用了正确的备份对象和快照基线；重新执行文件校验及隔离恢复。");
+                if ("business_snapshot_table_comparison".equals(name)) {
+                    String table = check.path("table").asText(null);
+                    boolean rowCountMatches = check.path("rowCountMatches").asBoolean(false);
+                    boolean sha256Matches = check.path("sha256Matches").asBoolean(false);
+                    String mismatchType = !rowCountMatches && !sha256Matches ? "ROW_COUNT_AND_CONTENT"
+                            : !rowCountMatches ? "ROW_COUNT" : "CONTENT_HASH";
+                    return new FailureDiagnosis("BACKUP_SNAPSHOT_TABLE_MISMATCH",
+                            "该表恢复结果与备份时的同一导出快照不一致；核对备份对象、导出过程和恢复目标后重新执行隔离恢复。",
+                            table, mismatchType);
+                }
+                if ("business_snapshot_content_comparison".equals(name))
+                    return new FailureDiagnosis("BACKUP_SNAPSHOT_DIGEST_MISSING",
+                            "备份快照缺少有效的逐表 SHA-256 基线；不要降级为仅行数验证，应重新生成带完整摘要的备份。");
+                if (name.startsWith("business_snapshot_") && !"business_snapshot_comparison".equals(name))
+                    return new FailureDiagnosis("BACKUP_SNAPSHOT_BASELINE_MISSING",
+                            "备份清单缺少该表的快照基线；确认备份格式与数据库迁移版本匹配，并重新生成完整备份。",
+                            name.substring("business_snapshot_".length()), "BASELINE_MISSING");
                 if (java.util.Set.of("department_parent", "user_department", "user_role_assignments",
                         "role_permission_grants", "position_department", "user_position_assignments",
                         "security_event_actors", "backup_artifact_owners", "backup_verification_owners",
