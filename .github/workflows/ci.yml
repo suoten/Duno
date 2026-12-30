@@ -128,7 +128,7 @@ jobs:
             actor_id BIGINT;
             model_id BIGINT;
             record_id BIGINT;
-            task_id BIGINT;
+            v_task_id BIGINT;
           BEGIN
             INSERT INTO duno_user (username, password_hash, display_name, status)
             VALUES ('ci_model_task_guard_actor', 'unused', 'CI model task guard', 'ACTIVE')
@@ -147,39 +147,39 @@ jobs:
                  status, execution_enabled, created_by)
             VALUES (record_id, model_id, repeat('a', 64), 'ci:model-task-guard',
                     'PREPARED', FALSE, actor_id)
-            RETURNING id INTO task_id;
+            RETURNING id INTO v_task_id;
 
             BEGIN
               UPDATE duno_data_model_migration_task
-                 SET execution_enabled = TRUE WHERE id = task_id;
+                 SET execution_enabled = TRUE WHERE id = v_task_id;
               RAISE EXCEPTION 'Expected SQL execution switch to remain disabled';
             EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
             END;
             BEGIN
               UPDATE duno_data_model_migration_task
-                 SET status = 'RUNNING' WHERE id = task_id;
+                 SET status = 'RUNNING' WHERE id = v_task_id;
               RAISE EXCEPTION 'Expected execution state transition to remain disabled';
             EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
             END;
             UPDATE duno_data_model_migration_task
                SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP
-             WHERE id = task_id;
+             WHERE id = v_task_id;
             INSERT INTO duno_data_model_migration_task_event
                 (task_id, event_type, from_status, to_status, actor_user_id, detail)
-            VALUES (task_id, 'TASK_CANCELLED', 'PREPARED', 'CANCELLED',
+            VALUES (v_task_id, 'TASK_CANCELLED', 'PREPARED', 'CANCELLED',
                     actor_id, 'CI verified cancellation without DDL');
 
             BEGIN
               INSERT INTO duno_data_model_migration_task_event
                   (task_id, event_type, from_status, to_status, actor_user_id, detail)
-              VALUES (task_id, 'TASK_EXECUTED', 'RUNNING', 'SUCCEEDED',
+              VALUES (v_task_id, 'TASK_EXECUTED', 'RUNNING', 'SUCCEEDED',
                       actor_id, 'must be rejected while execution is disabled');
               RAISE EXCEPTION 'Expected unsupported execution event to be rejected';
             EXCEPTION WHEN check_violation THEN NULL;
             END;
             BEGIN
               UPDATE duno_data_model_migration_task_event AS event_row
-                 SET detail = 'tampered' WHERE event_row.task_id = task_id;
+                 SET detail = 'tampered' WHERE event_row.task_id = v_task_id;
               RAISE EXCEPTION 'Expected task event mutation to be rejected';
             EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
             END;
