@@ -48,6 +48,56 @@ public class UserDataScopeService {
                 Boolean.TRUE.equals(policy.get("can_department_tree")));
     }
 
+    /**
+     * Enforces the current actor's row scope before a user account is mutated.
+     * This must be called inside the caller's transaction.
+     */
+    public void requireUserWithinCurrentScope(long targetUserId) {
+        if (targetUserId < 1) throw new IllegalArgumentException("用户ID必须大于0");
+        UserScope scope = currentUserScope();
+        Integer visible = jdbc.queryForObject("""
+                WITH RECURSIVE actor_department_tree(id) AS (
+                    SELECT id FROM duno_department WHERE id = ?
+                    UNION ALL
+                    SELECT child.id FROM duno_department child
+                    JOIN actor_department_tree parent ON child.parent_id = parent.id
+                    WHERE child.status = 'ACTIVE'
+                )
+                SELECT COUNT(*) FROM duno_user u
+                 WHERE u.id = ?
+                   AND (? = TRUE OR u.id = ?
+                        OR (? = TRUE AND u.department_id = ?)
+                        OR (? = TRUE AND u.department_id IN (SELECT id FROM actor_department_tree)))
+                """, Integer.class, scope.departmentId(), targetUserId,
+                scope.all(), scope.actorId(), scope.department(), scope.departmentId(),
+                scope.departmentTree());
+        if (visible == null || visible != 1) {
+            throw new IdentityAccessDeniedException("目标用户不在当前账户的数据范围内");
+        }
+    }
+
+    /** Restricts assignment/creation to departments visible under the current role scopes. */
+    public void requireDepartmentWithinCurrentScope(Long targetDepartmentId) {
+        if (targetDepartmentId == null) return;
+        UserScope scope = currentUserScope();
+        if (scope.all()) return;
+        if (scope.department() && targetDepartmentId.equals(scope.departmentId())) return;
+        if (scope.departmentTree()) {
+            Integer visible = jdbc.queryForObject("""
+                    WITH RECURSIVE actor_department_tree(id) AS (
+                        SELECT id FROM duno_department WHERE id = ?
+                        UNION ALL
+                        SELECT child.id FROM duno_department child
+                        JOIN actor_department_tree parent ON child.parent_id = parent.id
+                        WHERE child.status = 'ACTIVE'
+                    )
+                    SELECT COUNT(*) FROM actor_department_tree WHERE id = ?
+                    """, Integer.class, scope.departmentId(), targetDepartmentId);
+            if (visible != null && visible == 1) return;
+        }
+        throw new IdentityAccessDeniedException("目标部门不在当前账户的数据范围内");
+    }
+
     @Transactional(readOnly = true)
     public RoleScope roleScope(String roleCode) {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.ROLE_READ);
