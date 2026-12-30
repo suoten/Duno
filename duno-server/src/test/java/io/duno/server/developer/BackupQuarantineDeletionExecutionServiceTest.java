@@ -73,7 +73,7 @@ class BackupQuarantineDeletionExecutionServiceTest {
         BackupQuarantineDeletionExecutionService.Execution execution =
                 new BackupQuarantineDeletionExecutionService.Execution(1, 2, 3, 4, 44L,
                         "SUCCEEDED", "a".repeat(64), 10, Instant.EPOCH, Instant.EPOCH,
-                        Instant.EPOCH.plusSeconds(1), 5, null, null, null, null, null);
+                        Instant.EPOCH.plusSeconds(1), 5, null, null, null, null, null, null, null);
         assertEquals(44L, execution.evaluationId());
     }
 
@@ -95,12 +95,22 @@ class BackupQuarantineDeletionExecutionServiceTest {
     }
 
     @Test
+    void executionHistoryExposesOneTimeRetryApprovalProvenance() {
+        BackupQuarantineDeletionExecutionService.Execution execution =
+                new BackupQuarantineDeletionExecutionService.Execution(83, 2, 3, 4, 44L,
+                        "PREPARING", "a".repeat(64), 10, Instant.EPOCH, Instant.EPOCH,
+                        null, 9, null, null, null, null, null, 81L, 79L);
+        assertEquals(81L, execution.retryReviewId());
+        assertEquals(79L, execution.retryOfExecutionId());
+    }
+
+    @Test
     void executionHistoryExposesInterruptionRecoveryEvidence() {
         BackupQuarantineDeletionExecutionService.Execution execution =
                 new BackupQuarantineDeletionExecutionService.Execution(1, 2, 3, 4, 44L,
                         "FAILED", "a".repeat(64), 10, Instant.EPOCH, Instant.EPOCH,
                         Instant.EPOCH.plusSeconds(1), 5, "EXECUTION_INTERRUPTED",
-                        "PRESENT_MATCH", Instant.EPOCH.plusSeconds(2), "a".repeat(64), 10L);
+                        "PRESENT_MATCH", Instant.EPOCH.plusSeconds(2), "a".repeat(64), 10L, 81L, 79L);
         assertEquals("PRESENT_MATCH", execution.recoveryAssessment());
         assertEquals(Instant.EPOCH.plusSeconds(2), execution.recoveryCheckedAt());
     }

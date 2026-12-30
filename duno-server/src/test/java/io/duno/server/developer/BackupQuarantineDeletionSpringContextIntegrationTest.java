@@ -131,16 +131,24 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
     private static void assertLegacyReviewEscalation(
             JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        assertNotNull(jdbc.queryForObject(
+                "SELECT to_regclass('public.duno_backup_quarantine_deletion_retry_consumption')", String.class),
+                "V75 retry-consumption ledger must exist in the migrated PostgreSQL schema");
+        assertNotNull(jdbc.queryForObject(
+                "SELECT to_regprocedure('duno_guard_backup_quarantine_deletion_retry_consumption()')", String.class),
+                "V75 retry-consumption trigger function must be installed");
         transaction.executeWithoutResult(status -> {
             String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
             String executorName = "it-delete-executor-" + suffix;
             String requesterName = "it-delete-requester-" + suffix;
             String approverName = "it-delete-approver-" + suffix;
             String reviewerName = "it-delete-reviewer-" + suffix;
+            String retryExecutorName = "it-delete-retry-executor-" + suffix;
             long executor = createIntegrationUser(jdbc, executorName);
             long requester = createIntegrationUser(jdbc, requesterName);
             long approver = createIntegrationUser(jdbc, approverName);
             long reviewer = createIntegrationUser(jdbc, reviewerName);
+            long retryExecutor = createIntegrationUser(jdbc, retryExecutorName);
 
             // Temporary shadow tables let the real production review service and the migrated
             // PostgreSQL trigger exercise a complete legacy execution without polluting the
@@ -159,7 +167,8 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                 """);
             jdbc.execute("""
                 CREATE TEMP TABLE duno_backup_quarantine_deletion_request (
-                    id BIGINT PRIMARY KEY, requested_by BIGINT, approved_by BIGINT
+                    id BIGINT PRIMARY KEY, quarantine_id BIGINT, requested_by BIGINT, approved_by BIGINT,
+                    backup_artifact_id BIGINT, evaluation_id BIGINT, status VARCHAR(16)
                 ) ON COMMIT DROP
                 """);
             jdbc.execute("""
@@ -167,7 +176,8 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     id BIGINT PRIMARY KEY, deletion_request_id BIGINT, quarantine_id BIGINT,
                     executed_by BIGINT, recovery_assessment VARCHAR(24), error_code VARCHAR(64),
                     status VARCHAR(16), verified_sha256 VARCHAR(64), verified_size_bytes BIGINT,
-                    recovery_observed_sha256 VARCHAR(64), recovery_observed_size_bytes BIGINT
+                    recovery_observed_sha256 VARCHAR(64), recovery_observed_size_bytes BIGINT,
+                    backup_artifact_id BIGINT, evaluation_id BIGINT
                 ) ON COMMIT DROP
                 """);
             jdbc.execute("""
@@ -183,14 +193,29 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                 BEFORE INSERT OR UPDATE OR DELETE ON pg_temp.duno_backup_quarantine_deletion_review
                 FOR EACH ROW EXECUTE FUNCTION duno_guard_backup_quarantine_deletion_review()
                 """);
+            jdbc.execute("""
+                CREATE TEMP TABLE duno_backup_quarantine_deletion_retry_consumption (
+                    id BIGSERIAL PRIMARY KEY, review_id BIGINT NOT NULL UNIQUE,
+                    prior_execution_id BIGINT NOT NULL UNIQUE, retry_execution_id BIGINT NOT NULL UNIQUE,
+                    consumed_by BIGINT NOT NULL, consumed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                ) ON COMMIT DROP
+                """);
+            jdbc.execute("""
+                CREATE TRIGGER trg_it_retry_consumption_guard
+                BEFORE INSERT OR UPDATE OR DELETE ON pg_temp.duno_backup_quarantine_deletion_retry_consumption
+                FOR EACH ROW EXECUTE FUNCTION duno_guard_backup_quarantine_deletion_retry_consumption()
+                """);
 
             long executionId = (java.util.UUID.randomUUID().getMostSignificantBits() & 0x3fffffffffffffffL) + 1;
             long quarantineId = executionId + 1;
             long requestId = executionId + 2;
             jdbc.update("INSERT INTO pg_temp.duno_backup_quarantine VALUES (?, ?)",
                     quarantineId, ".duno-quarantine/legacy-" + suffix);
-            jdbc.update("INSERT INTO pg_temp.duno_backup_quarantine_deletion_request VALUES (?, ?, ?)",
-                    requestId, requester, approver);
+            jdbc.update("""
+                INSERT INTO pg_temp.duno_backup_quarantine_deletion_request
+                    (id, quarantine_id, requested_by, approved_by)
+                VALUES (?, ?, ?, ?)
+                """, requestId, quarantineId, requester, approver);
             jdbc.update("""
                 INSERT INTO pg_temp.duno_backup_quarantine_deletion_execution
                     (id, deletion_request_id, quarantine_id, executed_by, recovery_assessment,
@@ -258,6 +283,102 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     """, Boolean.class, Long.toString(executionId));
                 assertEquals(Boolean.TRUE, validAudit,
                         "successful ESCALATED review must append a valid event to the real audit hash chain");
+
+                // A second failed attempt has complete PRESENT_MATCH evidence and receives a
+                // separate RETRY_APPROVED decision. The approval is then consumed exactly once.
+                long retryRequestId = requestId + 10;
+                long priorExecutionId = executionId + 11;
+                long retryExecutionId = executionId + 12;
+                long retryQuarantineId = quarantineId + 10;
+                long artifactId = executionId + 20;
+                long evaluationId = executionId + 30;
+                String expectedDigest = "b".repeat(64);
+                jdbc.update("INSERT INTO pg_temp.duno_backup_quarantine VALUES (?, ?)",
+                        retryQuarantineId, ".duno-quarantine/retry-" + suffix);
+                jdbc.update("""
+                    INSERT INTO pg_temp.duno_backup_quarantine_deletion_request
+                        (id, quarantine_id, requested_by, approved_by, backup_artifact_id, evaluation_id, status)
+                    VALUES (?, ?, ?, ?, ?, ?, 'APPROVED')
+                    """, retryRequestId, retryQuarantineId, requester, approver, artifactId, evaluationId);
+                jdbc.update("""
+                    INSERT INTO pg_temp.duno_backup_quarantine_deletion_execution
+                        (id, deletion_request_id, quarantine_id, executed_by, recovery_assessment,
+                         error_code, status, verified_sha256, verified_size_bytes,
+                         recovery_observed_sha256, recovery_observed_size_bytes, backup_artifact_id, evaluation_id)
+                    VALUES (?, ?, ?, ?, 'PRESENT_MATCH', 'FILESYSTEM_DELETE_FAILED', 'FAILED',
+                            ?, 128, ?, 128, ?, ?)
+                    """, priorExecutionId, retryRequestId, retryQuarantineId, executor,
+                        expectedDigest, expectedDigest, artifactId, evaluationId);
+                var retryReview = service.review(priorExecutionId, "RETRY_APPROVED",
+                        "Independent review confirmed the quarantined file digest and size; authorize one retry");
+                assertEquals("RETRY_APPROVED", retryReview.disposition());
+                jdbc.update("""
+                    INSERT INTO pg_temp.duno_backup_quarantine_deletion_execution
+                        (id, deletion_request_id, quarantine_id, executed_by, recovery_assessment,
+                         error_code, status, verified_sha256, verified_size_bytes, backup_artifact_id, evaluation_id)
+                    VALUES (?, ?, ?, ?, NULL, NULL, 'PREPARING', ?, 128, ?, ?)
+                    """, retryExecutionId, retryRequestId, retryQuarantineId, retryExecutor,
+                        expectedDigest, artifactId, evaluationId);
+                jdbc.update("""
+                    INSERT INTO pg_temp.duno_backup_quarantine_deletion_retry_consumption
+                        (review_id, prior_execution_id, retry_execution_id, consumed_by)
+                    VALUES (?, ?, ?, ?)
+                    """, retryReview.id(), priorExecutionId, retryExecutionId, retryExecutor);
+                assertEquals(1, jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM pg_temp.duno_backup_quarantine_deletion_retry_consumption",
+                        Integer.class));
+                jdbc.execute("""
+                    DO $retry_consumption$
+                    BEGIN
+                        BEGIN
+                            INSERT INTO duno_backup_quarantine_deletion_retry_consumption
+                                (review_id, prior_execution_id, retry_execution_id, consumed_by)
+                            VALUES (%d, %d, %d, %d);
+                            RAISE EXCEPTION 'retry approval was consumed more than once';
+                        EXCEPTION WHEN unique_violation THEN
+                            NULL;
+                        END;
+                        BEGIN
+                            UPDATE duno_backup_quarantine_deletion_retry_consumption
+                               SET consumed_by = %d;
+                            RAISE EXCEPTION 'retry consumption record unexpectedly mutable';
+                        EXCEPTION WHEN check_violation THEN
+                            NULL;
+                        END;
+                        BEGIN
+                            DELETE FROM duno_backup_quarantine_deletion_retry_consumption;
+                            RAISE EXCEPTION 'retry consumption record unexpectedly deletable';
+                        EXCEPTION WHEN check_violation THEN
+                            NULL;
+                        END;
+                    END
+                    $retry_consumption$
+                    """.formatted(retryReview.id(), priorExecutionId, retryExecutionId, retryExecutor,
+                            retryExecutor));
+                assertEquals(1, jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM pg_temp.duno_backup_quarantine_deletion_retry_consumption",
+                        Integer.class));
+                jdbc.update("""
+                    INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                    VALUES ('BACKUP_QUARANTINE_DELETION_RETRY_APPROVAL_CONSUMED', ?, ?, jsonb_build_object(
+                        'deletionRequestId', ?, 'quarantineId', ?, 'priorExecutionId', ?,
+                        'retryExecutionId', ?, 'reviewId', ?, 'evaluationId', ?, 'sha256', ?, 'sizeBytes', ?))
+                    """, retryExecutor, retryExecutor, retryRequestId, retryQuarantineId, priorExecutionId,
+                        retryExecutionId, retryReview.id(), evaluationId, expectedDigest, 128);
+                Boolean validRetryAudit = jdbc.queryForObject("""
+                    SELECT e.event_hash = duno_audit_event_digest(
+                               e.id, e.event_type, e.actor_user_id, e.subject_user_id,
+                               e.detail_json, e.occurred_at, e.previous_hash)
+                           AND e.previous_hash = COALESCE(
+                               (SELECT prior.event_hash FROM duno_security_event prior
+                                 WHERE prior.chain_position = e.chain_position - 1),
+                               repeat('0', 64)::CHAR(64))
+                      FROM duno_security_event e
+                     WHERE e.event_type = 'BACKUP_QUARANTINE_DELETION_RETRY_APPROVAL_CONSUMED'
+                       AND e.detail_json ->> 'retryExecutionId' = ?
+                    """, Boolean.class, Long.toString(retryExecutionId));
+                assertEquals(Boolean.TRUE, validRetryAudit,
+                        "retry approval consumption must append a valid event to the audit hash chain");
             } finally {
                 SecurityContextHolder.clearContext();
                 if (previousAuthentication != null) {

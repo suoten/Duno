@@ -82,12 +82,15 @@ public class BackupQuarantineDeletionExecutionService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
-            SELECT id, deletion_request_id, quarantine_id, backup_artifact_id, evaluation_id, status,
-                   verified_sha256, verified_size_bytes, started_at, last_heartbeat_at, completed_at,
-                   executed_by, error_code, recovery_assessment, recovery_checked_at,
-                   recovery_observed_sha256, recovery_observed_size_bytes
-              FROM duno_backup_quarantine_deletion_execution
-             ORDER BY id DESC LIMIT ?
+            SELECT e.id, e.deletion_request_id, e.quarantine_id, e.backup_artifact_id, e.evaluation_id, e.status,
+                   e.verified_sha256, e.verified_size_bytes, e.started_at, e.last_heartbeat_at, e.completed_at,
+                   e.executed_by, e.error_code, e.recovery_assessment, e.recovery_checked_at,
+                   e.recovery_observed_sha256, e.recovery_observed_size_bytes,
+                   c.review_id AS retry_review_id, c.prior_execution_id AS retry_of_execution_id
+              FROM duno_backup_quarantine_deletion_execution e
+              LEFT JOIN duno_backup_quarantine_deletion_retry_consumption c
+                ON c.retry_execution_id = e.id
+             ORDER BY e.id DESC LIMIT ?
             """, MAPPER, limit);
     }
 
@@ -529,10 +532,13 @@ public class BackupQuarantineDeletionExecutionService {
                 && !"DELETE_FAILED".equals(request.quarantineStatus())) {
             throw new IllegalStateException("隔离文件当前状态不允许执行删除");
         }
+        Long retryReviewId = null;
+        Long retryOfExecutionId = null;
         if ("DELETE_FAILED".equals(request.quarantineStatus())) {
-            Boolean reviewed = jdbc.queryForObject("""
-                SELECT EXISTS (
-                    SELECT 1
+            RetryApproval approval;
+            try {
+                approval = jdbc.queryForObject("""
+                    SELECT e.id AS prior_execution_id, r.id AS review_id
                       FROM duno_backup_quarantine_deletion_execution e
                       JOIN duno_backup_quarantine_deletion_review r
                         ON r.deletion_execution_id = e.id AND r.disposition = 'RETRY_APPROVED'
@@ -542,11 +548,14 @@ public class BackupQuarantineDeletionExecutionService {
                        AND e.id = (SELECT MAX(latest.id)
                                      FROM duno_backup_quarantine_deletion_execution latest
                                     WHERE latest.quarantine_id = e.quarantine_id)
-                )
-                """, Boolean.class, request.quarantineId());
-            if (!Boolean.TRUE.equals(reviewed)) {
+                     FOR UPDATE OF e, r
+                    """, (rs, row) -> new RetryApproval(rs.getLong("review_id"),
+                        rs.getLong("prior_execution_id")), request.quarantineId());
+            } catch (EmptyResultDataAccessException missingApproval) {
                 throw new IllegalStateException("中断删除任务必须先由独立审核人确认文件摘要匹配并批准重试");
             }
+            retryReviewId = approval.reviewId();
+            retryOfExecutionId = approval.priorExecutionId();
         }
         if (!"RESERVED".equals(request.reservationStatus())) {
             throw new IllegalStateException("清理预留已释放或状态异常，拒绝删除");
@@ -577,11 +586,29 @@ public class BackupQuarantineDeletionExecutionService {
             VALUES (?, ?, ?, ?, 'PREPARING', ?, ?, ?)
             RETURNING id, deletion_request_id, quarantine_id, backup_artifact_id, evaluation_id, status,
                       verified_sha256, verified_size_bytes, started_at, last_heartbeat_at, completed_at, executed_by, error_code,
-                      recovery_assessment, recovery_checked_at, recovery_observed_sha256, recovery_observed_size_bytes
+                      recovery_assessment, recovery_checked_at, recovery_observed_sha256, recovery_observed_size_bytes,
+                      NULL::BIGINT AS retry_review_id, NULL::BIGINT AS retry_of_execution_id
             """, MAPPER, request.id(), request.quarantineId(), request.artifactId(), request.evaluationId(),
             request.sha256(), request.sizeBytes(), actor);
+        if (retryReviewId != null) {
+            int consumed = jdbc.update("""
+                INSERT INTO duno_backup_quarantine_deletion_retry_consumption
+                    (review_id, prior_execution_id, retry_execution_id, consumed_by)
+                VALUES (?, ?, ?, ?)
+                """, retryReviewId, retryOfExecutionId, execution.id(), actor);
+            if (consumed != 1) throw new IllegalStateException("重试批准消费记录写入失败，拒绝继续删除");
+            int audit = jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('BACKUP_QUARANTINE_DELETION_RETRY_APPROVAL_CONSUMED', ?, ?, jsonb_build_object(
+                    'deletionRequestId', ?, 'quarantineId', ?, 'priorExecutionId', ?,
+                    'retryExecutionId', ?, 'reviewId', ?, 'evaluationId', ?, 'sha256', ?, 'sizeBytes', ?))
+                """, actor, actor, request.id(), request.quarantineId(), retryOfExecutionId,
+                    execution.id(), retryReviewId, request.evaluationId(), request.sha256(), request.sizeBytes());
+            if (audit != 1) throw new IllegalStateException("重试批准消费审计写入失败，拒绝继续删除");
+        }
         return new Prepared(execution.id(), request.id(), request.quarantineId(), request.artifactId(),
-            request.relativePath(), request.sha256(), request.sizeBytes(), request.reservationId(), request.evaluationId());
+            request.relativePath(), request.sha256(), request.sizeBytes(), request.reservationId(),
+            request.evaluationId(), retryReviewId, retryOfExecutionId);
     }
 
     private Path verifiedQuarantineFile(Prepared prepared) throws IOException, NoSuchAlgorithmException {
@@ -652,11 +679,15 @@ public class BackupQuarantineDeletionExecutionService {
             """, actor, actor, prepared.requestId(), prepared.executionId(),
                 prepared.quarantineId(), prepared.artifactId(), prepared.evaluationId(), prepared.sha256(), prepared.sizeBytes());
         return jdbc.queryForObject("""
-            SELECT id, deletion_request_id, quarantine_id, backup_artifact_id, evaluation_id, status,
-                   verified_sha256, verified_size_bytes, started_at, last_heartbeat_at, completed_at,
-                   executed_by, error_code, recovery_assessment, recovery_checked_at,
-                   recovery_observed_sha256, recovery_observed_size_bytes
-              FROM duno_backup_quarantine_deletion_execution WHERE id = ?
+            SELECT e.id, e.deletion_request_id, e.quarantine_id, e.backup_artifact_id, e.evaluation_id, e.status,
+                   e.verified_sha256, e.verified_size_bytes, e.started_at, e.last_heartbeat_at, e.completed_at,
+                   e.executed_by, e.error_code, e.recovery_assessment, e.recovery_checked_at,
+                   e.recovery_observed_sha256, e.recovery_observed_size_bytes,
+                   c.review_id AS retry_review_id, c.prior_execution_id AS retry_of_execution_id
+              FROM duno_backup_quarantine_deletion_execution e
+              LEFT JOIN duno_backup_quarantine_deletion_retry_consumption c
+                ON c.retry_execution_id = e.id
+             WHERE e.id = ?
             """, MAPPER, prepared.executionId());
     }
 
@@ -740,7 +771,8 @@ public class BackupQuarantineDeletionExecutionService {
         instant(rs.getTimestamp("last_heartbeat_at")), instant(rs.getTimestamp("completed_at")),
         rs.getLong("executed_by"), rs.getString("error_code"),
         rs.getString("recovery_assessment"), instant(rs.getTimestamp("recovery_checked_at")),
-        rs.getString("recovery_observed_sha256"), nullableLong(rs, "recovery_observed_size_bytes"));
+        rs.getString("recovery_observed_sha256"), nullableLong(rs, "recovery_observed_size_bytes"),
+        nullableLong(rs, "retry_review_id"), nullableLong(rs, "retry_of_execution_id"));
 
     private record RecoveryCandidate(String relativePath, String sha256, long sizeBytes) { }
     record RecoveryEvidence(String assessment, String observedSha256, Long observedSizeBytes) { }
@@ -749,8 +781,10 @@ public class BackupQuarantineDeletionExecutionService {
             String quarantineStatus, String relativePath, String sha256, long sizeBytes,
             String integrityStatus, Instant lastIntegrityCheckAt, Instant quarantinedAt,
             long reservationId, String reservationStatus, long evaluationId) { }
+    private record RetryApproval(long reviewId, long priorExecutionId) { }
     private record Prepared(long executionId, long requestId, long quarantineId, long artifactId,
-            String relativePath, String sha256, long sizeBytes, long reservationId, long evaluationId) { }
+            String relativePath, String sha256, long sizeBytes, long reservationId, long evaluationId,
+            Long retryReviewId, Long retryOfExecutionId) { }
     public record PendingExecutionSummary(long pendingCount, Instant oldestHeartbeat) { }
 
     public record ReconciliationStatus(long pendingExecutions, long staleHeartbeatCandidates,
@@ -768,5 +802,5 @@ public class BackupQuarantineDeletionExecutionService {
             String status, String verifiedSha256, long verifiedSizeBytes, Instant startedAt,
             Instant lastHeartbeatAt, Instant completedAt, long executedBy, String errorCode,
             String recoveryAssessment, Instant recoveryCheckedAt, String recoveryObservedSha256,
-            Long recoveryObservedSizeBytes) { }
+            Long recoveryObservedSizeBytes, Long retryReviewId, Long retryOfExecutionId) { }
 }
