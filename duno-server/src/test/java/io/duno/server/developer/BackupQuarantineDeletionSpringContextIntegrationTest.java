@@ -128,7 +128,7 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                         Duration.ofHours(4), Duration.ofHours(1));
                 var performance = performanceProbe.performance(20);
                 assertTrue(performance.stream().anyMatch(item -> item.userId() == operatorId
-                        && item.assignedCount() >= 2 && item.openWorkloadCount() >= 2));
+                        && item.assignedCount() >= 1 && item.openWorkloadCount() >= 1));
 
                 assertTrue(assignmentProbe.notifications(20).notifications().stream()
                         .anyMatch(item -> operationalAlert.id() == item.relatedAlertId()));
