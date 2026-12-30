@@ -185,7 +185,7 @@ public class DataModelDraftService {
                 return new ModelSchemaDrift(modelId, table,
                         differences.isEmpty() ? "IN_SYNC" : "DRIFTED", true, differences,
                         List.of("比对范围为当前 PostgreSQL schema 中的列名、类型、STRING 长度、NULL 约束、单列 UNIQUE 约束、DECIMAL 精度/小数位数及单列主键归属。",
-                                "复合唯一约束、复合主键、普通索引、外键及数据内容不在本次只读检查范围内。",
+                                "发布快照已保存声明式索引定义，但普通/复合索引的物理存在性尚未纳入漂移比对；外键及数据内容也不在检查范围内。",
                                 "IN_SYNC 仅代表上述已覆盖维度一致；本接口不会执行 DDL，也不会自动修复结构漂移。"));
             } catch (java.io.IOException | IllegalArgumentException invalidSnapshot) {
                 throw new IllegalStateException("已发布模型字段快照无法读取，已阻止物理结构比对",
@@ -833,7 +833,7 @@ public class DataModelDraftService {
             throw new DataModelVersionConflictException();
         }
         ModelDetail detail = findDetail(modelId);
-        String sql = renderCreateTableSql(detail.model(), detail.fields());
+        String sql = renderCreateTableSql(detail.model(), detail.fields(), detail.indexes());
         String tableName = physicalTableName(detail.model().modelCode());
         String digest = sha256(sql);
         Integer previousRelease = jdbc.queryForObject(
@@ -853,6 +853,13 @@ public class DataModelDraftService {
                             'sortOrder', sort_order
                         ) ORDER BY sort_order, id)
                         FROM duno_data_model_field WHERE model_id = ?
+                    ), '[]'::jsonb),
+                    'indexes', COALESCE((
+                        SELECT jsonb_agg(jsonb_build_object(
+                            'indexCode', index_code, 'fieldCodes', field_codes,
+                            'uniqueValue', unique_value, 'sortOrder', sort_order
+                        ) ORDER BY sort_order, id)
+                        FROM duno_data_model_index WHERE model_id = ?
                     ), '[]'::jsonb)
                 ), ?)
                 RETURNING release_number, source_model_version, table_name, sql_sha256,
@@ -865,7 +872,7 @@ public class DataModelDraftService {
                         rs.getString("snapshot"))),
                 modelId, releaseNumber, currentVersion, tableName, digest,
                 detail.model().modelCode(), detail.model().modelName(), detail.model().description(),
-                tableName, sql, modelId, actor);
+                tableName, sql, modelId, modelId, actor);
         int changed = jdbc.update("""
                 UPDATE duno_data_model
                    SET published_version = ?, version = version + 1,
