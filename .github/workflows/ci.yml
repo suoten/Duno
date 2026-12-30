@@ -658,6 +658,72 @@ jobs:
           END $model_index$;
           SQL
 
+      - name: Verify PostgreSQL physical model index catalog inspection
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE SCHEMA ci_model_index_drift;
+          SET search_path = ci_model_index_drift;
+          CREATE TABLE model_probe (
+              tenant_id BIGINT NOT NULL,
+              code TEXT NOT NULL,
+              email TEXT NOT NULL,
+              payload TEXT
+          );
+          CREATE INDEX duno_ix_ci_composite ON model_probe (tenant_id, code);
+          CREATE UNIQUE INDEX duno_ix_ci_unique ON model_probe (email);
+          CREATE INDEX duno_ix_ci_partial ON model_probe (code) WHERE payload IS NOT NULL;
+          CREATE INDEX duno_ix_ci_include ON model_probe (tenant_id) INCLUDE (payload);
+          CREATE INDEX duno_ix_ci_expression ON model_probe ((lower(email)));
+          DO $physical_indexes$
+          DECLARE
+              composite_columns TEXT;
+              unique_value BOOLEAN;
+              partial_value BOOLEAN;
+              include_value BOOLEAN;
+              expression_value BOOLEAN;
+          BEGIN
+              SELECT string_agg(att.attname, ',' ORDER BY key_column.ordinality),
+                     ix.indisunique, ix.indpred IS NOT NULL,
+                     ix.indnatts <> ix.indnkeyatts, ix.indexprs IS NOT NULL
+                INTO composite_columns, unique_value, partial_value, include_value, expression_value
+                FROM pg_index ix
+                JOIN pg_class tbl ON tbl.oid = ix.indrelid
+                JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+                JOIN pg_class idx ON idx.oid = ix.indexrelid
+                LEFT JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY
+                     AS key_column(attnum, ordinality) ON TRUE
+                LEFT JOIN pg_attribute att
+                     ON att.attrelid = tbl.oid AND att.attnum = key_column.attnum
+               WHERE ns.nspname = current_schema() AND tbl.relname = 'model_probe'
+                 AND idx.relname = 'duno_ix_ci_composite'
+               GROUP BY ix.indisunique, ix.indpred, ix.indnatts, ix.indnkeyatts, ix.indexprs;
+              IF composite_columns <> 'tenant_id,code' OR unique_value
+                 OR partial_value OR include_value OR expression_value THEN
+                  RAISE EXCEPTION 'Composite index catalog inspection did not preserve ordered key columns';
+              END IF;
+              SELECT ix.indisunique INTO unique_value
+                FROM pg_index ix JOIN pg_class idx ON idx.oid = ix.indexrelid
+               WHERE idx.relname = 'duno_ix_ci_unique';
+              IF NOT unique_value THEN RAISE EXCEPTION 'Unique index flag was not detected'; END IF;
+              SELECT ix.indpred IS NOT NULL INTO partial_value
+                FROM pg_index ix JOIN pg_class idx ON idx.oid = ix.indexrelid
+               WHERE idx.relname = 'duno_ix_ci_partial';
+              IF NOT partial_value THEN RAISE EXCEPTION 'Partial index predicate was not detected'; END IF;
+              SELECT ix.indnatts <> ix.indnkeyatts INTO include_value
+                FROM pg_index ix JOIN pg_class idx ON idx.oid = ix.indexrelid
+               WHERE idx.relname = 'duno_ix_ci_include';
+              IF NOT include_value THEN RAISE EXCEPTION 'INCLUDE columns were not detected'; END IF;
+              SELECT ix.indexprs IS NOT NULL INTO expression_value
+                FROM pg_index ix JOIN pg_class idx ON idx.oid = ix.indexrelid
+               WHERE idx.relname = 'duno_ix_ci_expression';
+              IF NOT expression_value THEN RAISE EXCEPTION 'Expression index was not detected'; END IF;
+          END $physical_indexes$;
+          DROP SCHEMA ci_model_index_drift CASCADE;
+          SQL
+
       - name: Verify immutable developer model release schema
         env:
           PGPASSWORD: duno_ci_only
