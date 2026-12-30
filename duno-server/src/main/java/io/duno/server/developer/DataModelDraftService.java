@@ -735,7 +735,7 @@ public class DataModelDraftService {
         findSummary(modelId);
         return jdbc.query("""
                 SELECT a.id, a.migration_record_id, r.model_id, a.plan_sha256,
-                       r.plan_sha256 AS record_plan_sha256,
+                       r.plan_sha256 AS record_plan_sha256, r.recorded_by,
                        a.decision, a.decided_by, a.decided_at, a.expires_at,
                        a.decision_note, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release,
@@ -750,6 +750,7 @@ public class DataModelDraftService {
                     String snapshot = rs.getString("plan_snapshot");
                     java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
                     boolean valid = digest.equals(rs.getString("record_plan_sha256"))
+                            && isMigrationApprovalIndependent(rs.getLong("decided_by"), rs.getLong("recorded_by"))
                             && isMigrationApprovalUsable(
                                     rs.getString("decision"), snapshot, digest,
                                     expiry == null ? null : expiry.toInstant(),
@@ -812,7 +813,10 @@ public class DataModelDraftService {
                     int publishedVersion = rs.getInt("published_version");
                     int fromRelease = rs.getInt("from_release");
                     boolean integrity = verifyMigrationPlanSnapshot(snapshot, digest);
-                    boolean approvalValid = digest.equals(rs.getString("approval_hash"))
+                    boolean approvalIndependent = isMigrationApprovalIndependent(
+                            (Long) rs.getObject("approval_decided_by"), rs.getLong("recorded_by"));
+                    boolean approvalValid = approvalIndependent
+                            && digest.equals(rs.getString("approval_hash"))
                             && isMigrationApprovalUsable(decision, snapshot, digest, expiresAt,
                                     status, version, targetVersion, publishedVersion, fromRelease, Instant.now());
                     boolean draftCurrent = "DRAFT".equals(status)
@@ -990,8 +994,9 @@ public class DataModelDraftService {
         if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
         return jdbc.query("""
                 SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
-                       r.target_draft_version, r.from_release,
+                       r.target_draft_version, r.from_release, r.recorded_by,
                        a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       a.decided_by AS approval_decided_by,
                        m.status AS model_status, m.version AS model_version,
                        m.published_version
                   FROM duno_data_model_migration_record r
@@ -1016,13 +1021,17 @@ public class DataModelDraftService {
                     int fromRelease = rs.getInt("from_release");
                     boolean draftCurrent = "DRAFT".equals(status)
                             && version == targetVersion && publishedVersion == fromRelease;
-                    boolean approvalValid = isMigrationApprovalUsable(
-                            decision, rs.getString("plan_snapshot"),
-                            digest, expiresAt, status, version, targetVersion,
-                            publishedVersion, fromRelease, now)
+                    boolean approvalIndependent = isMigrationApprovalIndependent(
+                            (Long) rs.getObject("approval_decided_by"), rs.getLong("recorded_by"));
+                    boolean approvalValid = approvalIndependent
+                            && isMigrationApprovalUsable(
+                                    decision, rs.getString("plan_snapshot"),
+                                    digest, expiresAt, status, version, targetVersion,
+                                    publishedVersion, fromRelease, now)
                             && digest.equals(approvalHash);
                     List<String> blockers = new ArrayList<>();
                     if (!integrity) blockers.add("迁移计划快照摘要校验失败");
+                    if (!approvalIndependent) blockers.add("审批人与迁移计划创建者必须是不同用户");
                     if (!"APPROVED".equals(decision)) {
                         blockers.add("迁移计划尚未获得批准" + ("REJECTED".equals(decision) ? "（已拒绝）" : ""));
                     } else if (!approvalValid) {
