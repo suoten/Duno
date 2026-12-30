@@ -346,7 +346,7 @@ public class PostgresRestoreValidationService {
         evidence.put("baselineRowCount", baselineRows);
         evidence.put("restoredRowCount", restoredRows);
         evidence.put("rowCountMatches", rowCountMatches);
-        if (formatVersion == 2) {
+        if (formatVersion >= 2) {
             if (baselineSha256 != null) evidence.put("baselineSha256", baselineSha256);
             else evidence.putNull("baselineSha256");
             evidence.put("restoredSha256", restoredSha256);
