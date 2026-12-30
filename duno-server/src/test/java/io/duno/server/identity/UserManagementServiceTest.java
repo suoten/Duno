@@ -15,7 +15,8 @@ class UserManagementServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
-    private final UserManagementService service = new UserManagementService(jdbc, authorization, encoder);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final UserManagementService service = new UserManagementService(jdbc, authorization, encoder, dataScopes);
 
     @AfterEach
     void clearContext() { SecurityContextHolder.clearContext(); }
