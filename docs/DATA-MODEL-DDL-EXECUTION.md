@@ -11,6 +11,7 @@
 - V23 的迁移任务表将 `execution_enabled` 默认设为 FALSE，并以 CHECK constraint 强制其始终为 FALSE。
 - V24 的数据库触发器拒绝任何 `execution_enabled` 开启，并只允许 `PREPARED -> CANCELLED` 状态变化。
 - V25 的任务事件触发器只接受 `TASK_PREPARED` 和 `TASK_CANCELLED`，事件表不可更新/删除。
+- 重复准备请求复用既有任务前，服务端会重新锁定任务、迁移记录、审批和模型，并复核快照摘要、审批有效期、三方职责分离、草稿/发布版本及任务状态；不能仅凭任务记录存在就直接返回。
 - 服务端 `inspectMigrationTask` 目前始终返回 `executionEnabled=false`，并将“平台尚未开放真实 DDL 执行”列为阻断项。
 - 当前模型发布（`POST /api/v1/developer/models/{id}/releases`）只记录元数据快照，不创建物理表。不能把发布成功理解为数据库表已创建。
 
