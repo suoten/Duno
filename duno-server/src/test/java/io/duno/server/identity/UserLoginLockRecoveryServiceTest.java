@@ -17,7 +17,8 @@ import static org.mockito.Mockito.*;
 class UserLoginLockRecoveryServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final UserLoginLockRecoveryService service = new UserLoginLockRecoveryService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final UserLoginLockRecoveryService service = new UserLoginLockRecoveryService(jdbc, authorization, dataScopes);
 
     @AfterEach
     void clearContext() { SecurityContextHolder.clearContext(); }
