@@ -63,6 +63,31 @@ class BackupOperationalAlertServiceTest {
     }
 
     @Test
+    void metricsRequireReadPermissionAndExposeRollingThirtyDayMeasures() {
+        when(jdbc.queryForObject(contains("average_acknowledgement_ms"), any(RowMapper.class)))
+                .thenReturn(new BackupOperationalAlertService.AlertMetrics(3, 2, 1, 12, 4500.0, 18000.0));
+
+        var metrics = service.metrics();
+
+        assertEquals(3, metrics.openCount());
+        assertEquals(2, metrics.acknowledgedCount());
+        assertEquals(1, metrics.criticalCount());
+        assertEquals(12, metrics.eventsLast30Days());
+        assertEquals(4500.0, metrics.averageAcknowledgementMs());
+        assertEquals(18000.0, metrics.averageResolutionMs());
+        verify(jdbc).queryForObject(contains("INTERVAL '30 days'"), any(RowMapper.class));
+    }
+
+    @Test
+    void metricsRequireReadPermissionBeforeDatabaseAccess() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+
+        assertThrows(IdentityAccessDeniedException.class, service::metrics);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void acknowledgeRecordsAuthenticatedActorAndReason() {
         authenticate();
         when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator")))

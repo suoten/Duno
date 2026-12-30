@@ -1486,7 +1486,20 @@ type RestoreVerificationCheck = { name: string; status: string; detail?: string;
 type RestoreReport = { artifact: { id: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<Omit<RestoreExecution, 'executionId' | 'backupArtifactId' | 'startedBy'> & { id: number; startedBy: number; verificationChecks: RestoreVerificationCheck[]; failureDiagnosis: { category: string; recommendedAction: string } | null }>; evidenceInterpretation: string }
 type OperationalAlert = { id: number; eventType: string; severity: string; status: string; summary: string; firstSeenAt: string; lastSeenAt: string; acknowledgedAt: string | null; acknowledgedBy: number | null; acknowledgementNote: string | null; resolvedAt: string | null; resolvedBy: number | null; resolutionReason: string | null; occurrenceCount: number }
 type OperationalAlertAction = { id: number; alertId: number; actorUserId: number; action: string; note: string; createdAt: string }
+type OperationalAlertMetrics = { openCount: number; acknowledgedCount: number; criticalCount: number; eventsLast30Days: number; averageAcknowledgementMs: number | null; averageResolutionMs: number | null }
 const operationalAlerts = ref<OperationalAlert[]>([])
+const operationalAlertMetrics = ref<OperationalAlertMetrics | null>(null)
+const operationalAlertStatusFilter = ref('ACTIVE')
+const operationalAlertSeverityFilter = ref('ALL')
+const operationalAlertSearch = ref('')
+const filteredOperationalAlerts = computed(() => operationalAlerts.value.filter((item) => {
+  const statusMatches = operationalAlertStatusFilter.value === 'ALL'
+    || (operationalAlertStatusFilter.value === 'ACTIVE' ? item.status !== 'RESOLVED' : item.status === operationalAlertStatusFilter.value)
+  const severityMatches = operationalAlertSeverityFilter.value === 'ALL' || item.severity === operationalAlertSeverityFilter.value
+  const query = operationalAlertSearch.value.trim().toLocaleLowerCase()
+  const textMatches = !query || [item.eventType, item.summary].some((value) => value.toLocaleLowerCase().includes(query))
+  return statusMatches && severityMatches && textMatches
+}))
 const operationalAlertActions = ref<OperationalAlertAction[]>([])
 const operationalAlertLoading = ref(false)
 const operationalAlertBusyId = ref<number | null>(null)
@@ -1554,6 +1567,17 @@ async function loadOperationalAlerts() {
     const body = await response.json() as ApiEnvelope<OperationalAlert[]>
     if (!response.ok || !body.success) throw new Error(body.message || '运维告警读取失败。')
     operationalAlerts.value = body.data
+    try {
+      const metricsResponse = await fetch('/api/v1/developer/backup-artifacts/operational-alerts/metrics', {
+        credentials: 'same-origin', headers: { Accept: 'application/json' },
+      })
+      const metricsBody = await metricsResponse.json() as ApiEnvelope<OperationalAlertMetrics>
+      if (!metricsResponse.ok || !metricsBody.success) throw new Error(metricsBody.message || '告警统计读取失败。')
+      operationalAlertMetrics.value = metricsBody.data
+    } catch (metricsCause) {
+      operationalAlertMetrics.value = null
+      operationalAlertError.value = metricsCause instanceof Error ? metricsCause.message : '告警统计读取失败。'
+    }
   } catch (cause) {
     operationalAlertError.value = cause instanceof Error ? cause.message : '运维告警暂时不可用。'
   } finally {
@@ -1608,6 +1632,12 @@ function operationalAlertStatusLabel(value: string) {
 }
 function operationalAlertSeverityLabel(value: string) {
   return ({ INFO: '提示', WARNING: '警告', CRITICAL: '严重' } as Record<string, string>)[value] ?? value
+}
+function operationalAlertDuration(value: number | null) {
+  if (value === null || !Number.isFinite(value)) return '暂无数据'
+  if (value < 1000) return Math.round(value) + ' 毫秒'
+  if (value < 60000) return (value / 1000).toFixed(1) + ' 秒'
+  return (value / 60000).toFixed(1) + ' 分钟'
 }
 async function loadBackupWorkspace() {
   backupLoading.value = true
@@ -2304,8 +2334,28 @@ watch(securityTab, (tab) => {
             </div>
             <div v-if="operationalAlertError" class="feedback error-feedback" role="alert"><p>{{ operationalAlertError }}</p></div>
             <div v-if="operationalAlertMessage" class="action-success" role="status">{{ operationalAlertMessage }}</div>
+            <div v-if="operationalAlertMetrics" class="alert-metrics-grid">
+              <div class="alert-metric"><small>待处理</small><strong>{{ operationalAlertMetrics.openCount }}</strong></div>
+              <div class="alert-metric"><small>已接手</small><strong>{{ operationalAlertMetrics.acknowledgedCount }}</strong></div>
+              <div class="alert-metric"><small>严重未关闭</small><strong>{{ operationalAlertMetrics.criticalCount }}</strong></div>
+              <div class="alert-metric"><small>近 30 天告警</small><strong>{{ operationalAlertMetrics.eventsLast30Days }}</strong></div>
+              <div class="alert-metric"><small>平均确认耗时</small><strong>{{ operationalAlertDuration(operationalAlertMetrics.averageAcknowledgementMs) }}</strong></div>
+              <div class="alert-metric"><small>平均解决耗时</small><strong>{{ operationalAlertDuration(operationalAlertMetrics.averageResolutionMs) }}</strong></div>
+            </div>
+            <div class="alert-filter-bar">
+              <input v-model="operationalAlertSearch" type="search" placeholder="搜索事件类型或告警说明" aria-label="搜索告警">
+              <select v-model="operationalAlertStatusFilter" aria-label="按告警状态筛选">
+                <option value="ACTIVE">仅未关闭</option><option value="OPEN">待处理</option>
+                <option value="ACKNOWLEDGED">已接手</option><option value="RESOLVED">已关闭</option><option value="ALL">全部状态</option>
+              </select>
+              <select v-model="operationalAlertSeverityFilter" aria-label="按严重等级筛选">
+                <option value="ALL">全部等级</option><option value="CRITICAL">严重</option>
+                <option value="WARNING">警告</option><option value="INFO">提示</option>
+              </select>
+              <span>{{ filteredOperationalAlerts.length }} / {{ operationalAlerts.length }} 条</span>
+            </div>
             <div class="alert-list">
-              <article v-for="alert in operationalAlerts" :key="alert.id" class="alert-row">
+              <article v-for="alert in filteredOperationalAlerts" :key="alert.id" class="alert-row">
                 <div class="alert-main">
                   <div class="alert-title-line">
                     <strong>{{ alert.eventType }}</strong>
@@ -2331,7 +2381,7 @@ watch(securityTab, (tab) => {
                   <small v-if="!operationalAlertActions.length">暂无人工处置记录；自动巡检恢复不会伪装成人工操作。</small>
                 </div>
               </article>
-              <div v-if="!operationalAlertLoading && !operationalAlerts.length" class="empty-state">当前没有运维告警记录。</div>
+              <div v-if="!operationalAlertLoading && !filteredOperationalAlerts.length" class="empty-state">{{ operationalAlerts.length ? '没有符合当前筛选条件的告警。' : '当前没有运维告警记录。' }}</div>
             </div>
           </section>
           <section class="permission-panel">

@@ -116,6 +116,28 @@ public class BackupOperationalAlertService {
     }
 
     @Transactional(readOnly = true)
+    public AlertMetrics metrics() {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        return jdbc.queryForObject("""
+            SELECT COUNT(*) FILTER (WHERE status = 'OPEN') AS open_count,
+                   COUNT(*) FILTER (WHERE status = 'ACKNOWLEDGED') AS acknowledged_count,
+                   COUNT(*) FILTER (WHERE severity = 'CRITICAL' AND status <> 'RESOLVED') AS critical_count,
+                   COUNT(*) FILTER (WHERE first_seen_at >= CURRENT_TIMESTAMP - INTERVAL '30 days') AS events_30d,
+                   AVG(EXTRACT(EPOCH FROM (acknowledged_at - first_seen_at)) * 1000)
+                       FILTER (WHERE acknowledged_at IS NOT NULL
+                           AND first_seen_at >= CURRENT_TIMESTAMP - INTERVAL '30 days') AS average_acknowledgement_ms,
+                   AVG(EXTRACT(EPOCH FROM (resolved_at - first_seen_at)) * 1000)
+                       FILTER (WHERE resolved_at IS NOT NULL
+                           AND first_seen_at >= CURRENT_TIMESTAMP - INTERVAL '30 days') AS average_resolution_ms
+              FROM duno_backup_operational_alert
+            """, (rs, row) -> new AlertMetrics(
+                rs.getLong("open_count"), rs.getLong("acknowledged_count"),
+                rs.getLong("critical_count"), rs.getLong("events_30d"),
+                nullableDouble(rs, "average_acknowledgement_ms"),
+                nullableDouble(rs, "average_resolution_ms")));
+    }
+
+    @Transactional(readOnly = true)
     public List<AlertAction> actions(long alertId, int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (alertId < 1) throw new IllegalArgumentException("告警 ID 无效");
@@ -185,6 +207,11 @@ public class BackupOperationalAlertService {
         return rs.wasNull() ? null : value;
     }
 
+    private static Double nullableDouble(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+        Object value = rs.getObject(column);
+        return value == null ? null : ((Number) value).doubleValue();
+    }
+
     private static String normalizeNote(String value, String field) {
         String note = value == null ? "" : value.trim();
         if (note.isEmpty() || note.length() > 500) {
@@ -209,4 +236,7 @@ public class BackupOperationalAlertService {
 
     public record AlertAction(long id, long alertId, long actorUserId, String action,
             String note, Instant createdAt) { }
+
+    public record AlertMetrics(long openCount, long acknowledgedCount, long criticalCount,
+            long eventsLast30Days, Double averageAcknowledgementMs, Double averageResolutionMs) { }
 }

@@ -269,7 +269,22 @@ against the alert row and are recorded in the append-only
 `duno_backup_operational_alert_action` history. Read an alert's action history at
 `GET /api/v1/developer/backup-artifacts/operational-alerts/{alertId}/actions?limit=50`.
 The alert response includes acknowledgement and resolution actor IDs, timestamps,
-and notes. Automatic healthy-state resolution still works for both `OPEN` and
+and notes.
+
+The alert center also exposes rolling operational metrics at
+`GET /api/v1/developer/backup-artifacts/operational-alerts/metrics`.
+It reports current OPEN and ACKNOWLEDGED counts, unresolved CRITICAL count,
+events first observed during the last 30 days, and average acknowledgement and
+resolution durations for events first observed in that same 30-day window.
+Durations are measured from first observation to the corresponding action;
+missing samples are returned as null rather than zero. The endpoint requires
+developer model-read permission.
+
+The web alert center displays these measures and supports client-side filtering
+by active/open/acknowledged/resolved state, severity, and event type or summary.
+Filtering does not change server-side records or the 100-event history retrieval
+limit; use the API's bounded history query for a larger operational workflow.
+ Automatic healthy-state resolution still works for both `OPEN` and
 `ACKNOWLEDGED` alerts; it records a safe system resolution reason without pretending
 a human operator closed the incident.
 

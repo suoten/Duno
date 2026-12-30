@@ -114,6 +114,12 @@ public class BackupArtifactController {
         return ApiResponse.ok(operationalAlerts.history(limit), traceId(request));
     }
 
+    @GetMapping("/operational-alerts/metrics")
+    public ApiResponse<BackupOperationalAlertService.AlertMetrics> operationalAlertMetrics(
+            HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlerts.metrics(), traceId(request));
+    }
+
     @PostMapping("/operational-alerts/{alertId}/acknowledge")
     public ApiResponse<BackupOperationalAlertService.Alert> acknowledgeOperationalAlert(
             @PathVariable long alertId, @Valid @RequestBody AlertActionRequest body,
