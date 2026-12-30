@@ -131,6 +131,18 @@ public class DataModelDraftService {
                                AND k2.table_schema = tc.table_schema
                                AND k2.table_name = tc.table_name) = 1
                     """, (rs2, rowNum) -> rs2.getString("column_name"), table));
+            java.util.Set<String> primaryKeyColumns = new java.util.HashSet<>(jdbc.query("""
+                    SELECT kcu.column_name
+                      FROM information_schema.table_constraints tc
+                      JOIN information_schema.key_column_usage kcu
+                        ON kcu.constraint_catalog = tc.constraint_catalog
+                       AND kcu.constraint_schema = tc.constraint_schema
+                       AND kcu.constraint_name = tc.constraint_name
+                       AND kcu.table_schema = tc.table_schema
+                       AND kcu.table_name = tc.table_name
+                     WHERE tc.constraint_type = 'PRIMARY KEY'
+                       AND tc.table_schema = current_schema() AND tc.table_name = ?
+                    """, (rs2, rowNum) -> rs2.getString("column_name"), table));
             List<ActualColumn> actual = jdbc.query("""
                     SELECT column_name, data_type, udt_name, is_nullable,
                            character_maximum_length, numeric_precision, numeric_scale
@@ -143,7 +155,8 @@ public class DataModelDraftService {
                     (Integer) rs2.getObject("character_maximum_length"),
                     (Integer) rs2.getObject("numeric_precision"),
                     (Integer) rs2.getObject("numeric_scale"),
-                    uniqueColumns.contains(rs2.getString("column_name"))), table);
+                    uniqueColumns.contains(rs2.getString("column_name")),
+                    primaryKeyColumns.contains(rs2.getString("column_name"))), table);
             try {
                 var root = JSON.readTree(snapshot);
                 List<FieldDefinition> fields = JSON.convertValue(root.path("fields"),
@@ -170,8 +183,8 @@ public class DataModelDraftService {
         java.util.Map<String, ActualColumn> actual = new java.util.LinkedHashMap<>();
         for (ActualColumn column : actualColumns) actual.put(column.name(), column);
         java.util.Map<String, ExpectedColumn> expected = new java.util.LinkedHashMap<>();
-        expected.put("id", new ExpectedColumn("bigint", null, false, null, null, false));
-        expected.put("created_at", new ExpectedColumn("timestamp with time zone", null, false, null, null, false));
+        expected.put("id", new ExpectedColumn("bigint", null, false, null, null, false, true));
+        expected.put("created_at", new ExpectedColumn("timestamp with time zone", null, false, null, null, false, false));
         expected.put("updated_at", new ExpectedColumn("timestamp with time zone", null, false, null, null, false));
         for (FieldDefinition field : expectedFields) {
             expected.put(field.fieldCode(), new ExpectedColumn(expectedSqlType(field),
@@ -180,7 +193,7 @@ public class DataModelDraftService {
                     !field.required(),
                     "DECIMAL".equals(field.fieldType()) ? 18 : null,
                     "DECIMAL".equals(field.fieldType()) ? 4 : null,
-                    field.uniqueValue()));
+                    field.uniqueValue(), false));
         }
         List<SchemaColumnDrift> differences = new ArrayList<>();
         for (var entry : expected.entrySet()) {
@@ -191,7 +204,7 @@ public class DataModelDraftService {
                 differences.add(new SchemaColumnDrift(name, "MISSING", contract.type(), null,
                         contract.nullable(), null, contract.length(), null,
                         contract.unique(), null, contract.precision(), null,
-                        contract.scale(), null));
+                        contract.scale(), null, contract.primaryKey(), null));
                 continue;
             }
             String actualType = found.dataType();
@@ -200,22 +213,25 @@ public class DataModelDraftService {
                     || contract.length().equals(found.length());
             boolean nullableMatches = contract.nullable() == found.nullable();
             boolean uniqueMatches = contract.unique() == found.unique();
+            boolean primaryKeyMatches = contract.primaryKey() == found.primaryKey();
             boolean precisionMatches = contract.precision() == null
                     || contract.precision().equals(found.precision());
             boolean scaleMatches = contract.scale() == null
                     || contract.scale().equals(found.scale());
             if (!typeMatches || !lengthMatches || !nullableMatches || !uniqueMatches
-                    || !precisionMatches || !scaleMatches) {
+                    || !precisionMatches || !scaleMatches || !primaryKeyMatches) {
                 differences.add(new SchemaColumnDrift(name, "MISMATCH", contract.type(),
                         actualType, contract.nullable(), found.nullable(),
                         contract.length(), found.length(), contract.unique(), found.unique(),
-                        contract.precision(), found.precision(), contract.scale(), found.scale()));
+                        contract.precision(), found.precision(), contract.scale(), found.scale(),
+                        contract.primaryKey(), found.primaryKey()));
             }
         }
         for (ActualColumn unexpected : actual.values()) {
             differences.add(new SchemaColumnDrift(unexpected.name(), "UNEXPECTED", null,
                     unexpected.dataType(), null, unexpected.nullable(), null, unexpected.length(),
-                    null, unexpected.unique(), null, unexpected.precision(), null, unexpected.scale()));
+                    null, unexpected.unique(), null, unexpected.precision(), null, unexpected.scale(),
+                    null, unexpected.primaryKey()));
         }
         return List.copyOf(differences);
     }
@@ -1166,12 +1182,14 @@ public class DataModelDraftService {
                                     Integer actualLength, Boolean expectedUnique,
                                     Boolean actualUnique, Integer expectedPrecision,
                                     Integer actualPrecision, Integer expectedScale,
-                                    Integer actualScale) { }
+                                    Integer actualScale, Boolean expectedPrimaryKey,
+                                    Boolean actualPrimaryKey) { }
     record ActualColumn(String name, String dataType, String udtName,
                         boolean nullable, Integer length, Integer precision,
-                        Integer scale, boolean unique) { }
+                        Integer scale, boolean unique, boolean primaryKey) { }
     private record ExpectedColumn(String type, Integer length, boolean nullable,
-                                  Integer precision, Integer scale, boolean unique) { }
+                                  Integer precision, Integer scale, boolean unique,
+                                  boolean primaryKey) { }
     public record ModelDetail(ModelSummary model, List<FieldDefinition> fields) { }
     public record ModelSqlPreview(String tableName, String sql, List<String> notes) { }
     public record ModelRelease(int releaseNumber, int sourceModelVersion, String tableName,
