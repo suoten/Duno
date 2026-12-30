@@ -101,7 +101,7 @@ class BackupOperationalAlertServiceTest {
 
         assertEquals("ACKNOWLEDGED", saved.status());
         verify(jdbc).update(contains("INSERT INTO duno_backup_operational_alert_action"),
-                eq(1L), eq(42L), eq("ACKNOWLEDGED"), eq("正在排查"));
+                eq(1L), eq(42L), eq("ACKNOWLEDGED"), eq("正在排查"), isNull());
     }
 
     @Test
@@ -118,7 +118,7 @@ class BackupOperationalAlertServiceTest {
 
         assertEquals("RESOLVED", saved.status());
         verify(jdbc).update(contains("INSERT INTO duno_backup_operational_alert_action"),
-                eq(1L), eq(42L), eq("RESOLVED"), eq("已完成修复并验证"));
+                eq(1L), eq(42L), eq("RESOLVED"), eq("已完成修复并验证"), isNull());
     }
 
     @Test
@@ -127,7 +127,7 @@ class BackupOperationalAlertServiceTest {
         when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator")))
                 .thenReturn(42L);
         when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq(1L)))
-                .thenReturn(alert(1, "OPEN", 2), alert(1, "ACKNOWLEDGED", 2));
+                .thenReturn(alert(1, "OPEN", 2), alertAssigned(1, "ACKNOWLEDGED", 84L));
         when(jdbc.queryForObject(contains("SELECT id FROM duno_user WHERE id = ?"), eq(Long.class), eq(84L)))
                 .thenReturn(84L);
         when(jdbc.queryForObject(contains("SELECT id FROM duno_user WHERE id = ?"), eq(Long.class), eq(85L)))
