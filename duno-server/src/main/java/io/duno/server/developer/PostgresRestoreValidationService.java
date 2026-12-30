@@ -356,7 +356,7 @@ public class PostgresRestoreValidationService {
             evidence.put("restoredSha256", restoredSha256);
             evidence.putNull("sha256Matches");
         }
-        evidence.put("detail", formatVersion == 2
+        evidence.put("detail", formatVersion >= 2
                 ? "逐表比较同一导出快照基线与恢复后的规范化 SHA-256"
                 : "旧版基线仅支持行数比较，内容摘要不可用");
         try { return JSON.writeValueAsString(evidence); }
