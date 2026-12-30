@@ -626,11 +626,14 @@ class DataModelDraftServiceTest {
         var plan = DataModelDraftService.buildMigrationPlan(model, 3, fields, fields,
                 List.of(), List.of(), previous, current);
 
-        assertEquals(2, plan.relationChanges().size());
+        assertEquals(3, plan.relationChanges().size());
         assertTrue(plan.relationChanges().stream().anyMatch(change ->
                 change.operation().equals("MODIFY") && change.relationCode().equals("account_ref")));
         assertTrue(plan.relationChanges().stream().anyMatch(change ->
                 change.operation().equals("ADD") && change.relationCode().equals("owner_ref")));
+        assertTrue(plan.relationChanges().stream().anyMatch(change ->
+                change.operation().equals("REMOVE") && change.relationCode().equals("obsolete_ref")
+                        && change.risk().equals("DESTRUCTIVE")));
         assertTrue(plan.manualReviewRequired());
         assertTrue(plan.safeSqlSuggestions().isEmpty());
     }
