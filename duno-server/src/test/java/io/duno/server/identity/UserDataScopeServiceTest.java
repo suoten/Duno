@@ -32,8 +32,8 @@ class UserDataScopeServiceTest {
                 .thenReturn(7L);
         when(jdbc.queryForObject(contains("SELECT department_id"), eq(Long.class), eq(7L)))
                 .thenReturn(20L);
-        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(7L)))
-                .thenReturn(false, true, true);
+        when(jdbc.queryForMap(anyString(), eq(7L))).thenReturn(java.util.Map.of(
+                "can_all", false, "can_department", true, "can_department_tree", true));
 
         UserDataScopeService.UserScope scope = service.currentUserScope();
 
@@ -42,7 +42,7 @@ class UserDataScopeServiceTest {
         assertFalse(scope.all());
         assertTrue(scope.department());
         assertTrue(scope.departmentTree());
-        verify(jdbc, times(3)).queryForObject(anyString(), eq(Boolean.class), eq(7L));
+        verify(jdbc).queryForMap(anyString(), eq(7L));
     }
 
     @Test
