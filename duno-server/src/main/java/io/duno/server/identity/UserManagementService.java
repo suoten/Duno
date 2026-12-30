@@ -26,12 +26,14 @@ public class UserManagementService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
     private final PasswordEncoder passwordEncoder;
+    private final UserDataScopeService dataScopes;
 
     public UserManagementService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
-                                 PasswordEncoder passwordEncoder) {
+                                 PasswordEncoder passwordEncoder, UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
         this.passwordEncoder = passwordEncoder;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional
@@ -41,6 +43,7 @@ public class UserManagementService {
         validate(displayName, 128, "姓名");
         if (departmentId != null && departmentId < 1) throw new IllegalArgumentException("部门ID必须大于0");
         long actorId = actorId();
+        dataScopes.requireDepartmentWithinCurrentScope(departmentId);
         if (departmentId != null) {
             Integer active = jdbc.queryForObject(
                     "SELECT COUNT(*) FROM duno_department WHERE id = ? AND status = 'ACTIVE'",
@@ -78,6 +81,7 @@ public class UserManagementService {
         authorization.requireCurrentUserPermission(PermissionCodes.Identity.USER_MANAGE);
         if (userId < 1) throw new IllegalArgumentException("用户ID必须大于0");
         long actorId = actorId();
+        dataScopes.requireUserWithinCurrentScope(userId);
         SetupAccount account;
         try {
             account = jdbc.queryForObject("""
@@ -150,6 +154,7 @@ public class UserManagementService {
         if (userId < 1) throw new IllegalArgumentException("用户ID必须大于0");
         validate(displayName, 128, "姓名");
         long actorId = actorId();
+        dataScopes.requireUserWithinCurrentScope(userId);
         try {
             jdbc.queryForObject("SELECT id FROM duno_user WHERE id = ? FOR UPDATE", Long.class, userId);
         } catch (EmptyResultDataAccessException missing) {
