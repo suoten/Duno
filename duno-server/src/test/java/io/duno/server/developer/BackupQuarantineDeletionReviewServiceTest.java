@@ -78,12 +78,26 @@ class BackupQuarantineDeletionReviewServiceTest {
     }
 
     @Test
-    void pendingQueueAcceptsOnlyKnownEvidenceFilters() {
+    void pendingQueueAcceptsUnclassifiedLegacyEvidenceFilter() {
         assertNull(BackupQuarantineDeletionReviewService.validateAssessmentFilter(null));
         assertEquals("PRESENT_MATCH",
                 BackupQuarantineDeletionReviewService.validateAssessmentFilter(" present_match "));
+        assertEquals("UNCLASSIFIED",
+                BackupQuarantineDeletionReviewService.validateAssessmentFilter("unclassified"));
         assertThrows(IllegalArgumentException.class,
                 () -> BackupQuarantineDeletionReviewService.validateAssessmentFilter("UNKNOWN"));
+    }
+
+    @Test
+    void legacyFailuresWithoutEvidenceCanOnlyBeEscalated() {
+        assertDoesNotThrow(() ->
+                BackupQuarantineDeletionReviewService.validateEvidenceDisposition("ESCALATED", null));
+        assertThrows(IllegalStateException.class, () ->
+                BackupQuarantineDeletionReviewService.validateEvidenceDisposition("RETRY_APPROVED", null));
+        assertThrows(IllegalStateException.class, () ->
+                BackupQuarantineDeletionReviewService.validateEvidenceDisposition("RESTORE_STAGED", null));
+        assertDoesNotThrow(() ->
+                BackupQuarantineDeletionReviewService.validateEvidenceDisposition("RETRY_APPROVED", "PRESENT_MATCH"));
     }
 
     @Test

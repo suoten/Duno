@@ -91,6 +91,15 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             assertEquals(0, status.unclassified());
             assertEquals(Duration.ofHours(2).plusMinutes(5).toMillis(), status.staleAfterMillis());
 
+            // Execute both manual-review queue queries on the migrated PostgreSQL schema.
+            BackupQuarantineDeletionReviewService reviewProbe =
+                    new BackupQuarantineDeletionReviewService(first.getBean(JdbcTemplate.class),
+                            mock(PermissionAuthorizationService.class), storageRoot.toString());
+            assertTrue(reviewProbe.pending(100, null).isEmpty());
+            var reviewQueue = reviewProbe.pendingSummary();
+            assertEquals(0, reviewQueue.totalPending());
+            assertEquals(0, reviewQueue.unclassified());
+
             ExecutorService workers = Executors.newFixedThreadPool(2);
             try {
                 Future<BackupQuarantineDeletionExecutionService.ReconciliationReport> firstRun =

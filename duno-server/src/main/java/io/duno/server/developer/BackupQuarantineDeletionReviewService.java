@@ -71,10 +71,10 @@ public class BackupQuarantineDeletionReviewService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("删除执行记录不存在");
         }
-        if (!"FAILED".equals(target.status()) || !isReviewableError(target.errorCode())
-                || target.assessment() == null) {
-            throw new IllegalStateException("只有已完成文件取证的失败执行记录可以进入人工核查");
+        if (!"FAILED".equals(target.status()) || !isReviewableError(target.errorCode())) {
+            throw new IllegalStateException("只有可核查的失败删除执行记录可以进入人工核查");
         }
+        validateEvidenceDisposition(decision, target.assessment());
         validateIndependentReviewer(actor, target.executedBy(), target.requestedBy(), target.approvedBy());
         if ("RETRY_APPROVED".equals(decision)
                 && !isRetryEligible(target.errorCode(), target.assessment())) {
@@ -162,20 +162,29 @@ public class BackupQuarantineDeletionReviewService {
               FROM duno_backup_quarantine_deletion_execution e
               LEFT JOIN duno_backup_quarantine_deletion_review r
                 ON r.deletion_execution_id = e.id
-             WHERE e.status = 'FAILED' AND e.recovery_assessment IS NOT NULL AND r.id IS NULL
-               AND (? IS NULL OR e.recovery_assessment = ?)
-             ORDER BY e.recovery_checked_at ASC, e.id ASC
+             WHERE e.status = 'FAILED'
+               AND e.error_code IN ('EXECUTION_INTERRUPTED', 'FILESYSTEM_DELETE_FAILED',
+                   'DELETE_VALIDATION_FAILED', 'DIGEST_MISMATCH', 'SIZE_MISMATCH',
+                   'FILE_MISSING_OR_UNSAFE', 'SHA256_UNAVAILABLE')
+               AND r.id IS NULL
+               AND (CAST(? AS VARCHAR) IS NULL
+                    OR (CAST(? AS VARCHAR) = 'UNCLASSIFIED' AND (e.recovery_assessment IS NULL OR e.recovery_assessment NOT IN
+                        ('PRESENT_MATCH', 'PRESENT_MISMATCH', 'STAGED_MATCH', 'STAGED_MISMATCH',
+                         'AMBIGUOUS_COPIES', 'MISSING', 'UNSAFE_PATH', 'UNAVAILABLE')))
+                    OR e.recovery_assessment = ?)
+             ORDER BY e.recovery_checked_at ASC NULLS FIRST, e.id ASC
              LIMIT ?
             """, (rs, row) -> {
                 String errorCode = rs.getString("error_code");
                 String evidence = rs.getString("recovery_assessment");
                 return new PendingReview(rs.getLong("id"), rs.getLong("deletion_request_id"),
                     rs.getLong("quarantine_id"), rs.getLong("backup_artifact_id"), errorCode, evidence,
-                    rs.getTimestamp("recovery_checked_at").toInstant(), rs.getString("verified_sha256"),
+                    rs.getTimestamp("recovery_checked_at") == null ? null
+                            : rs.getTimestamp("recovery_checked_at").toInstant(), rs.getString("verified_sha256"),
                     rs.getLong("verified_size_bytes"), rs.getString("recovery_observed_sha256"),
                     nullableLong(rs, "recovery_observed_size_bytes"), isRetryEligible(errorCode, evidence),
                     recommendedAction(errorCode, evidence));
-            }, filter, filter, limit);
+            }, filter, filter, filter, limit);
     }
 
     @Transactional(readOnly = true)
@@ -190,25 +199,39 @@ public class BackupQuarantineDeletionReviewService {
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'AMBIGUOUS_COPIES') AS ambiguous_copies,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'MISSING') AS missing,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'UNSAFE_PATH') AS unsafe_path,
-                   COUNT(*) FILTER (WHERE e.recovery_assessment = 'UNAVAILABLE') AS unavailable
+                   COUNT(*) FILTER (WHERE e.recovery_assessment = 'UNAVAILABLE') AS unavailable,
+                   COUNT(*) FILTER (WHERE e.recovery_assessment IS NULL OR e.recovery_assessment NOT IN
+                       ('PRESENT_MATCH', 'PRESENT_MISMATCH', 'STAGED_MATCH', 'STAGED_MISMATCH',
+                        'AMBIGUOUS_COPIES', 'MISSING', 'UNSAFE_PATH', 'UNAVAILABLE')) AS unclassified
               FROM duno_backup_quarantine_deletion_execution e
               LEFT JOIN duno_backup_quarantine_deletion_review r
                 ON r.deletion_execution_id = e.id
-             WHERE e.status = 'FAILED' AND e.recovery_assessment IS NOT NULL AND r.id IS NULL
+             WHERE e.status = 'FAILED'
+               AND e.error_code IN ('EXECUTION_INTERRUPTED', 'FILESYSTEM_DELETE_FAILED',
+                   'DELETE_VALIDATION_FAILED', 'DIGEST_MISMATCH', 'SIZE_MISMATCH',
+                   'FILE_MISSING_OR_UNSAFE', 'SHA256_UNAVAILABLE')
+               AND r.id IS NULL
             """, (rs, row) -> new ReviewQueueSummary(rs.getLong("total_pending"),
                 rs.getLong("present_match"), rs.getLong("present_mismatch"),
                 rs.getLong("staged_match"), rs.getLong("staged_mismatch"), rs.getLong("ambiguous_copies"), rs.getLong("missing"),
-                rs.getLong("unsafe_path"), rs.getLong("unavailable")));
+                rs.getLong("unsafe_path"), rs.getLong("unavailable"), rs.getLong("unclassified")));
     }
 
     static String validateAssessmentFilter(String assessment) {
         if (assessment == null || assessment.isBlank()) return null;
         String value = assessment.trim().toUpperCase(Locale.ROOT);
-        if (!List.of("PRESENT_MATCH", "PRESENT_MISMATCH", "STAGED_MATCH", "STAGED_MISMATCH", "AMBIGUOUS_COPIES", "MISSING", "UNSAFE_PATH", "UNAVAILABLE")
+        if (!List.of("PRESENT_MATCH", "PRESENT_MISMATCH", "STAGED_MATCH", "STAGED_MISMATCH",
+                "AMBIGUOUS_COPIES", "MISSING", "UNSAFE_PATH", "UNAVAILABLE", "UNCLASSIFIED")
                 .contains(value)) {
             throw new IllegalArgumentException("不支持的文件恢复证据分类");
         }
         return value;
+    }
+
+    static void validateEvidenceDisposition(String disposition, String assessment) {
+        if (assessment == null && !"ESCALATED".equals(disposition)) {
+            throw new IllegalStateException("历史记录缺少文件取证时仅允许记录 ESCALATED，不允许重试或恢复");
+        }
     }
 
     static boolean isReviewableError(String errorCode) {
@@ -305,5 +328,6 @@ public class BackupQuarantineDeletionReviewService {
             boolean retryEligible, String recommendedAction) { }
 
     public record ReviewQueueSummary(long totalPending, long presentMatch, long presentMismatch,
-            long stagedMatch, long stagedMismatch, long ambiguousCopies, long missing, long unsafePath, long unavailable) { }
+            long stagedMatch, long stagedMismatch, long ambiguousCopies, long missing, long unsafePath,
+            long unavailable, long unclassified) { }
 }
