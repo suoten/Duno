@@ -222,7 +222,8 @@ class BackupQuarantineDeletionExecutionServiceTest {
     void reconciliationStatusExposesStaleCandidatesAndManualReviewBacklog() {
         var expected = new BackupQuarantineDeletionExecutionService.ReconciliationStatus(
                 3, 1, Instant.EPOCH, 4, 1, 1, 1, 1,
-                1, 1, 1, 1, Duration.ofHours(2).plusMinutes(5).toMillis());
+                1, 1, 1, 1, Duration.ofHours(2).plusMinutes(5).toMillis(),
+                new BackupQuarantineStagedFileCleaner.Inventory(false, 0, 0, 0, null, 0));
         doReturn(expected).when(jdbc).queryForObject(
                 anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
 
