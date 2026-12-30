@@ -181,8 +181,8 @@ public class DataModelDraftService {
                     SELECT idx.relname AS index_name,
                            ix.indisunique AS unique_value,
                            ix.indisvalid AS valid_value,
-                           ix.indpred IS NOT NULL AS has_predicate,
-                           ix.indexprs IS NOT NULL AS has_expression,
+                           bool_or(ix.indpred IS NOT NULL) AS has_predicate,
+                           bool_or(ix.indexprs IS NOT NULL) AS has_expression,
                            ix.indnatts <> ix.indnkeyatts AS has_include_columns,
                            string_agg(att.attname, ',' ORDER BY key_column.ordinality)
                                FILTER (WHERE key_column.ordinality <= ix.indnkeyatts) AS field_codes
@@ -199,7 +199,7 @@ public class DataModelDraftService {
                        AND NOT EXISTS (SELECT 1 FROM pg_constraint con
                                         WHERE con.conindid = ix.indexrelid)
                      GROUP BY idx.relname, ix.indisunique, ix.indisvalid,
-                              ix.indpred, ix.indexprs, ix.indnatts, ix.indnkeyatts
+                              ix.indnatts, ix.indnkeyatts
                     """, (rs2, rowNum) -> {
                 String codes = rs2.getString("field_codes");
                 return new ActualIndex(rs2.getString("index_name"),
