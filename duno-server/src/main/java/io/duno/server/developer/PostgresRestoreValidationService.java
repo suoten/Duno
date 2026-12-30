@@ -34,6 +34,10 @@ public class PostgresRestoreValidationService {
             "duno_backup_operational_alert", "duno_backup_operational_alert_action",
             "duno_backup_operational_alert_escalation", "duno_user_notification");
 
+    // Format v3 captures these operational tables in the same exported PostgreSQL snapshot.
+    static final List<String> SNAPSHOT_TABLES = java.util.stream.Stream.concat(
+            REQUIRED_TABLES.stream(), REQUIRED_OPERATIONAL_TABLES.stream()).toList();
+
     static final List<IntegrityCheck> OPERATIONAL_INTEGRITY_CHECKS = List.of(
             new IntegrityCheck("backup_alert_owners",
                     "SELECT count(*) FROM public.duno_backup_operational_alert a " +
@@ -183,14 +187,6 @@ public class PostgresRestoreValidationService {
                     return VerificationResult.failed("恢复目标备份运维关系检查失败："
                             + String.join(", ", operationalFailures), checksJson(checks));
                 }
-                List<String> operationalCounts = new ArrayList<>();
-                for (String table : REQUIRED_OPERATIONAL_TABLES) {
-                    operationalCounts.add(table + "=" + scalarLong(connection,
-                            "SELECT count(*) FROM public." + table));
-                }
-                checks.add(check("operational_table_row_counts", true, REQUIRED_OPERATIONAL_TABLES.size(),
-                        String.join(", ", operationalCounts)));
-
                 long auditChainViolations = scalarLong(connection, """
                         WITH ordered_events AS (
                             SELECT id, event_type, actor_user_id, subject_user_id, detail_json,
@@ -214,15 +210,19 @@ public class PostgresRestoreValidationService {
                             + " 条安全审计哈希链完整性异常", checksJson(checks));
                 }
                 List<String> counts = new ArrayList<>();
+                List<String> operationalCounts = new ArrayList<>();
                 Map<String, Long> restoredCounts = new java.util.LinkedHashMap<>();
                 Map<String, String> restoredHashes = new java.util.LinkedHashMap<>();
-                for (String table : REQUIRED_TABLES) {
+                for (String table : SNAPSHOT_TABLES) {
                     PostgresTableDigestService.TableDigest tableDigest = tableDigests.digest(connection, table);
                     restoredCounts.put(table, tableDigest.rowCount());
                     restoredHashes.put(table, tableDigest.sha256());
-                    counts.add(table + "=" + tableDigest.rowCount());
+                    (REQUIRED_TABLES.contains(table) ? counts : operationalCounts).add(
+                            table + "=" + tableDigest.rowCount());
                 }
                 checks.add(check("required_table_row_counts", true, REQUIRED_TABLES.size(), String.join(", ", counts)));
+                checks.add(check("operational_table_row_counts", true, REQUIRED_OPERATIONAL_TABLES.size(),
+                        String.join(", ", operationalCounts)));
                 if (businessSnapshotJson == null || businessSnapshotJson.isBlank()) {
                     checks.add(checkStatus("business_snapshot_comparison", "NOT_AVAILABLE", "none",
                             "该备份未携带同一 PostgreSQL 快照生成的业务基线；当前摘要仅作诊断"));
@@ -231,7 +231,7 @@ public class PostgresRestoreValidationService {
                     JsonNode baselineCounts = baseline.path("tableRowCounts");
                     int formatVersion = baseline.path("formatVersion").asInt(-1);
                     boolean baselineVersionMatches = expectedVersion.equals(baseline.path("migrationVersion").asText());
-                    if ((formatVersion != 1 && formatVersion != 2) || !baselineCounts.isObject()
+                    if ((formatVersion < 1 || formatVersion > 3) || !baselineCounts.isObject()
                             || !baselineVersionMatches) {
                         checks.add(check("business_snapshot_comparison", false, "invalid",
                                 "备份业务基线格式无效，或其迁移版本与当前应用不一致"));
@@ -240,12 +240,13 @@ public class PostgresRestoreValidationService {
                     }
                     List<String> differences = new ArrayList<>();
                     JsonNode baselineHashes = baseline.path("tableRowSha256");
-                    if (formatVersion == 2 && !baselineHashes.isObject()) {
+                    if (formatVersion >= 2 && !baselineHashes.isObject()) {
                         checks.add(check("business_snapshot_content_comparison", false, "missing",
-                                "版本 2 业务基线缺少逐表 SHA-256 摘要"));
-                        return VerificationResult.failed("版本 2 业务基线缺少逐表 SHA-256 摘要", checksJson(checks));
+                                "版本 2/3 业务基线缺少逐表 SHA-256 摘要"));
+                        return VerificationResult.failed("版本 2/3 业务基线缺少逐表 SHA-256 摘要", checksJson(checks));
                     }
-                    for (String table : REQUIRED_TABLES) {
+                    List<String> comparisonTables = formatVersion >= 3 ? SNAPSHOT_TABLES : REQUIRED_TABLES;
+                    for (String table : comparisonTables) {
                         JsonNode expected = baselineCounts.get(table);
                         if (expected == null || !expected.canConvertToLong()) {
                             differences.add(table + "=missing_baseline");
@@ -256,17 +257,17 @@ public class PostgresRestoreValidationService {
                         long expectedCount = expected.asLong();
                         long actualCount = restoredCounts.get(table);
                         boolean countMatches = expectedCount == actualCount;
-                        JsonNode expectedHash = formatVersion == 2 ? baselineHashes.get(table) : null;
-                        boolean validHash = formatVersion == 2 && expectedHash != null
+                        JsonNode expectedHash = formatVersion >= 2 ? baselineHashes.get(table) : null;
+                        boolean validHash = formatVersion >= 2 && expectedHash != null
                                 && expectedHash.asText().matches("[0-9a-f]{64}");
                         String actualHash = restoredHashes.get(table);
                         boolean hashMatches = validHash && expectedHash.asText().equals(actualHash);
                         checks.add(tableComparison(table, expectedCount, actualCount,
-                                formatVersion == 2 ? expectedHash == null ? null : expectedHash.asText() : null,
-                                actualHash, countMatches, formatVersion == 2 ? hashMatches : null,
+                                formatVersion >= 2 ? expectedHash == null ? null : expectedHash.asText() : null,
+                                actualHash, countMatches, formatVersion >= 2 ? hashMatches : null,
                                 formatVersion));
                         if (!countMatches) differences.add(table + "=" + expectedCount + "->" + actualCount);
-                        if (formatVersion == 2 && !hashMatches) differences.add(table + "=content_hash_mismatch");
+                        if (formatVersion >= 2 && !hashMatches) differences.add(table + "=content_hash_mismatch");
                     }
                     if (!differences.isEmpty()) {
                         checks.add(check("business_snapshot_comparison", false, differences.size(),
@@ -274,16 +275,19 @@ public class PostgresRestoreValidationService {
                         return VerificationResult.failed("恢复目标关键表与备份快照基线不一致：" + String.join(", ", differences),
                                 checksJson(checks));
                     }
-                    checks.add(check("business_snapshot_comparison", true, REQUIRED_TABLES.size(),
-                            formatVersion == 2
-                                    ? "所有关键表记录数及规范化逐行 SHA-256 摘要均与 pg_dump 同一导出快照一致"
-                                    : "所有关键表记录数与旧版 pg_dump 导出快照基线一致；该版本不含逐行摘要"));
+                    checks.add(check("business_snapshot_comparison", true, comparisonTables.size(),
+                            formatVersion >= 2
+                                    ? (formatVersion >= 3
+                                        ? "全部核心及备份运维表记录数与规范化逐行 SHA-256 摘要均与 pg_dump 同一导出快照一致"
+                                        : "所有核心表记录数及规范化逐行 SHA-256 摘要均与 pg_dump 同一导出快照一致")
+                                    : "所有核心表记录数与旧版 pg_dump 导出快照基线一致；该版本不含逐行摘要"));
                     if (formatVersion == 1) {
                         checks.add(checkStatus("business_snapshot_content_comparison", "NOT_AVAILABLE", "formatVersion=1",
                                 "旧版备份只记录表行数，不包含逐行 SHA-256 摘要"));
                     } else {
-                        checks.add(check("business_snapshot_content_comparison", true, REQUIRED_TABLES.size(),
-                                "全部关键表逐行 SHA-256 摘要匹配"));
+                        checks.add(check("business_snapshot_content_comparison", true, comparisonTables.size(),
+                                formatVersion >= 3 ? "全部核心及备份运维表逐行 SHA-256 摘要匹配"
+                                        : "全部核心表逐行 SHA-256 摘要匹配"));
                     }
                 }
                 return new VerificationResult("PASSED",
