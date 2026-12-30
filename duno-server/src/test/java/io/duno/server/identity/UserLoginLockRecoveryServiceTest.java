@@ -55,6 +55,7 @@ class UserLoginLockRecoveryServiceTest {
         account("ACTIVE", 5, true);
         when(jdbc.update(contains("SET failed_login_count = 0"), eq(22L))).thenReturn(1);
         when(jdbc.update(contains("USER_LOGIN_LOCK_RELEASED"), eq(1L), eq(22L), eq(5))).thenReturn(1);
+        verify(dataScopes).requireUserWithinCurrentScope(22L);
         assertTrue(service.unlock(22L));
         verify(jdbc).update(contains("USER_LOGIN_LOCK_RELEASED"), eq(1L), eq(22L), eq(5));
     }
