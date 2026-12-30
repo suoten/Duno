@@ -271,11 +271,49 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void rendersCompositeAndUniqueIndexesFromValidatedMetadata() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 1, 2, java.time.Instant.EPOCH);
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("tenant_code", "租户编码",
+                        "STRING", true, false, 32, 0),
+                new DataModelDraftService.FieldDefinition("external_ref", "外部编号",
+                        "STRING", false, false, 64, 1));
+        var indexes = List.of(
+                new DataModelDraftService.IndexDefinition("ix_tenant_ref",
+                        List.of("tenant_code", "external_ref"), false, 0),
+                new DataModelDraftService.IndexDefinition("uq_tenant_ref",
+                        List.of("tenant_code", "external_ref"), true, 1));
+
+        String sql = DataModelDraftService.renderCreateTableSql(model, fields, indexes);
+
+        assertTrue(sql.contains("CREATE INDEX \"duno_ix_"));
+        assertTrue(sql.contains("CREATE UNIQUE INDEX \"duno_ix_"));
+        assertTrue(sql.contains("ON \"" + DataModelDraftService.physicalTableName("customer_profile")
+                + "\" (\"tenant_code\", \"external_ref\")"));
+        assertTrue(DataModelDraftService.physicalIndexName("customer_profile", "ix_tenant_ref")
+                .matches("duno_ix_[0-9a-f]{24}"));
+    }
+
+    @Test
+    void rejectsIndexMetadataWithUnknownOrRepeatedFieldsAndDuplicateCodes() {
+        var fields = List.of(new DataModelDraftService.FieldDefinition(
+                "name", "名称", "STRING", false, false, 80, 0));
+        assertThrows(IllegalArgumentException.class, () -> DataModelDraftService.validateIndexes(fields,
+                List.of(new DataModelDraftService.IndexDefinition("by_missing", List.of("missing"), false, 0))));
+        assertThrows(IllegalArgumentException.class, () -> DataModelDraftService.validateIndexes(fields,
+                List.of(new DataModelDraftService.IndexDefinition("by_name", List.of("name", "name"), false, 0))));
+        assertThrows(IllegalArgumentException.class, () -> DataModelDraftService.validateIndexes(fields,
+                List.of(new DataModelDraftService.IndexDefinition("by_name", List.of("name"), false, 0),
+                        new DataModelDraftService.IndexDefinition("by_name", List.of("name"), true, 1))));
+    }
+
+    @Test
     void previewRejectsArchivedModels() {
         DataModelDraftService serviceSpy = spy(service);
         var summary = new DataModelDraftService.ModelSummary(7L, "customer_profile",
                 "客户档案", "", "ARCHIVED", 2, 0, java.time.Instant.EPOCH);
-        doReturn(new DataModelDraftService.ModelDetail(summary, List.of()))
+        doReturn(new DataModelDraftService.ModelDetail(summary, List.of(), List.of()))
                 .when(serviceSpy).get(7L);
 
         assertThrows(IdentityAccessDeniedException.class, () -> serviceSpy.preview(7L));
