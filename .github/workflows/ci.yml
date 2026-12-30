@@ -129,6 +129,7 @@ jobs:
             model_id BIGINT;
             record_id BIGINT;
             v_task_id BIGINT;
+            approver_id BIGINT;
           BEGIN
             INSERT INTO duno_user (username, password_hash, display_name, status)
             VALUES ('ci_model_task_guard_actor', 'unused', 'CI model task guard', 'ACTIVE')
@@ -142,6 +143,31 @@ jobs:
             VALUES (model_id, 0, 1, 'duno_biz_ci_model_task_guard_12345678',
                     repeat('a', 64), '{}'::jsonb, actor_id)
             RETURNING id INTO record_id;
+            INSERT INTO duno_user (username, password_hash, display_name, status)
+            VALUES ('ci_model_task_guard_approver', 'unused', 'CI model task guard approver', 'ACTIVE')
+            RETURNING id INTO approver_id;
+
+            BEGIN
+              INSERT INTO duno_data_model_migration_approval
+                  (migration_record_id, plan_sha256, decision, decided_by, expires_at)
+              VALUES (record_id, repeat('a', 64), 'APPROVED', actor_id,
+                      CURRENT_TIMESTAMP + INTERVAL '1 hour');
+              RAISE EXCEPTION 'Expected plan author self-approval to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            BEGIN
+              INSERT INTO duno_data_model_migration_approval
+                  (migration_record_id, plan_sha256, decision, decided_by, expires_at)
+              VALUES (record_id, repeat('b', 64), 'APPROVED', approver_id,
+                      CURRENT_TIMESTAMP + INTERVAL '1 hour');
+              RAISE EXCEPTION 'Expected mismatched approval digest to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            INSERT INTO duno_data_model_migration_approval
+                (migration_record_id, plan_sha256, decision, decided_by, expires_at)
+            VALUES (record_id, repeat('a', 64), 'APPROVED', approver_id,
+                    CURRENT_TIMESTAMP + INTERVAL '1 hour');
+
             INSERT INTO duno_data_model_migration_task
                 (migration_record_id, model_id, plan_sha256, idempotency_key,
                  status, execution_enabled, created_by)
