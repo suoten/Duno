@@ -367,6 +367,7 @@ public class DataModelDraftService {
     @Transactional(readOnly = true)
     public ModelMigrationPlan migrationPlan(long modelId) {
         ModelDetail current = get(modelId);
+        List<ModelRelationDefinition> currentRelations = loadRelations(modelId);
         String snapshot = jdbc.query("""
                 SELECT table_name, sql_sha256, snapshot::text AS snapshot
                   FROM duno_data_model_release
@@ -382,7 +383,7 @@ public class DataModelDraftService {
                 }, modelId);
         if (snapshot == null) {
             return buildMigrationPlan(current.model(), 0, List.of(), current.fields(),
-                    List.of(), current.indexes());
+                    List.of(), current.indexes(), List.of(), currentRelations);
         }
         try {
             var root = JSON.readTree(snapshot);
@@ -392,29 +393,44 @@ public class DataModelDraftService {
                     ? JSON.readValue(root.path("indexes").toString(),
                             new TypeReference<List<IndexDefinition>>() { })
                     : List.of();
+            List<ModelRelationDefinition> previousRelations = root.has("relations")
+                    ? JSON.readValue(root.path("relations").toString(),
+                            new TypeReference<List<ModelRelationDefinition>>() { })
+                    : List.of();
             Integer releaseNumber = jdbc.queryForObject(
                     "SELECT published_version FROM duno_data_model WHERE id = ?",
                     Integer.class, modelId);
             return buildMigrationPlan(current.model(),
                     releaseNumber == null ? 0 : releaseNumber, previous, current.fields(),
-                    previousIndexes, current.indexes());
+                    previousIndexes, current.indexes(), previousRelations, currentRelations);
         } catch (java.io.IOException invalidSnapshot) {
-            throw new IllegalStateException("已发布模型快照无法读取，已阻止生成迁移计划", invalidSnapshot);
+            throw new IllegalStateException("已发布模型字段快照无法读取，已阻止生成迁移计划", invalidSnapshot);
         }
     }
 
     static ModelMigrationPlan buildMigrationPlan(
             ModelSummary model, int fromRelease, List<FieldDefinition> previous,
             List<FieldDefinition> current) {
-        return buildMigrationPlan(model, fromRelease, previous, current, List.of(), List.of());
+        return buildMigrationPlan(model, fromRelease, previous, current, List.of(), List.of(),
+                List.of(), List.of());
     }
 
     static ModelMigrationPlan buildMigrationPlan(
             ModelSummary model, int fromRelease, List<FieldDefinition> previous,
             List<FieldDefinition> current, List<IndexDefinition> previousIndexes,
             List<IndexDefinition> currentIndexes) {
+        return buildMigrationPlan(model, fromRelease, previous, current, previousIndexes,
+                currentIndexes, List.of(), List.of());
+    }
+
+    static ModelMigrationPlan buildMigrationPlan(
+            ModelSummary model, int fromRelease, List<FieldDefinition> previous,
+            List<FieldDefinition> current, List<IndexDefinition> previousIndexes,
+            List<IndexDefinition> currentIndexes, List<ModelRelationDefinition> previousRelations,
+            List<ModelRelationDefinition> currentRelations) {
         if (model == null || previous == null || current == null
-                || previousIndexes == null || currentIndexes == null) {
+                || previousIndexes == null || currentIndexes == null
+                || previousRelations == null || currentRelations == null) {
             throw new IllegalArgumentException("迁移计划输入不能为空");
         }
         validateFields(previous);
@@ -459,18 +475,82 @@ public class DataModelDraftService {
             }
         }
         List<IndexChange> indexChanges = compareIndexDefinitions(previousIndexes, currentIndexes);
-        if (!indexChanges.isEmpty()) manualReview = true;
-        if (fromRelease == 0) {
-            manualReview = true;
-        }
+        List<RelationChange> relationChanges = compareRelationDefinitions(previousRelations, currentRelations);
+        if (!indexChanges.isEmpty() || !relationChanges.isEmpty()) manualReview = true;
         return new ModelMigrationPlan(fromRelease, model.version(), table, changes,
-                indexChanges, safeStatements, manualReview,
+                indexChanges, relationChanges, safeStatements, manualReview,
                 List.of("本计划仅比较当前草稿与最新已发布快照，不执行任何 DDL。",
-                        "字段与声明式索引变化均纳入风险记录；索引增删、字段顺序变化及唯一性变化均需人工评审。",
-                        "本阶段不会为索引变化生成可执行 SQL 建议，避免在未知数据分布和锁影响下自动执行。",
+                        "字段与声明式索引及外键关系变化均纳入风险记录；外键新增/修改/删除均要求人工评审。",
+                        "外键变更不生成自动 SQL 建议，执行前必须验证现有数据、锁影响和目标表可用性。",
+                        "索引变化不生成自动 SQL 建议，避免未知数据规模和锁影响。",
                         "必填字段、字段修改和删除均需要人工评审及备份策略。",
                         fromRelease == 0 ? "尚无历史发布版本；首次建表需要独立的受控发布流程。" :
                                 "SQL 建议仍需在维护窗口验证后才能执行。"));
+    }
+
+    static List<RelationChange> compareRelationDefinitions(
+            List<ModelRelationDefinition> previous, List<ModelRelationDefinition> current) {
+        if (previous == null || current == null) {
+            throw new IllegalArgumentException("关系迁移比对输入不能为空");
+        }
+        java.util.Map<String, ModelRelationDefinition> oldByCode = new java.util.LinkedHashMap<>();
+        java.util.Map<String, ModelRelationDefinition> newByCode = new java.util.LinkedHashMap<>();
+        for (ModelRelationDefinition relation : previous) {
+            if (relation == null || oldByCode.put(relation.relationCode(), relation) != null) {
+                throw new IllegalArgumentException("历史关系编码为空或重复");
+            }
+        }
+        for (ModelRelationDefinition relation : current) {
+            if (relation == null || newByCode.put(relation.relationCode(), relation) != null) {
+                throw new IllegalArgumentException("当前关系编码为空或重复");
+            }
+        }
+        List<RelationChange> changes = new ArrayList<>();
+        for (ModelRelationDefinition relation : current) {
+            ModelRelationDefinition old = oldByCode.get(relation.relationCode());
+            if (old == null) {
+                changes.add(new RelationChange("ADD", relation.relationCode(), null, relation,
+                        "REQUIRES_REVIEW", "新增外键可能扫描现有数据并持有锁，必须先验证孤儿记录和目标唯一性"));
+            } else if (!old.equals(relation)) {
+                changes.add(new RelationChange("MODIFY", relation.relationCode(), old, relation,
+                        "REQUIRES_REVIEW", "外键目标、字段映射或引用动作发生变化，必须人工评估兼容性"));
+            }
+        }
+        for (ModelRelationDefinition old : previous) {
+            if (!newByCode.containsKey(old.relationCode())) {
+                changes.add(new RelationChange("REMOVE", old.relationCode(), old, null,
+                        "DESTRUCTIVE", "删除外键会移除引用完整性保障，必须人工评审"));
+            }
+        }
+        return List.copyOf(changes);
+    }
+
+    private List<ModelRelationDefinition> loadRelations(long modelId) {
+        return jdbc.query("""
+                SELECT relation_code, target_model_id, source_field_code, target_field_code,
+                       on_delete, on_update, sort_order
+                  FROM duno_data_model_relation WHERE source_model_id = ?
+                 ORDER BY sort_order, id
+                """, (rs, rowNum) -> new ModelRelationDefinition(
+                rs.getString("relation_code"), rs.getLong("target_model_id"),
+                rs.getString("source_field_code"), rs.getString("target_field_code"),
+                rs.getString("on_delete"), rs.getString("on_update"), rs.getInt("sort_order")), modelId);
+    }
+
+    private String renderRelationSql(String sourceModelCode, List<ModelRelationDefinition> relations) {
+        String sourceTable = physicalTableName(sourceModelCode);
+        List<String> statements = new ArrayList<>();
+        for (ModelRelationDefinition relation : relations) {
+            String targetCode = jdbc.queryForObject("SELECT model_code FROM duno_data_model WHERE id = ?",
+                    String.class, relation.targetModelId());
+            String targetTable = physicalTableName(targetCode);
+            String constraint = "duno_fk_" + sha256(sourceModelCode + ":" + relation.relationCode()).substring(0, 24);
+            statements.add("ALTER TABLE \"" + sourceTable + "\" ADD CONSTRAINT \"" + constraint
+                    + "\" FOREIGN KEY (\"" + relation.sourceFieldCode() + "\") REFERENCES \""
+                    + targetTable + "\" (\"" + relation.targetFieldCode() + "\") ON DELETE "
+                    + relation.onDelete() + " ON UPDATE " + relation.onUpdate() + ";");
+        }
+        return statements.isEmpty() ? "" : "\n" + String.join("\n", statements);
     }
 
     static List<IndexChange> compareIndexDefinitions(
@@ -971,7 +1051,9 @@ public class DataModelDraftService {
             throw new DataModelVersionConflictException();
         }
         ModelDetail detail = findDetail(modelId);
-        String sql = renderCreateTableSql(detail.model(), detail.fields(), detail.indexes());
+        List<ModelRelationDefinition> relations = loadRelations(modelId);
+        String sql = renderCreateTableSql(detail.model(), detail.fields(), detail.indexes())
+                + renderRelationSql(detail.model().modelCode(), relations);
         String tableName = physicalTableName(detail.model().modelCode());
         String digest = sha256(sql);
         Integer previousRelease = jdbc.queryForObject(
@@ -998,6 +1080,14 @@ public class DataModelDraftService {
                             'uniqueValue', unique_value, 'sortOrder', sort_order
                         ) ORDER BY sort_order, id)
                         FROM duno_data_model_index WHERE model_id = ?
+                    ), '[]'::jsonb),
+                    'relations', COALESCE((
+                        SELECT jsonb_agg(jsonb_build_object(
+                            'relationCode', relation_code, 'targetModelId', target_model_id,
+                            'sourceFieldCode', source_field_code, 'targetFieldCode', target_field_code,
+                            'onDelete', on_delete, 'onUpdate', on_update, 'sortOrder', sort_order
+                        ) ORDER BY sort_order, id)
+                        FROM duno_data_model_relation WHERE source_model_id = ?
                     ), '[]'::jsonb)
                 ), ?)
                 RETURNING release_number, source_model_version, table_name, sql_sha256,
@@ -1010,7 +1100,7 @@ public class DataModelDraftService {
                         rs.getString("snapshot"))),
                 modelId, releaseNumber, currentVersion, tableName, digest,
                 detail.model().modelCode(), detail.model().modelName(), detail.model().description(),
-                tableName, sql, modelId, modelId, actor);
+                tableName, sql, modelId, modelId, modelId, actor);
         int changed = jdbc.update("""
                 UPDATE duno_data_model
                    SET published_version = ?, version = version + 1,
@@ -1469,8 +1559,15 @@ public class DataModelDraftService {
                               List<String> previousFieldCodes, List<String> nextFieldCodes,
                               Boolean previousUnique, Boolean nextUnique,
                               String risk, String explanation) { }
+    public record ModelRelationDefinition(String relationCode, long targetModelId,
+                                          String sourceFieldCode, String targetFieldCode,
+                                          String onDelete, String onUpdate, int sortOrder) { }
+    public record RelationChange(String operation, String relationCode,
+                                 ModelRelationDefinition previous, ModelRelationDefinition next,
+                                 String risk, String explanation) { }
     public record ModelMigrationPlan(int fromRelease, int draftVersion, String tableName,
                                      List<FieldChange> changes, List<IndexChange> indexChanges,
+                                     List<RelationChange> relationChanges,
                                      List<String> safeSqlSuggestions,
                                      boolean manualReviewRequired, List<String> notes) { }
     public record MigrationRecord(long id, long modelId, int fromRelease, int targetDraftVersion,
