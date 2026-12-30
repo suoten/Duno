@@ -38,13 +38,17 @@ public class DataModelRelationService {
     }
 
     @Transactional
-    public List<RelationDefinition> replace(long modelId, List<RelationDefinition> relations) {
+    public List<RelationDefinition> replace(long modelId, int expectedVersion, List<RelationDefinition> relations) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (relations == null || relations.size() > 50) {
             throw new IllegalArgumentException("模型关系数量必须在0到50之间");
         }
-        jdbc.queryForObject("SELECT id FROM duno_data_model WHERE id = ? AND status = 'DRAFT' FOR UPDATE",
-                Long.class, modelId);
+        Integer currentVersion = jdbc.queryForObject(
+                "SELECT version FROM duno_data_model WHERE id = ? AND status = 'DRAFT' FOR UPDATE",
+                Integer.class, modelId);
+        if (currentVersion == null || currentVersion != expectedVersion) {
+            throw new IllegalStateException("模型版本已变化，请刷新后重试");
+        }
         validate(modelId, relations);
         jdbc.update("DELETE FROM duno_data_model_relation WHERE source_model_id = ?", modelId);
         for (RelationDefinition relation : relations) {
@@ -57,6 +61,8 @@ public class DataModelRelationService {
                     relation.sourceFieldCode(), relation.targetFieldCode(),
                     relation.onDelete(), relation.onUpdate(), relation.sortOrder());
         }
+        jdbc.update("UPDATE duno_data_model SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                modelId);
         return load(modelId);
     }
 
@@ -102,7 +108,7 @@ public class DataModelRelationService {
                 throw new IllegalArgumentException("模型关系编码或字段映射重复");
             }
             if ("SET NULL".equals(relation.onDelete()) || "SET NULL".equals(relation.onUpdate())) {
-                Boolean required = fieldRequired(sourceModelId, relation.sourceFieldCode());
+                Boolean required = "id".equals(relation.sourceFieldCode()) || fieldRequired(sourceModelId, relation.sourceFieldCode());
                 if (required) throw new IllegalArgumentException("必填源字段不能配置 SET NULL");
             }
             FieldShape source = field(sourceModelId, relation.sourceFieldCode(), false);
@@ -157,7 +163,7 @@ public class DataModelRelationService {
     }
 
     private static String physicalTableName(String code) {
-        return "duno_" + code + "_" + digest(code).substring(0, 8);
+        return "duno_biz_" + code.substring(0, Math.min(code.length(), 42)) + "_" + digest(code).substring(0, 8);
     }
 
     private static String physicalConstraintName(String modelCode, String relationCode) {
