@@ -22,12 +22,25 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    role_is_privileged BOOLEAN;
+    old_role_is_privileged BOOLEAN := FALSE;
+    new_role_is_privileged BOOLEAN := FALSE;
 BEGIN
-    SELECT privileged_sod INTO role_is_privileged
-      FROM duno_role WHERE id = COALESCE(NEW.role_id, OLD.role_id);
-    IF COALESCE(role_is_privileged, FALSE) THEN
-        IF TG_OP = 'DELETE' OR NEW.scope_type IS DISTINCT FROM 'ALL' THEN
+    IF TG_OP IN ('UPDATE', 'DELETE') THEN
+        SELECT privileged_sod INTO old_role_is_privileged
+          FROM duno_role WHERE id = OLD.role_id;
+        IF COALESCE(old_role_is_privileged, FALSE)
+           AND (TG_OP = 'DELETE' OR NEW.role_id IS DISTINCT FROM OLD.role_id
+                OR NEW.scope_type IS DISTINCT FROM 'ALL') THEN
+            RAISE EXCEPTION 'Privileged SOD role data scope must remain ALL'
+                USING ERRCODE = '23514',
+                      CONSTRAINT = 'ck_duno_privileged_role_data_scope';
+        END IF;
+    END IF;
+    IF TG_OP IN ('INSERT', 'UPDATE') THEN
+        SELECT privileged_sod INTO new_role_is_privileged
+          FROM duno_role WHERE id = NEW.role_id;
+        IF COALESCE(new_role_is_privileged, FALSE)
+           AND NEW.scope_type IS DISTINCT FROM 'ALL' THEN
             RAISE EXCEPTION 'Privileged SOD role data scope must remain ALL'
                 USING ERRCODE = '23514',
                       CONSTRAINT = 'ck_duno_privileged_role_data_scope';
