@@ -912,8 +912,9 @@ public class DataModelDraftService {
                 SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256 AS task_plan_sha256,
                        t.status AS task_status, t.execution_enabled,
                        r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
-                       r.target_draft_version, r.from_release,
+                       r.target_draft_version, r.from_release, r.recorded_by,
                        a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       a.decided_by AS approval_decided_by,
                        m.status AS model_status, m.version AS model_version,
                        m.published_version
                   FROM duno_data_model_migration_task t
@@ -935,9 +936,9 @@ public class DataModelDraftService {
                     int targetVersion = rs.getInt("target_draft_version");
                     int publishedVersion = rs.getInt("published_version");
                     int fromRelease = rs.getInt("from_release");
-                    long approvalDecider = rs.getLong("approval_decided_by");
-                    boolean approvalIndependent = !rs.wasNull()
-                            && approvalDecider != rs.getLong("recorded_by");
+                    Long approvalDecider = (Long) rs.getObject("approval_decided_by");
+                    boolean approvalIndependent = isMigrationApprovalIndependent(
+                            approvalDecider, rs.getLong("recorded_by"));
                     boolean approvalValid = recordDigest != null
                             && recordDigest.equals(rs.getString("approval_hash"))
                             && approvalIndependent
@@ -1500,6 +1501,10 @@ public class DataModelDraftService {
 
     static boolean isMigrationTaskCancellationAllowed(String status, boolean executionEnabled) {
         return "PREPARED".equals(status) && !executionEnabled;
+    }
+
+    static boolean isMigrationApprovalIndependent(Long approvalDecider, long planAuthor) {
+        return approvalDecider != null && approvalDecider.longValue() != planAuthor;
     }
 
     static boolean isMigrationTaskPreparationAllowed(boolean integrityVerified,
