@@ -213,6 +213,78 @@ public class BackupQuarantineDeletionExecutionService {
         return reconcileAbandonedExecutionsWithReport().recoveredExecutions();
     }
 
+    void recordReconciliationRun(ReconciliationReport report, long durationMillis,
+            String outcome, String errorCode) {
+        if (durationMillis < 0 || !List.of("SUCCESS", "DEGRADED", "FAILED").contains(outcome)) {
+            throw new IllegalArgumentException("invalid reconciliation run result");
+        }
+        if ("FAILED".equals(outcome) != (errorCode != null)) {
+            throw new IllegalArgumentException("reconciliation failure code must match outcome");
+        }
+        BackupQuarantineStagedFileCleaner.Inventory inventory = stagedFileCleaner.inventory();
+        BackupQuarantineStagedFileCleaner.CleanupResult cleanup =
+                report == null ? null : report.stagedFileCleanup();
+        if ("SUCCESS".equals(outcome) && (!inventory.available() || inventory.malformedEntries() > 0
+                || inventory.unsafeEntries() > 0 || (cleanup != null && cleanup.failures() > 0)
+                || (report != null && report.failedExecutions() > 0))) {
+            outcome = "DEGRADED";
+        }
+        Instant completedAt = Instant.now();
+        Instant startedAt = completedAt.minusMillis(durationMillis);
+        jdbc.update("""
+            INSERT INTO duno_backup_quarantine_deletion_reconciliation_run (
+                outcome, started_at, duration_ms, stale_candidates, recovered_executions,
+                skipped_executions, failed_executions, staged_scanned, staged_deleted,
+                staged_preserved, staged_cleanup_failures, pending_executions,
+                oldest_pending_heartbeat, staged_inventory_available, staged_inventory_entries,
+                staged_inventory_malformed, staged_inventory_unsafe, staged_inventory_oldest_at,
+                staged_inventory_oldest_age_ms, error_code
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, outcome, java.sql.Timestamp.from(startedAt), durationMillis,
+                report == null ? 0 : report.staleCandidates(),
+                report == null ? 0 : report.recoveredExecutions(),
+                report == null ? 0 : report.skippedExecutions(),
+                report == null ? 0 : report.failedExecutions(),
+                cleanup == null ? 0 : cleanup.scanned(),
+                cleanup == null ? 0 : cleanup.deleted(),
+                cleanup == null ? 0 : cleanup.preserved(),
+                cleanup == null ? 0 : cleanup.failures(),
+                report == null ? 0 : report.pendingExecutions(),
+                report == null || report.oldestPendingHeartbeat() == null ? null
+                        : java.sql.Timestamp.from(report.oldestPendingHeartbeat()),
+                inventory.available(), inventory.totalEntries(), inventory.malformedEntries(),
+                inventory.unsafeEntries(),
+                inventory.oldestModifiedAt() == null ? null
+                        : java.sql.Timestamp.from(inventory.oldestModifiedAt()),
+                inventory.oldestAgeMillis(), errorCode);
+    }
+
+    public List<ReconciliationRun> listReconciliationRuns(int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        return jdbc.query("""
+            SELECT id, outcome, started_at, completed_at, duration_ms, stale_candidates,
+                   recovered_executions, skipped_executions, failed_executions,
+                   staged_scanned, staged_deleted, staged_preserved, staged_cleanup_failures,
+                   pending_executions, oldest_pending_heartbeat, staged_inventory_available,
+                   staged_inventory_entries, staged_inventory_malformed, staged_inventory_unsafe,
+                   staged_inventory_oldest_at, staged_inventory_oldest_age_ms, error_code
+              FROM duno_backup_quarantine_deletion_reconciliation_run
+             ORDER BY id DESC LIMIT ?
+            """, (rs, row) -> new ReconciliationRun(
+                rs.getLong("id"), rs.getString("outcome"), instant(rs.getTimestamp("started_at")),
+                instant(rs.getTimestamp("completed_at")), rs.getLong("duration_ms"),
+                rs.getInt("stale_candidates"), rs.getInt("recovered_executions"),
+                rs.getInt("skipped_executions"), rs.getInt("failed_executions"),
+                rs.getInt("staged_scanned"), rs.getInt("staged_deleted"),
+                rs.getInt("staged_preserved"), rs.getInt("staged_cleanup_failures"),
+                rs.getLong("pending_executions"), instant(rs.getTimestamp("oldest_pending_heartbeat")),
+                rs.getBoolean("staged_inventory_available"), rs.getInt("staged_inventory_entries"),
+                rs.getInt("staged_inventory_malformed"), rs.getInt("staged_inventory_unsafe"),
+                instant(rs.getTimestamp("staged_inventory_oldest_at")),
+                rs.getLong("staged_inventory_oldest_age_ms"), rs.getString("error_code")), limit);
+    }
+
     /**
      * Read-only operational snapshot. A stale heartbeat is only a reconciliation candidate;
      * the reconciler still has to acquire the PostgreSQL session lock before changing state.
@@ -800,6 +872,14 @@ public class BackupQuarantineDeletionExecutionService {
             long stagedMismatch, long ambiguousCopies, long unsafeOrUnavailable,
             long originalMatch, long originalMismatch, long missingFiles, long unclassified,
             long staleAfterMillis, BackupQuarantineStagedFileCleaner.Inventory stagedFileInventory) { }
+
+    public record ReconciliationRun(long id, String outcome, Instant startedAt, Instant completedAt,
+            long durationMs, int staleCandidates, int recoveredExecutions, int skippedExecutions,
+            int failedExecutions, int stagedScanned, int stagedDeleted, int stagedPreserved,
+            int stagedCleanupFailures, long pendingExecutions, Instant oldestPendingHeartbeat,
+            boolean stagedInventoryAvailable, int stagedInventoryEntries, int stagedInventoryMalformed,
+            int stagedInventoryUnsafe, Instant stagedInventoryOldestAt, long stagedInventoryOldestAgeMillis,
+            String errorCode) { }
 
     public record ReconciliationReport(int staleCandidates, int recoveredExecutions,
             int skippedExecutions, int failedExecutions,

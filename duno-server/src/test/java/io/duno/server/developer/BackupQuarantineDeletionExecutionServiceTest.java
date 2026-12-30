@@ -209,6 +209,32 @@ class BackupQuarantineDeletionExecutionServiceTest {
     }
 
     @Test
+    void reconciliationRunHistoryRequiresReadPermissionBeforeDatabaseAccess() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        assertThrows(IdentityAccessDeniedException.class, () -> service().listReconciliationRuns(20));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void reconciliationRunHistoryLimitIsBoundedBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service().listReconciliationRuns(0));
+        assertThrows(IllegalArgumentException.class, () -> service().listReconciliationRuns(201));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void reconciliationHistoryRejectsInvalidOutcomesAndNegativeDurations() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service().recordReconciliationRun(null, -1, "FAILED", "RECONCILIATION_FAILED"));
+        assertThrows(IllegalArgumentException.class,
+                () -> service().recordReconciliationRun(null, 1, "FAILED", null));
+        assertThrows(IllegalArgumentException.class,
+                () -> service().recordReconciliationRun(null, 1, "SUCCESS", "UNEXPECTED"));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void reconciliationStatusRequiresReadPermissionBeforeDatabaseAccess() {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);

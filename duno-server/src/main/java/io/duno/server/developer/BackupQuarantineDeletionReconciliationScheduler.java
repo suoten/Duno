@@ -5,6 +5,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.util.concurrent.TimeUnit;
+
 /**
  * Reconciles interrupted physical deletion attempts. The service uses a PostgreSQL
  * session advisory lock so a live deletion worker is never mistaken for an abandoned one.
@@ -24,9 +26,14 @@ public class BackupQuarantineDeletionReconciliationScheduler {
             initialDelayString = "${duno.backup.quarantine-deletion-reconciliation-initial-delay-ms:30000}"
     )
     public void reconcileAbandonedExecutions() {
+        long startedNanos = System.nanoTime();
         try {
             BackupQuarantineDeletionExecutionService.ReconciliationReport report =
                     deletionExecutionService.reconcileAbandonedExecutionsWithReport();
+            String outcome = report.failedExecutions() > 0 || report.stagedFileCleanup().failures() > 0
+                    ? "DEGRADED" : "SUCCESS";
+            deletionExecutionService.recordReconciliationRun(report,
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos), outcome, null);
             if (report.staleCandidates() > 0 || report.stagedFileCleanup().scanned() > 0
                     || report.pendingExecutions() > 0 || report.stagedFileCleanup().failures() > 0) {
                 log.info("Quarantine deletion reconciliation: staleCandidates={}, recovered={}, skipped={}, "
@@ -39,6 +46,13 @@ public class BackupQuarantineDeletionReconciliationScheduler {
                         report.oldestPendingHeartbeat());
             }
         } catch (RuntimeException failure) {
+            try {
+                deletionExecutionService.recordReconciliationRun(null,
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos),
+                        "FAILED", "RECONCILIATION_FAILED");
+            } catch (RuntimeException historyFailure) {
+                log.warn("Could not persist failed quarantine deletion reconciliation history", historyFailure);
+            }
             log.warn("Quarantine deletion reconciliation failed; unresolved deletion attempts remain protected",
                     failure);
         }

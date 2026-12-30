@@ -223,6 +223,13 @@ public class BackupArtifactController {
         return ApiResponse.ok(deletionExecutions.reconciliationStatus(), traceId(request));
     }
 
+    @GetMapping("/quarantine-deletion-reconciliation/runs")
+    public ApiResponse<List<BackupQuarantineDeletionExecutionService.ReconciliationRun>>
+            quarantineDeletionReconciliationRuns(
+                    @RequestParam(defaultValue = "50") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(deletionExecutions.listReconciliationRuns(limit), traceId(request));
+    }
+
     @GetMapping("/quarantine-deletion-executions")
     public ApiResponse<List<BackupQuarantineDeletionExecutionService.Execution>> quarantineDeletionExecutions(
             @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {

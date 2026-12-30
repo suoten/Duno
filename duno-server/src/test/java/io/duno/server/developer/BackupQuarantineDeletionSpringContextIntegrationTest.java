@@ -67,6 +67,30 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             assertNotEquals(firstPort, secondPort);
             assertHealthyHttpEndpoint(firstPort);
             assertHealthyHttpEndpoint(secondPort);
+            var runReport = new BackupQuarantineDeletionExecutionService.ReconciliationReport(
+                    2, 1, 1, 0,
+                    new BackupQuarantineStagedFileCleaner.CleanupResult(3, 1, 2, 0),
+                    4, java.time.Instant.now().minusSeconds(30));
+            firstService.recordReconciliationRun(runReport, 125, "SUCCESS", null);
+            JdbcTemplate historyJdbc = first.getBean(JdbcTemplate.class);
+            Long historyId = historyJdbc.queryForObject("""
+                    SELECT id FROM duno_backup_quarantine_deletion_reconciliation_run
+                     ORDER BY id DESC LIMIT 1
+                    """, Long.class);
+            assertNotNull(historyId);
+            assertEquals("SUCCESS", historyJdbc.queryForObject("""
+                    SELECT outcome FROM duno_backup_quarantine_deletion_reconciliation_run WHERE id = ?
+                    """, String.class, historyId));
+            assertEquals(3, historyJdbc.queryForObject("""
+                    SELECT staged_scanned FROM duno_backup_quarantine_deletion_reconciliation_run WHERE id = ?
+                    """, Integer.class, historyId));
+            assertEquals(125L, historyJdbc.queryForObject("""
+                    SELECT duration_ms FROM duno_backup_quarantine_deletion_reconciliation_run WHERE id = ?
+                    """, Long.class, historyId));
+            assertThrows(DataIntegrityViolationException.class, () -> historyJdbc.update("""
+                    UPDATE duno_backup_quarantine_deletion_reconciliation_run
+                       SET outcome = 'FAILED' WHERE id = ?
+                    """, historyId));
             assertInterruptedAuditUniqueness(first.getBean(JdbcTemplate.class));
             assertNotSame(first.getBean(BackupQuarantineDeletionExecutionService.class),
                     second.getBean(BackupQuarantineDeletionExecutionService.class));
