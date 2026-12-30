@@ -44,6 +44,12 @@ public class DataModelController {
         return ApiResponse.ok(id, traceId(request));
     }
 
+    @GetMapping("/{modelId}/schema-drift")
+    public ApiResponse<DataModelDraftService.ModelSchemaDrift> schemaDrift(
+            @PathVariable long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(models.schemaDrift(modelId), traceId(request));
+    }
+
     @GetMapping("/{modelId}/releases")
     public ApiResponse<List<DataModelDraftService.ModelRelease>> releases(
             @PathVariable long modelId, HttpServletRequest request) {
