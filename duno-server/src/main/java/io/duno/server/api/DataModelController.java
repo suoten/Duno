@@ -60,7 +60,7 @@ public class DataModelController {
     public ApiResponse<List<RelationDefinition>> replaceRelations(
             @PathVariable long modelId, @Valid @RequestBody RelationUpdateRequest body,
             HttpServletRequest request) {
-        return ApiResponse.ok(relations.replace(modelId, body.relations().stream()
+        return ApiResponse.ok(relations.replace(modelId, body.expectedVersion(), body.relations().stream()
                 .map(RelationRequest::toDefinition).toList()), traceId(request));
     }
 
@@ -195,7 +195,8 @@ public class DataModelController {
         return value instanceof String id ? id : "unknown";
     }
 
-    public record RelationUpdateRequest(@NotNull @Size(max = 50)
+    public record RelationUpdateRequest(@Min(1) int expectedVersion,
+                                        @NotNull @Size(max = 50)
                                         List<@NotNull @Valid RelationRequest> relations) { }
     public record RelationRequest(
             @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{0,47}") String relationCode,
