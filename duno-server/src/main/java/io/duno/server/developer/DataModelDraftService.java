@@ -771,16 +771,48 @@ public class DataModelDraftService {
         long actor = actorId();
         MigrationTask existing = jdbc.query("""
                 SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256, t.status,
-                       t.execution_enabled, r.plan_sha256 AS record_plan_sha256
+                       t.execution_enabled, t.created_by AS task_created_by,
+                       r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
+                       r.recorded_by, r.target_draft_version, r.from_release,
+                       a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       a.decided_by AS approval_decided_by,
+                       m.status AS model_status, m.version AS model_version,
+                       m.published_version
                   FROM duno_data_model_migration_task t
                   JOIN duno_data_model_migration_record r ON r.id = t.migration_record_id
+                  JOIN duno_data_model_migration_approval a ON a.migration_record_id = r.id
+                  JOIN duno_data_model m ON m.id = t.model_id
                  WHERE t.migration_record_id = ?
-                 FOR UPDATE OF t
+                  FOR UPDATE OF t, r, a, m
                 """, rs -> {
                     if (!rs.next()) return null;
                     String taskDigest = rs.getString("plan_sha256");
-                    if (!taskDigest.equals(rs.getString("record_plan_sha256"))) {
-                        throw new IllegalStateException("已有迁移任务与不可变计划记录不一致");
+                    String recordDigest = rs.getString("record_plan_sha256");
+                    String snapshot = rs.getString("plan_snapshot");
+                    java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
+                    Instant expiresAt = expiry == null ? null : expiry.toInstant();
+                    Long approvalDecider = (Long) rs.getObject("approval_decided_by");
+                    boolean integrity = taskDigest != null && taskDigest.equals(recordDigest)
+                            && verifyMigrationPlanSnapshot(snapshot, recordDigest);
+                    boolean approvalIndependent = isMigrationApprovalIndependent(
+                            approvalDecider, rs.getLong("recorded_by"));
+                    boolean approvalValid = recordDigest != null
+                            && recordDigest.equals(rs.getString("approval_hash"))
+                            && approvalIndependent
+                            && isMigrationApprovalUsable(rs.getString("decision"), snapshot,
+                                    recordDigest, expiresAt, rs.getString("model_status"),
+                                    rs.getInt("model_version"), rs.getInt("target_draft_version"),
+                                    rs.getInt("published_version"), rs.getInt("from_release"), Instant.now());
+                    boolean taskCreatorIndependent = isMigrationTaskCreatorIndependent(
+                            rs.getLong("task_created_by"), rs.getLong("recorded_by"),
+                            approvalDecider == null ? -1L : approvalDecider);
+                    boolean draftCurrent = "DRAFT".equals(rs.getString("model_status"))
+                            && rs.getInt("model_version") == rs.getInt("target_draft_version")
+                            && rs.getInt("published_version") == rs.getInt("from_release");
+                    if (!isExistingMigrationTaskConsistent(integrity, approvalValid,
+                            taskCreatorIndependent, draftCurrent, rs.getString("status"),
+                            rs.getBoolean("execution_enabled"))) {
+                        throw new IllegalStateException("已有迁移任务的摘要、审批、职责分离或模型版本已失效");
                     }
                     return new MigrationTask(rs.getLong("id"), rs.getLong("migration_record_id"),
                             rs.getLong("model_id"), taskDigest, rs.getString("status"),
@@ -1512,6 +1544,17 @@ public class DataModelDraftService {
         if (executionEnabled) blockers.add("检测到执行开关异常开启");
         blockers.add("平台尚未开放真实 DDL 执行");
         return List.copyOf(blockers);
+    }
+
+    static boolean isExistingMigrationTaskConsistent(boolean integrityVerified,
+                                                      boolean approvalValid,
+                                                      boolean taskCreatorIndependent,
+                                                      boolean draftCurrent,
+                                                      String status,
+                                                      boolean executionEnabled) {
+        return integrityVerified && approvalValid && taskCreatorIndependent && draftCurrent
+                && ("PREPARED".equals(status) || "CANCELLED".equals(status))
+                && !executionEnabled;
     }
 
     static boolean isMigrationTaskCreatorIndependent(long taskCreator, long planAuthor, long approvalDecider) {
