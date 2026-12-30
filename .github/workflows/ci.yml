@@ -512,6 +512,109 @@ jobs:
           END $model_constraints$;
           SQL
 
+      - name: Verify PostgreSQL single-column constraint inspection semantics
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE duno_schema_drift_single_probe (
+              id BIGINT PRIMARY KEY, code VARCHAR(32) UNIQUE, amount NUMERIC(18, 4)
+          );
+          CREATE TABLE duno_schema_drift_composite_probe (
+              id BIGINT, tenant_id BIGINT, code VARCHAR(32),
+              CONSTRAINT pk_duno_schema_drift_composite PRIMARY KEY (id, tenant_id),
+              CONSTRAINT uq_duno_schema_drift_composite UNIQUE (code, tenant_id)
+          );
+          DO $schema_drift$
+          DECLARE
+              single_pk_count INTEGER;
+              single_unique_count INTEGER;
+              composite_pk_count INTEGER;
+              composite_unique_count INTEGER;
+          BEGIN
+              SELECT COUNT(*) INTO single_pk_count
+                FROM information_schema.table_constraints tc
+                JOIN information_schema.key_column_usage kcu
+                  ON kcu.constraint_catalog = tc.constraint_catalog
+                 AND kcu.constraint_schema = tc.constraint_schema
+                 AND kcu.constraint_name = tc.constraint_name
+                 AND kcu.table_schema = tc.table_schema
+                 AND kcu.table_name = tc.table_name
+               WHERE tc.constraint_type = 'PRIMARY KEY'
+                 AND tc.table_schema = current_schema()
+                 AND tc.table_name = 'duno_schema_drift_single_probe'
+                 AND kcu.column_name = 'id'
+                 AND (SELECT COUNT(*) FROM information_schema.key_column_usage k2
+                       WHERE k2.constraint_catalog = tc.constraint_catalog
+                         AND k2.constraint_schema = tc.constraint_schema
+                         AND k2.constraint_name = tc.constraint_name
+                         AND k2.table_schema = tc.table_schema
+                         AND k2.table_name = tc.table_name) = 1;
+              SELECT COUNT(*) INTO single_unique_count
+                FROM information_schema.table_constraints tc
+                JOIN information_schema.key_column_usage kcu
+                  ON kcu.constraint_catalog = tc.constraint_catalog
+                 AND kcu.constraint_schema = tc.constraint_schema
+                 AND kcu.constraint_name = tc.constraint_name
+                 AND kcu.table_schema = tc.table_schema
+                 AND kcu.table_name = tc.table_name
+               WHERE tc.constraint_type = 'UNIQUE'
+                 AND tc.table_schema = current_schema()
+                 AND tc.table_name = 'duno_schema_drift_single_probe'
+                 AND kcu.column_name = 'code'
+                 AND (SELECT COUNT(*) FROM information_schema.key_column_usage k2
+                       WHERE k2.constraint_catalog = tc.constraint_catalog
+                         AND k2.constraint_schema = tc.constraint_schema
+                         AND k2.constraint_name = tc.constraint_name
+                         AND k2.table_schema = tc.table_schema
+                         AND k2.table_name = tc.table_name) = 1;
+              SELECT COUNT(*) INTO composite_pk_count
+                FROM information_schema.table_constraints tc
+                JOIN information_schema.key_column_usage kcu
+                  ON kcu.constraint_catalog = tc.constraint_catalog
+                 AND kcu.constraint_schema = tc.constraint_schema
+                 AND kcu.constraint_name = tc.constraint_name
+                 AND kcu.table_schema = tc.table_schema
+                 AND kcu.table_name = tc.table_name
+               WHERE tc.constraint_type = 'PRIMARY KEY'
+                 AND tc.table_schema = current_schema()
+                 AND tc.table_name = 'duno_schema_drift_composite_probe'
+                 AND kcu.column_name = 'id'
+                 AND (SELECT COUNT(*) FROM information_schema.key_column_usage k2
+                       WHERE k2.constraint_catalog = tc.constraint_catalog
+                         AND k2.constraint_schema = tc.constraint_schema
+                         AND k2.constraint_name = tc.constraint_name
+                         AND k2.table_schema = tc.table_schema
+                         AND k2.table_name = tc.table_name) = 1;
+              SELECT COUNT(*) INTO composite_unique_count
+                FROM information_schema.table_constraints tc
+                JOIN information_schema.key_column_usage kcu
+                  ON kcu.constraint_catalog = tc.constraint_catalog
+                 AND kcu.constraint_schema = tc.constraint_schema
+                 AND kcu.constraint_name = tc.constraint_name
+                 AND kcu.table_schema = tc.table_schema
+                 AND kcu.table_name = tc.table_name
+               WHERE tc.constraint_type = 'UNIQUE'
+                 AND tc.table_schema = current_schema()
+                 AND tc.table_name = 'duno_schema_drift_composite_probe'
+                 AND kcu.column_name = 'code'
+                 AND (SELECT COUNT(*) FROM information_schema.key_column_usage k2
+                       WHERE k2.constraint_catalog = tc.constraint_catalog
+                         AND k2.constraint_schema = tc.constraint_schema
+                         AND k2.constraint_name = tc.constraint_name
+                         AND k2.table_schema = tc.table_schema
+                         AND k2.table_name = tc.table_name) = 1;
+              IF single_pk_count <> 1 OR single_unique_count <> 1
+                 OR composite_pk_count <> 0 OR composite_unique_count <> 0 THEN
+                  RAISE EXCEPTION 'Single/composite constraint classification mismatch: %, %, %, %',
+                      single_pk_count, single_unique_count, composite_pk_count, composite_unique_count;
+              END IF;
+          END $schema_drift$;
+          DROP TABLE duno_schema_drift_composite_probe;
+          DROP TABLE duno_schema_drift_single_probe;
+          SQL
+
       - name: Verify immutable developer model release schema
         env:
           PGPASSWORD: duno_ci_only
