@@ -39,7 +39,7 @@ public class UserDataScopeService {
                        COALESCE(BOOL_OR(ds.scope_type = 'DEPARTMENT_TREE'), FALSE) AS can_department_tree
                   FROM duno_user_role ur
                   JOIN duno_role r ON r.id = ur.role_id AND r.status = 'ACTIVE'
-                  JOIN duno_role_data_scope ds ON ds.role_id = r.id
+                  LEFT JOIN duno_role_data_scope ds ON ds.role_id = r.id
                  WHERE ur.user_id = ?
                 """, actorId);
         return new UserScope(actorId, departmentId,
@@ -58,7 +58,7 @@ public class UserDataScopeService {
         Integer visible = jdbc.queryForObject("""
                 WITH RECURSIVE actor_department_tree(id) AS (
                     SELECT id FROM duno_department WHERE id = ?
-                    UNION ALL
+                    UNION
                     SELECT child.id FROM duno_department child
                     JOIN actor_department_tree parent ON child.parent_id = parent.id
                     WHERE child.status = 'ACTIVE'
