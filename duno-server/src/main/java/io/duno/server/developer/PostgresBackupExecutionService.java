@@ -79,7 +79,7 @@ public class PostgresBackupExecutionService {
         if (scheduledActorUsername == null || scheduledActorUsername.isBlank()) {
             throw new IllegalStateException("自动备份已启用，但未配置 DUNO_BACKUP_SCHEDULED_ACTOR_USERNAME");
         }
-        Long actor = jdbc.queryForObject("""
+        List<Long> actors = jdbc.query("""
                 SELECT u.id
                   FROM duno_user u
                  WHERE u.username = ? AND u.status = 'ACTIVE'
@@ -92,11 +92,12 @@ public class PostgresBackupExecutionService {
                         WHERE ur.user_id = u.id
                           AND p.permission_code = ?
                    )
-                """, Long.class, scheduledActorUsername, PermissionCodes.Developer.MODEL_MANAGE);
-        if (actor == null) {
+                """, (rs, rowNum) -> rs.getLong(1),
+                scheduledActorUsername, PermissionCodes.Developer.MODEL_MANAGE);
+        if (actors.isEmpty()) {
             throw new IllegalStateException("自动备份服务账户不存在、已停用或缺少备份管理权限");
         }
-        return executeFullBackupAs(actor);
+        return executeFullBackupAs(actors.get(0));
     }
 
     private ExecutionResult executeFullBackupAs(long actor) {
