@@ -137,6 +137,7 @@ public class BackupOperationalAlertService {
         recordAction(alertId, actor, action, reason, targetUserId);
         String notificationType = "ASSIGNED".equals(action)
                 ? "BACKUP_ALERT_ASSIGNED" : "BACKUP_ALERT_REASSIGNED";
+        String notificationNote = reason.length() > 300 ? reason.substring(0, 300) + "…" : reason;
         jdbc.update("""
             INSERT INTO duno_user_notification
                 (user_id, notification_type, title, message, related_alert_id, dedupe_key)
@@ -145,7 +146,7 @@ public class BackupOperationalAlertService {
             """, targetUserId, notificationType,
             "收到备份运维告警",
             "告警 " + saved.eventType() + " 已" + ("ASSIGNED".equals(action) ? "分派" : "转交")
-                    + "给你：" + saved.summary(),
+                    + "给你。处理说明：" + notificationNote + "。告警摘要：" + saved.summary(),
             alertId, "backup-alert-assignment-" + alertId + "-" + saved.assignedAt().toEpochMilli());
         return saved;
     }
