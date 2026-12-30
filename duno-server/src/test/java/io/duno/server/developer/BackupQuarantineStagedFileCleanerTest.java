@@ -8,6 +8,8 @@ import org.springframework.transaction.TransactionStatus;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -21,6 +23,45 @@ import static org.mockito.Mockito.*;
 class BackupQuarantineStagedFileCleanerTest {
     @TempDir
     Path root;
+
+    @Test
+    void inventoryReportsStagedResidueMalformedEntriesAndOldestAge() throws Exception {
+        Path staging = Files.createDirectories(root.resolve(".duno-quarantine-pending"));
+        Path valid = Files.writeString(staging.resolve("201.pending"), "pending");
+        Files.writeString(staging.resolve("bad-name.pending"), "unknown");
+        Files.writeString(staging.resolve("202.pending.bak"), "backup");
+        Instant modified = Instant.now().minusSeconds(300);
+        Files.setLastModifiedTime(valid, FileTime.from(modified));
+
+        var inventory = new BackupQuarantineStagedFileCleaner(
+                mock(JdbcTemplate.class), root.toString(), transactionManager()).inventory();
+
+        assertTrue(inventory.available());
+        assertEquals(3, inventory.totalEntries());
+        assertEquals(2, inventory.malformedEntries());
+        assertEquals(0, inventory.unsafeEntries());
+        assertNotNull(inventory.oldestModifiedAt());
+        assertTrue(inventory.oldestAgeMillis() >= 300_000);
+    }
+
+    @Test
+    void inventoryReportsMissingStagingDirectoryAsAvailableAndEmpty() {
+        var inventory = new BackupQuarantineStagedFileCleaner(
+                mock(JdbcTemplate.class), root.toString(), transactionManager()).inventory();
+
+        assertTrue(inventory.available());
+        assertEquals(0, inventory.totalEntries());
+        assertNull(inventory.oldestModifiedAt());
+    }
+
+    @Test
+    void inventoryFailsClosedWhenStorageRootIsUnavailable() {
+        var inventory = new BackupQuarantineStagedFileCleaner(
+                mock(JdbcTemplate.class), "", transactionManager()).inventory();
+
+        assertFalse(inventory.available());
+        assertEquals(0, inventory.totalEntries());
+    }
 
     @Test
     void deletesOnlyFilesWhoseExecutionIsCommittedSucceededRegardlessOfAge() throws Exception {

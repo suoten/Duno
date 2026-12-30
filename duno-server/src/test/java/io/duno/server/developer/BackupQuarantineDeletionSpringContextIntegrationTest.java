@@ -94,6 +94,12 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             assertEquals(0, status.missingFiles());
             assertEquals(0, status.unclassified());
             assertEquals(Duration.ofHours(2).plusMinutes(5).toMillis(), status.staleAfterMillis());
+            assertTrue(status.stagedFileInventory().available());
+            assertEquals(0, status.stagedFileInventory().totalEntries());
+            assertEquals(0, status.stagedFileInventory().malformedEntries());
+            assertEquals(0, status.stagedFileInventory().unsafeEntries());
+            assertNull(status.stagedFileInventory().oldestModifiedAt());
+            assertEquals(0, status.stagedFileInventory().oldestAgeMillis());
 
             // Execute both manual-review queue queries on the migrated PostgreSQL schema.
             BackupQuarantineDeletionReviewService reviewProbe =

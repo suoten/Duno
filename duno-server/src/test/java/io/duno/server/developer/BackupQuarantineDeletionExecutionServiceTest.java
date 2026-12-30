@@ -226,7 +226,8 @@ class BackupQuarantineDeletionExecutionServiceTest {
         doReturn(expected).when(jdbc).queryForObject(
                 anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
 
-        var actual = service().reconciliationStatus();
+        var actual = new BackupQuarantineDeletionExecutionService(jdbc, authorization, "",
+                Duration.ofHours(24), Duration.ofHours(2), transactions).reconciliationStatus();
 
         assertEquals(expected, actual);
         org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);

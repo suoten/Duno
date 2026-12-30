@@ -13,6 +13,8 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.time.Instant;
+import java.nio.file.attribute.FileTime;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -75,6 +77,43 @@ final class BackupQuarantineStagedFileCleaner {
         }
         return new CleanupResult(scanned.get(), deleted.get(), preserved.get(), failures.get());
     }
+
+    Inventory inventory() {
+        if (storageRoot == null || storageRoot.isBlank()) {
+            return new Inventory(false, 0, 0, 0, null, 0);
+        }
+        int total = 0;
+        int malformed = 0;
+        int unsafe = 0;
+        Instant oldest = null;
+        try {
+            Path directory = new BackupQuarantineFileStager(Path.of(storageRoot)).stagingDirectoryPath();
+            if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) {
+                return new Inventory(true, 0, 0, 0, null, 0);
+            }
+            try (Stream<Path> entries = Files.list(directory)) {
+                for (Path entry : entries.toList()) {
+                    total++;
+                    if (executionIdFromStagedFileName(entry.getFileName().toString()) == null) {
+                        malformed++;
+                    } else if (Files.isSymbolicLink(entry)
+                            || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                        unsafe++;
+                    }
+                    FileTime modified = Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS);
+                    Instant timestamp = modified.toInstant();
+                    if (oldest == null || timestamp.isBefore(oldest)) oldest = timestamp;
+                }
+            }
+            long age = oldest == null ? 0 : Math.max(0, Instant.now().toEpochMilli() - oldest.toEpochMilli());
+            return new Inventory(true, total, malformed, unsafe, oldest, age);
+        } catch (IOException | RuntimeException unavailable) {
+            return new Inventory(false, total, malformed, unsafe, oldest, 0);
+        }
+    }
+
+    record Inventory(boolean available, int totalEntries, int malformedEntries,
+            int unsafeEntries, Instant oldestModifiedAt, long oldestAgeMillis) { }
 
     private CleanupDisposition cleanupOneUnderExecutionLock(Path staged, long executionId) {
         try {

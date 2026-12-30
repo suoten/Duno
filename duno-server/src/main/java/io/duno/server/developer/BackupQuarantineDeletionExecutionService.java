@@ -220,7 +220,7 @@ public class BackupQuarantineDeletionExecutionService {
     public ReconciliationStatus reconciliationStatus() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         long staleAfter = staleAfterMillis(executionTimeout);
-        return jdbc.queryForObject("""
+        ReconciliationStatus databaseStatus = jdbc.queryForObject("""
             SELECT COUNT(*) FILTER (WHERE e.status = 'PREPARING') AS pending_executions,
                    COUNT(*) FILTER (WHERE e.status = 'PREPARING'
                        AND e.last_heartbeat_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond'))
@@ -272,6 +272,14 @@ public class BackupQuarantineDeletionExecutionService {
                 rs.getLong("missing_files"),
                 rs.getLong("unclassified"),
                 staleAfter), staleAfter);
+        return new ReconciliationStatus(databaseStatus.pendingExecutions(),
+                databaseStatus.staleHeartbeatCandidates(), databaseStatus.oldestPendingHeartbeat(),
+                databaseStatus.awaitingManualReview(), databaseStatus.stagedMatch(),
+                databaseStatus.stagedMismatch(), databaseStatus.ambiguousCopies(),
+                databaseStatus.unsafeOrUnavailable(), databaseStatus.originalMatch(),
+                databaseStatus.originalMismatch(), databaseStatus.missingFiles(),
+                databaseStatus.unclassified(), databaseStatus.staleAfterMillis(),
+                stagedFileCleaner.inventory());
     }
 
     public ReconciliationReport reconcileAbandonedExecutionsWithReport() {
@@ -791,7 +799,7 @@ public class BackupQuarantineDeletionExecutionService {
             Instant oldestPendingHeartbeat, long awaitingManualReview, long stagedMatch,
             long stagedMismatch, long ambiguousCopies, long unsafeOrUnavailable,
             long originalMatch, long originalMismatch, long missingFiles, long unclassified,
-            long staleAfterMillis) { }
+            long staleAfterMillis, BackupQuarantineStagedFileCleaner.Inventory stagedFileInventory) { }
 
     public record ReconciliationReport(int staleCandidates, int recoveredExecutions,
             int skippedExecutions, int failedExecutions,
