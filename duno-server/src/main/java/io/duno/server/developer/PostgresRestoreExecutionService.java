@@ -86,6 +86,7 @@ public class PostgresRestoreExecutionService {
         Instant executionStartedAt = Instant.now();
         String status="FAILED";
         String detail="恢复执行失败";
+        String processGuardFailure = null;
         PostgresRestoreValidationService.VerificationResult verification = null;
         try {
             updateProgress(executionId, "PREPARING");
@@ -124,10 +125,22 @@ public class PostgresRestoreExecutionService {
                     updateProgress(executionId, "RESTORING");
                     nextHeartbeat = Instant.now().plusSeconds(10);
                 }
-                if(Files.size(errorLog)>maxLogBytes) { terminate(process); detail="pg_restore 错误日志超过限制，已终止恢复"; break; }
-                if(Instant.now().isAfter(deadline)) { terminate(process); detail="数据库恢复执行超时，事务已终止"; break; }
+                if(Files.size(errorLog)>maxLogBytes) {
+                    processGuardFailure="pg_restore 错误日志超过限制，已终止恢复";
+                    terminate(process);
+                    break;
+                }
+                if(Instant.now().isAfter(deadline)) {
+                    processGuardFailure="数据库恢复执行超时，事务已终止";
+                    terminate(process);
+                    break;
+                }
             }
-            if(!process.isAlive() && process.exitValue()==0 && Files.size(errorLog)<=maxLogBytes) {
+            if(Files.size(errorLog)>maxLogBytes && processGuardFailure==null) {
+                processGuardFailure="pg_restore 错误日志超过限制，恢复结果已拒绝接受";
+            }
+            if(processGuardFailure!=null) detail=processFailureDetail(processGuardFailure);
+            if(!process.isAlive() && process.exitValue()==0 && processGuardFailure==null) {
                 updateProgress(executionId, "VERIFYING");
                 verification = restoreValidation.verify(restoreApplicationName(executionId),
                     artifact.businessSnapshotJson);
@@ -136,8 +149,8 @@ public class PostgresRestoreExecutionService {
                 } else {
                     detail="pg_restore 已执行，但恢复后验证未通过：" + verification.detail();
                 }
-            } else if(!process.isAlive() && process.exitValue()!=0) {
-                detail="pg_restore 恢复失败；目标数据库事务已回滚，请检查工具日志和目标环境";
+            } else if(!process.isAlive() && process.exitValue()!=0 && processGuardFailure==null) {
+                detail=processFailureDetail(null);
             }
         } catch(InterruptedException interrupted) {
             Thread.currentThread().interrupt(); detail="数据库恢复被中断，目标数据库事务已终止";
@@ -281,6 +294,11 @@ public class PostgresRestoreExecutionService {
         if (updated != 1) {
             throw new IllegalStateException("恢复执行记录已不处于运行状态，已停止继续推进");
         }
+    }
+
+    static String processFailureDetail(String guardFailureDetail) {
+        if (guardFailureDetail != null && !guardFailureDetail.isBlank()) return guardFailureDetail;
+        return "pg_restore 恢复失败；目标数据库事务已回滚，请检查工具日志和目标环境";
     }
 
     static String terminalStage(String status) {
