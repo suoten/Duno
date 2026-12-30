@@ -101,7 +101,7 @@ class BackupOperationalAlertServiceTest {
 
         assertEquals("ACKNOWLEDGED", saved.status());
         verify(jdbc).update(contains("INSERT INTO duno_backup_operational_alert_action"),
-                eq(1L), eq(42L), eq("ACKNOWLEDGED"), eq("正在排查"), isNull());
+                eq(1L), eq(42L), eq("ACKNOWLEDGED"), eq("正在排查"), isNull(), isNull());
     }
 
     @Test
@@ -118,7 +118,7 @@ class BackupOperationalAlertServiceTest {
 
         assertEquals("RESOLVED", saved.status());
         verify(jdbc).update(contains("INSERT INTO duno_backup_operational_alert_action"),
-                eq(1L), eq(42L), eq("RESOLVED"), eq("已完成修复并验证"), isNull());
+                eq(1L), eq(42L), eq("RESOLVED"), eq("已完成修复并验证"), isNull(), isNull());
     }
 
     @Test
@@ -143,9 +143,9 @@ class BackupOperationalAlertServiceTest {
         assertEquals(84L, assigned.assigneeUserId());
         assertEquals(85L, reassigned.assigneeUserId());
         verify(jdbc).update(contains("target_user_id"), eq(1L), eq(42L), eq("ASSIGNED"),
-                eq("首轮分派"), eq(84L));
+                eq("首轮分派"), eq(84L), eq(84L));
         verify(jdbc).update(contains("target_user_id"), eq(1L), eq(42L), eq("REASSIGNED"),
-                eq("转交二线"), eq(85L));
+                eq("转交二线"), eq(85L), eq(85L));
         verify(jdbc).update(contains("INSERT INTO duno_user_notification"),
                 eq(84L), eq("BACKUP_ALERT_ASSIGNED"), eq("收到备份运维告警"),
                 contains("首轮分派"), eq(1L),
@@ -168,7 +168,7 @@ class BackupOperationalAlertServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.assign(1, 99, "分派"));
         assertThrows(IllegalStateException.class, () -> service.assign(1, 84, "分派"));
         verify(jdbc, never()).update(contains("INSERT INTO duno_backup_operational_alert_action"),
-                any(), any(), any(), any(), any());
+                any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

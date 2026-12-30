@@ -122,6 +122,10 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                         .anyMatch(candidate -> candidate.id() == operatorId));
                 assertTrue(assignmentProbe.assignedToCurrentUser(20).stream()
                         .anyMatch(item -> item.id() == operationalAlert.id()));
+                var performance = first.getBean(BackupOperationalAlertSlaService.class).performance(20);
+                assertTrue(performance.stream().anyMatch(item -> item.userId() == operatorId
+                        && item.assignedCount() >= 2 && item.openWorkloadCount() >= 2));
+
                 assertTrue(assignmentProbe.notifications(20).notifications().stream()
                         .anyMatch(item -> operationalAlert.id() == item.relatedAlertId()));
                 assertTrue(historyJdbc.queryForObject("""
@@ -129,6 +133,11 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                          WHERE user_id = ? AND related_alert_id = ?
                            AND notification_type = 'BACKUP_ALERT_ASSIGNED'
                         """, Integer.class, operatorId, operationalAlert.id()) == 1);
+                assertEquals(operatorId, historyJdbc.queryForObject("""
+                        SELECT assignee_user_id FROM duno_backup_operational_alert_action
+                         WHERE alert_id = ? AND action = 'ASSIGNED'
+                        """, Long.class, operationalAlert.id()));
+
                 assignmentProbe.assign(slaAlert.id(), operatorId, "CI SLA owner");
                 assertTrue(assignmentProbe.notifications(20).unreadCount() >= 2);
                 assertTrue(assignmentProbe.markAllNotificationsRead() >= 2);
@@ -158,6 +167,11 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     SELECT COUNT(*) FROM duno_backup_operational_alert_escalation
                      WHERE alert_id = ? AND stage = 'ACKNOWLEDGEMENT'
                     """, Integer.class, slaAlert.id()));
+            assertEquals(operatorId, historyJdbc.queryForObject("""
+                    SELECT assignee_user_id FROM duno_backup_operational_alert_escalation
+                     WHERE alert_id = ? AND stage = 'ACKNOWLEDGEMENT'
+                    """, Long.class, slaAlert.id()));
+
             assertEquals(1, historyJdbc.queryForObject("""
                     SELECT COUNT(*) FROM duno_user_notification
                      WHERE user_id = ? AND related_alert_id = ?

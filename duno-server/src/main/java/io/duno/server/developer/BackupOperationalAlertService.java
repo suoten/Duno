@@ -79,7 +79,7 @@ public class BackupOperationalAlertService {
                       assignee_user_id, assigned_at, assignment_note,
                       sla_escalation_count, last_sla_escalated_at
             """, this::mapAlert, actor, reason, alertId);
-        recordAction(alertId, actor, "ACKNOWLEDGED", reason, null);
+        recordAction(alertId, actor, "ACKNOWLEDGED", reason, null, current.assigneeUserId());
         return saved;
     }
 
@@ -104,7 +104,7 @@ public class BackupOperationalAlertService {
                       assignee_user_id, assigned_at, assignment_note,
                       sla_escalation_count, last_sla_escalated_at
             """, this::mapAlert, actor, note, alertId);
-        recordAction(alertId, actor, "RESOLVED", note, null);
+        recordAction(alertId, actor, "RESOLVED", note, null, current.assigneeUserId());
         return saved;
     }
 
@@ -134,7 +134,7 @@ public class BackupOperationalAlertService {
                       assignee_user_id, assigned_at, assignment_note,
                       sla_escalation_count, last_sla_escalated_at
             """, this::mapAlert, targetUserId, reason, alertId);
-        recordAction(alertId, actor, action, reason, targetUserId);
+        recordAction(alertId, actor, action, reason, targetUserId, targetUserId);
         String notificationType = "ASSIGNED".equals(action)
                 ? "BACKUP_ALERT_ASSIGNED" : "BACKUP_ALERT_REASSIGNED";
         String notificationNote = reason.length() > 300 ? reason.substring(0, 300) + "…" : reason;
@@ -299,12 +299,13 @@ public class BackupOperationalAlertService {
         }
     }
 
-    private void recordAction(long alertId, long actor, String action, String note, Long targetUserId) {
+    private void recordAction(long alertId, long actor, String action, String note,
+            Long targetUserId, Long assigneeUserId) {
         jdbc.update("""
             INSERT INTO duno_backup_operational_alert_action
-                (alert_id, actor_user_id, action, note, target_user_id)
-            VALUES (?, ?, ?, ?, ?)
-            """, alertId, actor, action, note, targetUserId);
+                (alert_id, actor_user_id, action, note, target_user_id, assignee_user_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """, alertId, actor, action, note, targetUserId, assigneeUserId);
     }
 
     private long actorId() {

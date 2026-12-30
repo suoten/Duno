@@ -148,6 +148,12 @@ public class BackupArtifactController {
         return ApiResponse.ok(operationalAlerts.markAllNotificationsRead(), traceId(request));
     }
 
+    @GetMapping("/operational-alerts/sla-performance")
+    public ApiResponse<List<BackupOperationalAlertSlaService.AssigneePerformance>> operationalAlertSlaPerformance(
+            @RequestParam(defaultValue = "50") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlertSla.performance(limit), traceId(request));
+    }
+
     @GetMapping("/operational-alerts/metrics")
     public ApiResponse<BackupOperationalAlertService.AlertMetrics> operationalAlertMetrics(
             HttpServletRequest request) {

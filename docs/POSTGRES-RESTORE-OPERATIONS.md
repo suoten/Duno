@@ -299,6 +299,33 @@ and individual or bulk read actions. This is an in-app delivery channel; it does
 not imply SMTP, push, or external messaging delivery. Notifications remain
 available after a page refresh because they are persisted in PostgreSQL.
 
+### Owner-scoped SLA performance
+
+The endpoint
+`GET /api/v1/developer/backup-artifacts/operational-alerts/sla-performance?limit=50`
+returns the last 30 days of per-owner alert work and SLA evidence. It reports
+current open/acknowledged workload, assignment and handoff action counts,
+acknowledgement and resolution actions, SLA-met counts, SLA-breach counts,
+compliance percentages, and average acknowledgement/resolution elapsed time.
+The report requires developer model-read permission and accepts limits from 1
+to 100.
+
+Migration V81 adds an immutable owner snapshot to newly recorded alert actions
+and SLA escalation evidence. Assignment/reassignment snapshots the target owner;
+acknowledgement and resolution snapshot the owner at the time of action; SLA
+escalation snapshots the owner responsible when the breach is recorded. The
+SLA notification trigger uses that same snapshot, so later reassignment cannot
+redirect an old escalation notification. Existing append-only history is not
+rewritten: rows predating V81 have NULL owner snapshots and are excluded from
+per-owner historical attribution rather than guessed.
+
+Compliance is calculated separately for acknowledgement and resolution as
+on-time recorded actions divided by on-time actions plus recorded SLA breaches.
+An action for an alert stage with an escalation record is not counted as on
+time. Average elapsed times are measured from first-seen time to the action
+timestamp. Assignment counts represent assignment/reassignment actions, not
+distinct alerts; current workload is a live count, not limited to 30 days.
+
 ### Alert ownership and personal work queue
 
 The alert center exposes an active-user assignee search at

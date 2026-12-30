@@ -73,6 +73,34 @@ class BackupOperationalAlertSlaServiceTest {
     }
 
     @Test
+    void returnsOwnerScopedSlaPerformanceAndThirtyDayWorkload() {
+        var expected = List.of(new BackupOperationalAlertSlaService.AssigneePerformance(
+                42L, "operator42", "Operator Forty Two", 2, 1, 8, 6, 4,
+                5, 1, 83.3, 3, 1, 75.0, 120_000.0, 900_000.0));
+        when(jdbc.query(contains("WITH action_stats AS"), any(RowMapper.class), eq(50)))
+                .thenReturn(expected);
+
+        var report = service.performance(50);
+
+        assertEquals(expected, report);
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        verify(jdbc).query(argThat(sql -> sql.contains("INTERVAL '30 days'")
+                && sql.contains("assignee_user_id")
+                && sql.contains("acknowledgement_sla_compliance_percent")
+                && sql.contains("resolution_sla_compliance_percent")
+                && sql.contains("average_resolution_ms")), any(RowMapper.class), eq(50));
+    }
+
+    @Test
+    void performanceRejectsInvalidLimitAndMissingReadPermission() {
+        assertThrows(IllegalArgumentException.class, () -> service.performance(101));
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        assertThrows(IdentityAccessDeniedException.class, () -> service.performance(20));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void rejectsInvalidSlaConfiguration() {
         assertThrows(IllegalArgumentException.class, () -> service(Duration.ZERO, Duration.ofMinutes(1),
                 Duration.ofMinutes(1), Duration.ofHours(1), Duration.ofHours(1), Duration.ofHours(1)));

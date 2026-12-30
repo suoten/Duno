@@ -1488,10 +1488,22 @@ type OperationalAlert = { id: number; eventType: string; severity: string; statu
 type OperationalAlertAction = { id: number; alertId: number; actorUserId: number; action: string; note: string; createdAt: string; targetUserId: number | null }
 type OperationalAlertAssigneeCandidate = { id: number; username: string; displayName: string }
 type OperationalAlertMetrics = { openCount: number; acknowledgedCount: number; criticalCount: number; eventsLast30Days: number; averageAcknowledgementMs: number | null; averageResolutionMs: number | null }
+type OperationalAlertAssigneePerformance = {
+  userId: number; username: string; displayName: string
+  openWorkloadCount: number; acknowledgedWorkloadCount: number
+  assignedCount: number; acknowledgedCount: number; resolvedCount: number
+  acknowledgementSlaMetCount: number; acknowledgementSlaBreachCount: number
+  acknowledgementSlaCompliancePercent: number | null
+  resolutionSlaMetCount: number; resolutionSlaBreachCount: number
+  resolutionSlaCompliancePercent: number | null
+  averageAcknowledgementMs: number | null; averageResolutionMs: number | null
+}
 type OperationalAlertNotification = { id: number; notificationType: string; title: string; message: string; relatedAlertId: number | null; createdAt: string; readAt: string | null }
 type OperationalAlertNotificationInbox = { unreadCount: number; notifications: OperationalAlertNotification[] }
 const operationalAlerts = ref<OperationalAlert[]>([])
 const operationalAlertMetrics = ref<OperationalAlertMetrics | null>(null)
+const operationalAlertPerformance = ref<OperationalAlertAssigneePerformance[]>([])
+const operationalAlertPerformanceLoading = ref(false)
 const operationalAlertNotificationInbox = ref<OperationalAlertNotificationInbox>({ unreadCount: 0, notifications: [] })
 const operationalAlertNotificationLoading = ref(false)
 const operationalAlertNotificationBusyId = ref<number | null>(null)
@@ -1648,6 +1660,20 @@ async function loadOperationalAlerts() {
         operationalAlertMetrics.value = null
         operationalAlertError.value = metricsCause instanceof Error ? metricsCause.message : '告警统计读取失败。'
       }
+      operationalAlertPerformanceLoading.value = true
+      try {
+        const performanceResponse = await fetch('/api/v1/developer/backup-artifacts/operational-alerts/sla-performance?limit=50', {
+          credentials: 'same-origin', headers: { Accept: 'application/json' },
+        })
+        const performanceBody = await performanceResponse.json() as ApiEnvelope<OperationalAlertAssigneePerformance[]>
+        if (!performanceResponse.ok || !performanceBody.success) throw new Error(performanceBody.message || '负责人 SLA 统计读取失败。')
+        operationalAlertPerformance.value = performanceBody.data
+      } catch (performanceCause) {
+        operationalAlertPerformance.value = []
+        operationalAlertError.value = performanceCause instanceof Error ? performanceCause.message : '负责人 SLA 统计读取失败。'
+      } finally {
+        operationalAlertPerformanceLoading.value = false
+      }
     }
   } catch (cause) {
     operationalAlertError.value = cause instanceof Error ? cause.message : '运维告警暂时不可用。'
@@ -1771,6 +1797,9 @@ function operationalAlertSeverityLabel(value: string) {
 }
 function operationalAlertActionLabel(value: string) {
   return ({ ACKNOWLEDGED: '确认接手', RESOLVED: '手动关闭', ASSIGNED: '指派负责人', REASSIGNED: '转交负责人' } as Record<string, string>)[value] ?? value
+}
+function operationalAlertPercent(value: number | null) {
+  return value === null || !Number.isFinite(value) ? '暂无数据' : value.toFixed(1) + '%'
 }
 function operationalAlertDuration(value: number | null) {
   if (value === null || !Number.isFinite(value)) return '暂无数据'
@@ -2509,6 +2538,31 @@ watch(securityTab, (tab) => {
               <div class="alert-metric"><small>平均确认耗时</small><strong>{{ operationalAlertDuration(operationalAlertMetrics.averageAcknowledgementMs) }}</strong></div>
               <div class="alert-metric"><small>平均解决耗时</small><strong>{{ operationalAlertDuration(operationalAlertMetrics.averageResolutionMs) }}</strong></div>
             </div>
+            <section v-if="!operationalAlertMineOnly" class="alert-performance-panel">
+              <div class="alert-performance-heading">
+                <div><strong>负责人工作量与 SLA 表现</strong><small>统计最近 30 天已记录的处理动作与 SLA 升级；历史负责人无法确认的旧记录不计入个人归属。</small></div>
+                <span>{{ operationalAlertPerformanceLoading ? '正在统计…' : operationalAlertPerformance.length + ' 位负责人' }}</span>
+              </div>
+              <div v-if="operationalAlertPerformance.length" class="alert-performance-table-wrap">
+                <table class="alert-performance-table">
+                  <thead><tr>
+                    <th>负责人</th><th>当前待处理</th><th>指派/转交次数</th><th>确认 SLA</th><th>解决 SLA</th><th>平均确认</th><th>平均解决</th>
+                  </tr></thead>
+                  <tbody>
+                    <tr v-for="person in operationalAlertPerformance" :key="person.userId">
+                      <td><strong>{{ person.displayName || person.username }}</strong><small>{{ person.username }} · #{{ person.userId }}</small></td>
+                      <td>{{ person.openWorkloadCount }} 待处理 / {{ person.acknowledgedWorkloadCount }} 已接手</td>
+                      <td>{{ person.assignedCount }}</td>
+                      <td><strong>{{ operationalAlertPercent(person.acknowledgementSlaCompliancePercent) }}</strong><small>{{ person.acknowledgementSlaMetCount }} 达标 / {{ person.acknowledgementSlaBreachCount }} 逾期</small></td>
+                      <td><strong>{{ operationalAlertPercent(person.resolutionSlaCompliancePercent) }}</strong><small>{{ person.resolutionSlaMetCount }} 达标 / {{ person.resolutionSlaBreachCount }} 逾期</small></td>
+                      <td>{{ operationalAlertDuration(person.averageAcknowledgementMs) }}</td>
+                      <td>{{ operationalAlertDuration(person.averageResolutionMs) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-else class="alert-notification-empty">{{ operationalAlertPerformanceLoading ? '正在读取负责人统计…' : '最近 30 天暂无可归属到负责人的处理记录。' }}</p>
+            </section>
             <div class="alert-filter-bar">
               <input v-model="operationalAlertSearch" type="search" placeholder="搜索事件类型或告警说明" aria-label="搜索告警">
               <select v-model="operationalAlertStatusFilter" aria-label="按告警状态筛选">
