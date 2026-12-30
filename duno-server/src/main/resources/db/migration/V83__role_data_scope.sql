@@ -33,7 +33,10 @@ BEGIN
                       CONSTRAINT = 'ck_duno_privileged_role_data_scope';
         END IF;
     END IF;
-    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
 END;
 $$;
 
