@@ -25,10 +25,10 @@ class DataModelDraftServiceTest {
         var fields = List.of(new DataModelDraftService.FieldDefinition(
                 "name", "名称", "STRING", true, false, 80, 0));
         var actual = List.of(
-                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null),
-                new DataModelDraftService.ActualColumn("name", "character varying", "varchar", false, 80),
-                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null),
-                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null));
+                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, null, null, false),
+                new DataModelDraftService.ActualColumn("name", "character varying", "varchar", false, 80, null, null, false),
+                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false),
+                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false));
 
         assertTrue(DataModelDraftService.comparePhysicalColumns(fields, actual).isEmpty());
     }
@@ -40,11 +40,11 @@ class DataModelDraftServiceTest {
                 new DataModelDraftService.FieldDefinition(
                         "age", "年龄", "INTEGER", false, false, null, 1));
         var actual = List.of(
-                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null),
-                new DataModelDraftService.ActualColumn("name", "text", "text", true, null),
-                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null),
-                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null),
-                new DataModelDraftService.ActualColumn("legacy_code", "text", "text", true, null));
+                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, null, null, false),
+                new DataModelDraftService.ActualColumn("name", "text", "text", true, null, null, null, false),
+                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false),
+                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false),
+                new DataModelDraftService.ActualColumn("legacy_code", "text", "text", true, null, null, null, false));
 
         var drift = DataModelDraftService.comparePhysicalColumns(fields, actual);
 
@@ -55,6 +55,52 @@ class DataModelDraftServiceTest {
                 item.columnName().equals("age") && item.status().equals("MISSING")));
         assertTrue(drift.stream().anyMatch(item ->
                 item.columnName().equals("legacy_code") && item.status().equals("UNEXPECTED")));
+    }
+
+    @Test
+    void schemaDriftComparisonDetectsUniqueConstraintAndDecimalPrecisionDrift() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition(
+                        "external_ref", "外部编号", "STRING", false, true, 64, 0),
+                new DataModelDraftService.FieldDefinition(
+                        "credit_limit", "信用额度", "DECIMAL", false, false, null, 1));
+        var actual = List.of(
+                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, 64, 0, false),
+                new DataModelDraftService.ActualColumn("external_ref", "character varying", "varchar", false, 64, null, null, false),
+                new DataModelDraftService.ActualColumn("credit_limit", "numeric", "numeric", true, null, 12, 2, false),
+                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false),
+                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false));
+
+        var drift = DataModelDraftService.comparePhysicalColumns(fields, actual);
+
+        assertEquals(2, drift.size());
+        var unique = drift.stream().filter(item -> item.columnName().equals("external_ref"))
+                .findFirst().orElseThrow();
+        assertEquals(true, unique.expectedUnique());
+        assertEquals(false, unique.actualUnique());
+        var decimal = drift.stream().filter(item -> item.columnName().equals("credit_limit"))
+                .findFirst().orElseThrow();
+        assertEquals(18, decimal.expectedPrecision());
+        assertEquals(12, decimal.actualPrecision());
+        assertEquals(4, decimal.expectedScale());
+        assertEquals(2, decimal.actualScale());
+    }
+
+    @Test
+    void schemaDriftComparisonAcceptsMatchingUniqueAndDecimalContracts() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition(
+                        "external_ref", "外部编号", "STRING", false, true, 64, 0),
+                new DataModelDraftService.FieldDefinition(
+                        "credit_limit", "信用额度", "DECIMAL", false, false, null, 1));
+        var actual = List.of(
+                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, 64, 0, false),
+                new DataModelDraftService.ActualColumn("external_ref", "character varying", "varchar", false, 64, null, null, true),
+                new DataModelDraftService.ActualColumn("credit_limit", "numeric", "numeric", true, null, 18, 4, false),
+                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false),
+                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false));
+
+        assertTrue(DataModelDraftService.comparePhysicalColumns(fields, actual).isEmpty());
     }
 
     @Test
