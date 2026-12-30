@@ -129,7 +129,7 @@ public class BackupQuarantineDeletionReviewService {
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('BACKUP_QUARANTINE_DELETION_MANUALLY_REVIEWED', ?, ?, jsonb_build_object(
                     'deletionExecutionId', ?, 'deletionRequestId', ?, 'quarantineId', ?, 'disposition', ?,
-                    'recoveryAssessment', ?, 'reason', ?))
+                    'recoveryAssessment', CAST(? AS VARCHAR), 'reason', ?))
                 """, actor, actor, executionId, target.deletionRequestId(), target.quarantineId(),
                     decision, target.assessment(), note);
             return saved;
