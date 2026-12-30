@@ -37,16 +37,19 @@ class PostgresBackupSnapshotServiceTest {
         assertEquals("00000003-0000001B-1", session.snapshotId());
         assertEquals(Instant.parse("2026-12-29T00:00:00Z"), session.capturedAt());
         assertTrue(session.age().toMillis() >= 0);
-        assertTrue(session.manifestJson().contains("\"formatVersion\":2"));
+        assertTrue(session.manifestJson().contains("\"formatVersion\":3"));
         assertTrue(session.manifestJson().contains("\"migrationVersion\":\"35\""));
         assertTrue(session.manifestJson().contains("\"tableRowSha256\""));
         verify(statement).execute("SET LOCAL application_name = 'duno-backup-42'");
         verify(statement).execute(contains("idle_in_transaction_session_timeout"));
         verify(tableDigests).normalizeSession(connection);
-        verify(tableDigests, times(PostgresRestoreValidationService.REQUIRED_TABLES.size()))
+        verify(tableDigests, times(PostgresRestoreValidationService.SNAPSHOT_TABLES.size()))
                 .digest(eq(connection), anyString());
         assertTrue(session.manifestJson().contains("\"duno_user\":4"));
         assertTrue(session.manifestJson().contains("\"duno_restore_rehearsal\":4"));
+        assertTrue(session.manifestJson().contains("\"duno_backup_operational_alert\":4"));
+        assertTrue(session.manifestJson().contains("\"duno_backup_operational_alert_escalation\":4"));
+        assertTrue(session.manifestJson().contains("\"duno_user_notification\":4"));
         verify(connection).setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
         verify(connection).setReadOnly(true);
         verify(connection).setAutoCommit(false);
