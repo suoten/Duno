@@ -13,10 +13,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserDepartmentAssignmentService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public UserDepartmentAssignmentService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public UserDepartmentAssignmentService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                           UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional
@@ -26,6 +29,9 @@ public class UserDepartmentAssignmentService {
             throw new IllegalArgumentException("用户ID和部门ID必须大于0");
         }
         long actorId = actorId();
+        dataScopes.requireUserWithinCurrentScope(userId);
+        dataScopes.requireDepartmentWithinCurrentScope(departmentId);
+
         Long currentDepartmentId;
         try {
             currentDepartmentId = jdbc.queryForObject(
