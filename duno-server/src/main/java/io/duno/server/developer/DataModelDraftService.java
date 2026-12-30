@@ -341,8 +341,8 @@ public class DataModelDraftService {
         }
         validateFields(previous);
         validateFields(current);
-        validateIndexes(previousIndexes, previous);
-        validateIndexes(currentIndexes, current);
+        validateIndexes(previous, previousIndexes);
+        validateIndexes(current, currentIndexes);
         String table = physicalTableName(model.modelCode());
         java.util.Map<String, FieldDefinition> oldByCode = new java.util.LinkedHashMap<>();
         java.util.Map<String, FieldDefinition> newByCode = new java.util.LinkedHashMap<>();
