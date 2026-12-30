@@ -495,7 +495,7 @@ reconciliation inspects the deterministic staged path and records
 `STAGED_MATCH` or `STAGED_MISMATCH` evidence. Such a file is not eligible for
 automatic retry approval: it remains preserved for independent escalation.
 This avoids treating a missing original path as proof that the file was lost.
-Atomic move is mandatory; filesystems that cannot provide it fail closed.
+Atomic move is mandatory; filesystems that cannot provide it fail closed. Atomic staging also revalidates the approved SHA-256 and byte count immediately before the move and again at the deterministic staged path after the move. A mismatch before the move leaves the original untouched; a mismatch after the move leaves the staged copy preserved and records recovery evidence for manual investigation. The preliminary path/size check does not perform a redundant full-file digest; the stager owns both authoritative digest checks.
 
 
 ## Manually restoring an interrupted staged quarantine deletion

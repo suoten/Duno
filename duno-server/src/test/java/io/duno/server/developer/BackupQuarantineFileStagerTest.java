@@ -40,6 +40,45 @@ class BackupQuarantineFileStagerTest {
     }
 
     @Test
+    void refusesToStageFileThatDoesNotMatchApprovedDigestAndSize() throws Exception {
+        Path source = root.resolve(".duno-quarantine/backup.dump");
+        Files.writeString(source, "changed after approval");
+        BackupQuarantineFileStager stager = stager();
+        String wrongSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest("original approved content".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        assertThrows(IOException.class, () -> stager.stage(source, 41, wrongSha,
+                "original approved content".length()));
+        assertTrue(Files.isRegularFile(source), "a manifest mismatch must not move the source");
+        assertEquals("changed after approval", Files.readString(source));
+        assertFalse(Files.exists(root.resolve(".duno-quarantine-pending/41.pending")));
+    }
+
+    @Test
+    void validatesTheApprovedManifestAtTheDeterministicStagedPath() throws Exception {
+        String content = "approved content";
+        Path source = root.resolve(".duno-quarantine/backup.dump");
+        Files.writeString(source, content);
+        String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        Path staged = stager().stage(source, 43, sha, content.length());
+
+        assertEquals(root.resolve(".duno-quarantine-pending/43.pending"), staged);
+        assertEquals(content, Files.readString(staged));
+        assertFalse(Files.exists(source));
+    }
+
+    @Test
+    void rejectsInvalidManifestBeforeMovingSource() throws Exception {
+        Path source = root.resolve(".duno-quarantine/backup.dump");
+        Files.writeString(source, "approved backup content");
+
+        assertThrows(IllegalArgumentException.class, () -> stager().stage(source, 44, "not-a-sha", 24));
+        assertTrue(Files.exists(source));
+        assertFalse(Files.exists(root.resolve(".duno-quarantine-pending/44.pending")));
+    }
+
+    @Test
     void stagedFileSurvivesHardJvmExitImmediatelyAfterProductionAtomicMove() throws Exception {
         String content = "survives a hard JVM exit";
         Path source = root.resolve(".duno-quarantine/backup.dump");

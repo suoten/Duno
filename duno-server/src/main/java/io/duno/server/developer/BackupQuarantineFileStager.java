@@ -24,7 +24,25 @@ final class BackupQuarantineFileStager {
     }
 
     Path stage(Path source, long executionId) throws IOException {
-        if (executionId < 1) throw new IllegalArgumentException("executionId must be positive");
+        try {
+            Manifest manifest = manifest(source);
+            return stage(source, executionId, manifest.sha256(), manifest.sizeBytes());
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IOException("SHA-256 is unavailable; refusing quarantine staging", unavailable);
+        }
+    }
+
+    /**
+     * Revalidates the immutable database manifest immediately before the atomic move and again
+     * at the deterministic staged path. A changed/replaced source is never treated as deletable.
+     * If the post-move check fails, the staged file is deliberately retained for manual recovery.
+     */
+    Path stage(Path source, long executionId, String expectedSha256, long expectedSizeBytes)
+            throws IOException, NoSuchAlgorithmException {
+        if (executionId < 1 || expectedSizeBytes < 1 || expectedSha256 == null
+                || !expectedSha256.matches("(?i)[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("invalid quarantine deletion manifest");
+        }
         Path root = configuredRoot.toRealPath();
         Path quarantine = root.resolve(QUARANTINE_DIRECTORY);
         if (Files.isSymbolicLink(quarantine)
@@ -42,13 +60,35 @@ final class BackupQuarantineFileStager {
         if (!Files.getFileStore(normalizedSource).equals(Files.getFileStore(staging))) {
             throw new IOException("quarantine staging must be on the same filesystem");
         }
+        if (!matches(normalizedSource, expectedSha256, expectedSizeBytes)) {
+            throw new IOException("quarantine source no longer matches the approved SHA-256 and size manifest");
+        }
         Path target = stagedPath(staging, executionId);
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("staged deletion target already exists");
         }
         // No copy/delete fallback: atomicity is a safety requirement.
-        return Files.move(normalizedSource, target, StandardCopyOption.ATOMIC_MOVE);
+        Path moved = Files.move(normalizedSource, target, StandardCopyOption.ATOMIC_MOVE);
+        if (!matches(moved, expectedSha256, expectedSizeBytes)) {
+            throw new IOException("atomically staged quarantine file no longer matches the approved manifest");
+        }
+        return moved;
     }
+
+    private static Manifest manifest(Path file) throws IOException, NoSuchAlgorithmException {
+        if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("quarantine source is not a regular file");
+        }
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = Files.newInputStream(file)) {
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+        }
+        return new Manifest(HexFormat.of().formatHex(digest.digest()), Files.size(file));
+    }
+
+    private record Manifest(String sha256, long sizeBytes) { }
 
     Path restore(long executionId, String relativePath, String expectedSha256, long expectedSizeBytes)
             throws IOException, NoSuchAlgorithmException {

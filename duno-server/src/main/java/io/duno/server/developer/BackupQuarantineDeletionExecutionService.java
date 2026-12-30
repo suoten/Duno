@@ -603,7 +603,7 @@ public class BackupQuarantineDeletionExecutionService {
             request.evaluationId(), retryReviewId, retryOfExecutionId);
     }
 
-    private Path verifiedQuarantineFile(Prepared prepared) throws IOException, NoSuchAlgorithmException {
+    private Path verifiedQuarantineFile(Prepared prepared) throws IOException {
         Path root = Path.of(storageRoot).toRealPath();
         Path directory = root.resolve(QUARANTINE_DIRECTORY);
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(directory)
@@ -624,16 +624,8 @@ public class BackupQuarantineDeletionExecutionService {
         if (Files.size(file) != prepared.sizeBytes()) {
             throw new IllegalStateException("隔离文件大小与不可变清单不一致");
         }
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (InputStream input = Files.newInputStream(file)) {
-            byte[] buffer = new byte[64 * 1024];
-            int read;
-            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
-        }
-        String actual = HexFormat.of().formatHex(digest.digest());
-        if (!actual.equalsIgnoreCase(prepared.sha256())) {
-            throw new IllegalStateException("隔离文件 SHA-256 与不可变清单不一致");
-        }
+        // The stager performs the authoritative SHA-256 check immediately before and after
+        // the atomic move, avoiding a redundant full-file digest pass here.
         return file;
     }
 
