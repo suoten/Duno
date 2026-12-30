@@ -36,4 +36,4 @@ Before enabling the cron:
 4. Confirm the service actor is active and has `developer.model.manage`.
 5. Review backup execution history and operational alerts after the first scheduled run.
 
-The cron is evaluated independently by each application instance. Deployments with multiple active Duno instances should currently designate one instance to run this schedule, or keep the cron disabled on secondary instances. The backup execution record and reconciliation mechanisms remain the source of execution history; the cron itself is not a distributed scheduler.
+The cron is evaluated independently by each application instance, but every occurrence first acquires a PostgreSQL session-level advisory lock. Only the instance holding that lock may start the backup; other instances skip the occurrence. The lock is released in a `finally` block and also released automatically if the database session closes. The backup execution record and reconciliation mechanisms remain the source of execution history.
