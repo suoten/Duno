@@ -95,6 +95,30 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             var operationalAlert = alertService.observe(
                     "CI_OPERATIONAL_ALERT_LIFECYCLE", "WARNING", "integration alert");
             assertEquals("OPEN", operationalAlert.status());
+            String operatorName = historyJdbc.queryForObject("""
+                    SELECT username FROM duno_user WHERE status = 'ACTIVE' ORDER BY id LIMIT 1
+                    """, String.class);
+            Long operatorId = historyJdbc.queryForObject("""
+                    SELECT id FROM duno_user WHERE username = ?
+                    """, Long.class, operatorName);
+            org.springframework.security.core.context.SecurityContextHolder.getContext()
+                    .setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+                            .authenticated(operatorName, "n/a", java.util.List.of()));
+            try {
+                BackupOperationalAlertService assignmentProbe = new BackupOperationalAlertService(
+                        historyJdbc, mock(PermissionAuthorizationService.class));
+                var assigned = assignmentProbe.assign(operationalAlert.id(), operatorId, "CI integration assignment");
+                assertEquals(operatorId, assigned.assigneeUserId());
+                assertEquals("CI integration assignment", historyJdbc.queryForObject("""
+                        SELECT assignment_note FROM duno_backup_operational_alert WHERE id = ?
+                        """, String.class, operationalAlert.id()));
+                assertEquals(operatorId, historyJdbc.queryForObject("""
+                        SELECT target_user_id FROM duno_backup_operational_alert_action
+                         WHERE alert_id = ? AND action = 'ASSIGNED'
+                        """, Long.class, operationalAlert.id()));
+            } finally {
+                org.springframework.security.core.context.SecurityContextHolder.clearContext();
+            }
             alertService.resolve("CI_OPERATIONAL_ALERT_LIFECYCLE");
             assertEquals("RESOLVED", historyJdbc.queryForObject("""
                     SELECT status FROM duno_backup_operational_alert WHERE id = ?

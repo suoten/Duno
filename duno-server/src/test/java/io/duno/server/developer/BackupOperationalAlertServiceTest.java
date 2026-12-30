@@ -122,6 +122,56 @@ class BackupOperationalAlertServiceTest {
     }
 
     @Test
+    void assignsAndReassignsActiveAlertWithAuditedTarget() {
+        authenticate();
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator")))
+                .thenReturn(42L);
+        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq(1L)))
+                .thenReturn(alert(1, "OPEN", 2), alert(1, "ACKNOWLEDGED", 2));
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user WHERE id = ?"), eq(Long.class), eq(84L)))
+                .thenReturn(84L);
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user WHERE id = ?"), eq(Long.class), eq(85L)))
+                .thenReturn(85L);
+        when(jdbc.queryForObject(contains("SET assignee_user_id"), any(RowMapper.class),
+                eq(84L), eq("首轮分派"), eq(1L))).thenReturn(alertAssigned(1, "OPEN", 84L));
+        when(jdbc.queryForObject(contains("SET assignee_user_id"), any(RowMapper.class),
+                eq(85L), eq("转交二线"), eq(1L))).thenReturn(alertAssigned(1, "ACKNOWLEDGED", 85L));
+
+        var assigned = service.assign(1, 84, "首轮分派");
+        var reassigned = service.assign(1, 85, "转交二线");
+
+        assertEquals(84L, assigned.assigneeUserId());
+        assertEquals(85L, reassigned.assigneeUserId());
+        verify(jdbc).update(contains("target_user_id"), eq(1L), eq(42L), eq("ASSIGNED"),
+                eq("首轮分派"), eq(84L));
+        verify(jdbc).update(contains("target_user_id"), eq(1L), eq(42L), eq("REASSIGNED"),
+                eq("转交二线"), eq(85L));
+    }
+
+    @Test
+    void assignmentRejectsInactiveOrMissingTargetAndResolvedAlerts() {
+        authenticate();
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator")))
+                .thenReturn(42L);
+        when(jdbc.queryForObject(contains("FOR UPDATE"), any(RowMapper.class), eq(1L)))
+                .thenReturn(alert(1, "OPEN", 2), alert(1, "RESOLVED", 2));
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user WHERE id = ?"), eq(Long.class), eq(99L)))
+                .thenThrow(new org.springframework.dao.EmptyResultDataAccessException(1));
+        assertThrows(IllegalArgumentException.class, () -> service.assign(1, 99, "分派"));
+        assertThrows(IllegalStateException.class, () -> service.assign(1, 84, "分派"));
+        verify(jdbc, never()).update(contains("INSERT INTO duno_backup_operational_alert_action"),
+                any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void assignmentRequiresManagePermissionBeforeDatabaseAccess() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        assertThrows(IdentityAccessDeniedException.class, () -> service.assign(1, 84, "分派"));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void cannotAcknowledgeAlreadyResolvedAlert() {
         authenticate();
         when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator")))
@@ -155,6 +205,14 @@ class BackupOperationalAlertServiceTest {
                 UsernamePasswordAuthenticationToken.authenticated("operator", "n/a", List.of()));
     }
 
+    private BackupOperationalAlertService.Alert alertAssigned(long id, String status, long assignee) {
+        var base = alert(id, status, 2);
+        return new BackupOperationalAlertService.Alert(base.id(), base.eventType(), base.severity(),
+                base.status(), base.summary(), base.firstSeenAt(), base.lastSeenAt(), base.acknowledgedAt(),
+                base.acknowledgedBy(), base.acknowledgementNote(), base.resolvedAt(), base.resolvedBy(),
+                base.resolutionReason(), base.occurrenceCount(), assignee, Instant.now(), "分派说明");
+    }
+
     private BackupOperationalAlertService.Alert alert(long id, String status, long occurrences) {
         Instant now = Instant.now();
         boolean acknowledged = "ACKNOWLEDGED".equals(status) || "RESOLVED".equals(status);
@@ -162,6 +220,6 @@ class BackupOperationalAlertServiceTest {
         return new BackupOperationalAlertService.Alert(id, "BACKUP_STORAGE_LOW_SPACE", "WARNING",
                 status, "low", now, now, acknowledged ? now : null, acknowledged ? 42L : null,
                 acknowledged ? "已确认" : null, resolved ? now : null, resolved ? 42L : null,
-                resolved ? "已处理" : null, occurrences);
+                resolved ? "已处理" : null, occurrences, null, null, null);
     }
 }

@@ -120,6 +120,14 @@ public class BackupArtifactController {
         return ApiResponse.ok(operationalAlerts.metrics(), traceId(request));
     }
 
+    @PostMapping("/operational-alerts/{alertId}/assign")
+    public ApiResponse<BackupOperationalAlertService.Alert> assignOperationalAlert(
+            @PathVariable long alertId, @Valid @RequestBody AlertAssignmentRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlerts.assign(alertId, body.targetUserId(), body.note()),
+                traceId(request));
+    }
+
     @PostMapping("/operational-alerts/{alertId}/acknowledge")
     public ApiResponse<BackupOperationalAlertService.Alert> acknowledgeOperationalAlert(
             @PathVariable long alertId, @Valid @RequestBody AlertActionRequest body,
@@ -379,6 +387,8 @@ public class BackupArtifactController {
             @NotBlank @Size(max = 500) String reason) { }
 
     public record AlertActionRequest(@NotBlank @Size(max = 500) String note) { }
+    public record AlertAssignmentRequest(@Min(1) long targetUserId,
+            @NotBlank @Size(max = 500) String note) { }
 
     public record AttestRequest(@NotBlank @Size(min = 64, max = 64) String observedSha256,
                                 @Min(1) long observedSizeBytes) { }

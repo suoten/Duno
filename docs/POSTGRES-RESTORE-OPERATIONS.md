@@ -280,7 +280,15 @@ Durations are measured from first observation to the corresponding action;
 missing samples are returned as null rather than zero. The endpoint requires
 developer model-read permission.
 
-The web alert center displays these measures and supports client-side filtering
+Alert ownership is managed through
+`POST /api/v1/developer/backup-artifacts/operational-alerts/{alertId}/assign`.
+The request contains an active Duno user ID as `targetUserId` and a required
+1–500 character `note`. Repeated assignment records a reassignment rather than
+overwriting the audit trail. Resolved alerts cannot be assigned. The alert
+history exposes the current assignee and assignment timestamp; action history
+records the assigning operator, target user, action type, reason, and timestamp.
+Assignment requires developer model-manage permission and validates that the
+target account is active.\n\nThe web alert center displays these measures and supports client-side filtering
 by active/open/acknowledged/resolved state, severity, and event type or summary.
 Filtering does not change server-side records or the 100-event history retrieval
 limit; use the API's bounded history query for a larger operational workflow.

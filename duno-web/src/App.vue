@@ -1484,8 +1484,8 @@ type RetentionCandidate = { artifactId: number; storageReference: string; sha256
 type RetentionPlan = { minimumAgeDays: number; retainLatestPerKind: number; totalArtifacts: number; returnedArtifacts: number; eligibleCandidateCount: number; evaluatedAt: string; candidates: RetentionCandidate[]; safetyNote: string }
 type RestoreVerificationCheck = { name: string; status: string; detail?: string; table?: string; baselineRowCount?: number; restoredRowCount?: number; rowCountMatches?: boolean; baselineSha256?: string | null; restoredSha256?: string | null; sha256Matches?: boolean | null }
 type RestoreReport = { artifact: { id: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<Omit<RestoreExecution, 'executionId' | 'backupArtifactId' | 'startedBy'> & { id: number; startedBy: number; verificationChecks: RestoreVerificationCheck[]; failureDiagnosis: { category: string; recommendedAction: string } | null }>; evidenceInterpretation: string }
-type OperationalAlert = { id: number; eventType: string; severity: string; status: string; summary: string; firstSeenAt: string; lastSeenAt: string; acknowledgedAt: string | null; acknowledgedBy: number | null; acknowledgementNote: string | null; resolvedAt: string | null; resolvedBy: number | null; resolutionReason: string | null; occurrenceCount: number }
-type OperationalAlertAction = { id: number; alertId: number; actorUserId: number; action: string; note: string; createdAt: string }
+type OperationalAlert = { id: number; eventType: string; severity: string; status: string; summary: string; firstSeenAt: string; lastSeenAt: string; acknowledgedAt: string | null; acknowledgedBy: number | null; acknowledgementNote: string | null; resolvedAt: string | null; resolvedBy: number | null; resolutionReason: string | null; occurrenceCount: number; assigneeUserId: number | null; assignedAt: string | null; assignmentNote: string | null }
+type OperationalAlertAction = { id: number; alertId: number; actorUserId: number; action: string; note: string; createdAt: string; targetUserId: number | null }
 type OperationalAlertMetrics = { openCount: number; acknowledgedCount: number; criticalCount: number; eventsLast30Days: number; averageAcknowledgementMs: number | null; averageResolutionMs: number | null }
 const operationalAlerts = ref<OperationalAlert[]>([])
 const operationalAlertMetrics = ref<OperationalAlertMetrics | null>(null)
@@ -1612,6 +1612,41 @@ async function handleOperationalAlert(alert: OperationalAlert, action: 'acknowle
     operationalAlertBusyId.value = null
   }
 }
+async function assignOperationalAlert(alert: OperationalAlert) {
+  if (operationalAlertBusyId.value !== null || alert.status === 'RESOLVED') return
+  const rawTarget = window.prompt('请输入负责人的 Duno 用户 ID')
+  if (rawTarget === null) return
+  const targetUserId = Number(rawTarget.trim())
+  if (!Number.isSafeInteger(targetUserId) || targetUserId < 1) {
+    operationalAlertError.value = '负责人用户 ID 必须是正整数。'
+    return
+  }
+  const note = window.prompt('分派或转交说明（必填）')
+  if (note === null) return
+  if (!note.trim() || note.trim().length > 500) {
+    operationalAlertError.value = '分派说明必须为1到500个字符。'
+    return
+  }
+  operationalAlertBusyId.value = alert.id
+  operationalAlertError.value = ''
+  operationalAlertMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch(`/api/v1/developer/backup-artifacts/operational-alerts/${alert.id}/assign`, {
+      method: 'POST', credentials: 'same-origin', headers,
+      body: JSON.stringify({ targetUserId, note: note.trim() }),
+    })
+    const body = await response.json() as ApiEnvelope<OperationalAlert>
+    if (!response.ok || !body.success) throw new Error(body.message || '告警分派失败。')
+    operationalAlertMessage.value = `告警 #${alert.id} 已分派给用户 #${targetUserId}。`
+    await loadOperationalAlerts()
+    if (operationalAlertHistoryId.value === alert.id) await loadOperationalAlertActions(alert.id)
+  } catch (cause) {
+    operationalAlertError.value = cause instanceof Error ? cause.message : '告警分派失败。'
+  } finally {
+    operationalAlertBusyId.value = null
+  }
+}
 async function loadOperationalAlertActions(alertId: number) {
   operationalAlertError.value = ''
   operationalAlertHistoryId.value = alertId
@@ -1632,6 +1667,9 @@ function operationalAlertStatusLabel(value: string) {
 }
 function operationalAlertSeverityLabel(value: string) {
   return ({ INFO: '提示', WARNING: '警告', CRITICAL: '严重' } as Record<string, string>)[value] ?? value
+}
+function operationalAlertActionLabel(value: string) {
+  return ({ ACKNOWLEDGED: '确认接手', RESOLVED: '手动关闭', ASSIGNED: '指派负责人', REASSIGNED: '转交负责人' } as Record<string, string>)[value] ?? value
 }
 function operationalAlertDuration(value: number | null) {
   if (value === null || !Number.isFinite(value)) return '暂无数据'
@@ -2365,9 +2403,11 @@ watch(securityTab, (tab) => {
                   <p>{{ alert.summary }}</p>
                   <small>首次：{{ formatDate(alert.firstSeenAt) }} · 最近：{{ formatDate(alert.lastSeenAt) }} · 发生 {{ alert.occurrenceCount }} 次</small>
                   <small v-if="alert.acknowledgedAt">确认人 #{{ alert.acknowledgedBy }} · {{ formatDate(alert.acknowledgedAt) }} · {{ alert.acknowledgementNote }}</small>
+                  <small v-if="alert.assigneeUserId">负责人 #{{ alert.assigneeUserId }} · 分派于 {{ formatDate(alert.assignedAt) }} · {{ alert.assignmentNote }}</small>
                   <small v-if="alert.resolvedAt">关闭：{{ formatDate(alert.resolvedAt) }} · {{ alert.resolvedBy ? '操作人 #' + alert.resolvedBy : '自动巡检' }} · {{ alert.resolutionReason }}</small>
                 </div>
                 <div class="alert-actions">
+                  <button v-if="alert.status !== 'RESOLVED'" class="text-button" type="button" :disabled="operationalAlertBusyId !== null" @click="assignOperationalAlert(alert)">{{ alert.assigneeUserId ? '转交负责人' : '指派负责人' }}</button>
                   <button v-if="alert.status === 'OPEN'" class="text-button" type="button" :disabled="operationalAlertBusyId !== null" @click="handleOperationalAlert(alert, 'acknowledge')">确认接手</button>
                   <button v-if="alert.status !== 'RESOLVED'" class="text-button" type="button" :disabled="operationalAlertBusyId !== null" @click="handleOperationalAlert(alert, 'resolve')">手动关闭</button>
                   <button class="text-button" type="button" @click="operationalAlertHistoryId === alert.id ? (operationalAlertHistoryId = null, operationalAlertActions = []) : loadOperationalAlertActions(alert.id)">处理历史</button>
@@ -2375,7 +2415,7 @@ watch(securityTab, (tab) => {
                 <div v-if="operationalAlertHistoryId === alert.id" class="alert-history">
                   <strong>处理记录</strong>
                   <p v-for="entry in operationalAlertActions" :key="entry.id">
-                    {{ entry.action === 'ACKNOWLEDGED' ? '确认接手' : '手动关闭' }} · 操作人 #{{ entry.actorUserId }} · {{ formatDate(entry.createdAt) }}<br>
+                    {{ operationalAlertActionLabel(entry.action) }} · 操作人 #{{ entry.actorUserId }}<span v-if="entry.targetUserId"> · 目标用户 #{{ entry.targetUserId }}</span> · {{ formatDate(entry.createdAt) }}<br>
                     {{ entry.note }}
                   </p>
                   <small v-if="!operationalAlertActions.length">暂无人工处置记录；自动巡检恢复不会伪装成人工操作。</small>

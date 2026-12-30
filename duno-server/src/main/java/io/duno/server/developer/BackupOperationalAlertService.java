@@ -40,7 +40,8 @@ public class BackupOperationalAlertService {
                           occurrence_count = duno_backup_operational_alert.occurrence_count + 1
             RETURNING id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                       acknowledged_at, acknowledged_by, acknowledgement_note,
-                      resolved_at, resolved_by, resolution_reason, occurrence_count
+                      resolved_at, resolved_by, resolution_reason, occurrence_count,
+                      assignee_user_id, assigned_at, assignment_note
             """, this::mapAlert, eventType, severity, summary);
     }
 
@@ -73,9 +74,10 @@ public class BackupOperationalAlertService {
              WHERE id = ? AND status = 'OPEN'
             RETURNING id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                       acknowledged_at, acknowledged_by, acknowledgement_note,
-                      resolved_at, resolved_by, resolution_reason, occurrence_count
+                      resolved_at, resolved_by, resolution_reason, occurrence_count,
+                      assignee_user_id, assigned_at, assignment_note
             """, this::mapAlert, actor, reason, alertId);
-        recordAction(alertId, actor, "ACKNOWLEDGED", reason);
+        recordAction(alertId, actor, "ACKNOWLEDGED", reason, null);
         return saved;
     }
 
@@ -96,9 +98,39 @@ public class BackupOperationalAlertService {
              WHERE id = ? AND status IN ('OPEN', 'ACKNOWLEDGED')
             RETURNING id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                       acknowledged_at, acknowledged_by, acknowledgement_note,
-                      resolved_at, resolved_by, resolution_reason, occurrence_count
+                      resolved_at, resolved_by, resolution_reason, occurrence_count,
+                      assignee_user_id, assigned_at, assignment_note
             """, this::mapAlert, actor, note, alertId);
-        recordAction(alertId, actor, "RESOLVED", note);
+        recordAction(alertId, actor, "RESOLVED", note, null);
+        return saved;
+    }
+
+    @Transactional
+    public Alert assign(long alertId, long targetUserId, String note) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (alertId < 1 || targetUserId < 1) throw new IllegalArgumentException("告警或负责人 ID 无效");
+        String reason = normalizeNote(note, "分派说明");
+        long actor = actorId();
+        Alert current = lockAlert(alertId);
+        if ("RESOLVED".equals(current.status())) throw new IllegalStateException("已关闭告警不能分派");
+        try {
+            jdbc.queryForObject("""
+                SELECT id FROM duno_user WHERE id = ? AND status = 'ACTIVE'
+                """, Long.class, targetUserId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("负责人不存在或账户未启用");
+        }
+        String action = current.assigneeUserId() == null ? "ASSIGNED" : "REASSIGNED";
+        Alert saved = jdbc.queryForObject("""
+            UPDATE duno_backup_operational_alert
+               SET assignee_user_id = ?, assigned_at = CURRENT_TIMESTAMP, assignment_note = ?
+             WHERE id = ? AND status IN ('OPEN', 'ACKNOWLEDGED')
+            RETURNING id, event_type, severity, status, summary, first_seen_at, last_seen_at,
+                      acknowledged_at, acknowledged_by, acknowledgement_note,
+                      resolved_at, resolved_by, resolution_reason, occurrence_count,
+                      assignee_user_id, assigned_at, assignment_note
+            """, this::mapAlert, targetUserId, reason, alertId);
+        recordAction(alertId, actor, action, reason, targetUserId);
         return saved;
     }
 
@@ -109,7 +141,8 @@ public class BackupOperationalAlertService {
         return jdbc.query("""
             SELECT id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                    acknowledged_at, acknowledged_by, acknowledgement_note,
-                   resolved_at, resolved_by, resolution_reason, occurrence_count
+                   resolved_at, resolved_by, resolution_reason, occurrence_count,
+                   assignee_user_id, assigned_at, assignment_note
               FROM duno_backup_operational_alert
              ORDER BY last_seen_at DESC, id DESC LIMIT ?
             """, this::mapAlert, limit);
@@ -143,13 +176,13 @@ public class BackupOperationalAlertService {
         if (alertId < 1) throw new IllegalArgumentException("告警 ID 无效");
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
-            SELECT id, alert_id, actor_user_id, action, note, created_at
+            SELECT id, alert_id, actor_user_id, action, note, created_at, target_user_id
               FROM duno_backup_operational_alert_action
              WHERE alert_id = ?
              ORDER BY id DESC LIMIT ?
             """, (rs, row) -> new AlertAction(rs.getLong("id"), rs.getLong("alert_id"),
                 rs.getLong("actor_user_id"), rs.getString("action"), rs.getString("note"),
-                rs.getTimestamp("created_at").toInstant()), alertId, limit);
+                rs.getTimestamp("created_at").toInstant(), nullableLong(rs, "target_user_id")), alertId, limit);
     }
 
     private Alert lockAlert(long alertId) {
@@ -157,7 +190,8 @@ public class BackupOperationalAlertService {
             return jdbc.queryForObject("""
                 SELECT id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                        acknowledged_at, acknowledged_by, acknowledgement_note,
-                       resolved_at, resolved_by, resolution_reason, occurrence_count
+                       resolved_at, resolved_by, resolution_reason, occurrence_count,
+                       assignee_user_id, assigned_at, assignment_note
                   FROM duno_backup_operational_alert WHERE id = ? FOR UPDATE
                 """, this::mapAlert, alertId);
         } catch (EmptyResultDataAccessException missing) {
@@ -165,11 +199,12 @@ public class BackupOperationalAlertService {
         }
     }
 
-    private void recordAction(long alertId, long actor, String action, String note) {
+    private void recordAction(long alertId, long actor, String action, String note, Long targetUserId) {
         jdbc.update("""
-            INSERT INTO duno_backup_operational_alert_action (alert_id, actor_user_id, action, note)
-            VALUES (?, ?, ?, ?)
-            """, alertId, actor, action, note);
+            INSERT INTO duno_backup_operational_alert_action
+                (alert_id, actor_user_id, action, note, target_user_id)
+            VALUES (?, ?, ?, ?, ?)
+            """, alertId, actor, action, note, targetUserId);
     }
 
     private long actorId() {
@@ -195,7 +230,8 @@ public class BackupOperationalAlertService {
                 instant(rs.getTimestamp("acknowledged_at")), nullableLong(rs, "acknowledged_by"),
                 rs.getString("acknowledgement_note"), instant(rs.getTimestamp("resolved_at")),
                 nullableLong(rs, "resolved_by"), rs.getString("resolution_reason"),
-                rs.getLong("occurrence_count"));
+                rs.getLong("occurrence_count"), nullableLong(rs, "assignee_user_id"),
+                instant(rs.getTimestamp("assigned_at")), rs.getString("assignment_note"));
     }
 
     private static Instant instant(Timestamp value) {
@@ -232,10 +268,10 @@ public class BackupOperationalAlertService {
     public record Alert(long id, String eventType, String severity, String status, String summary,
             Instant firstSeenAt, Instant lastSeenAt, Instant acknowledgedAt, Long acknowledgedBy,
             String acknowledgementNote, Instant resolvedAt, Long resolvedBy, String resolutionReason,
-            long occurrenceCount) { }
+            long occurrenceCount, Long assigneeUserId, Instant assignedAt, String assignmentNote) { }
 
     public record AlertAction(long id, long alertId, long actorUserId, String action,
-            String note, Instant createdAt) { }
+            String note, Instant createdAt, Long targetUserId) { }
 
     public record AlertMetrics(long openCount, long acknowledgedCount, long criticalCount,
             long eventsLast30Days, Double averageAcknowledgementMs, Double averageResolutionMs) { }
