@@ -142,7 +142,9 @@ public class DataModelRelationService {
                   JOIN pg_class src ON src.oid = con.conrelid
                   JOIN pg_namespace ns ON ns.oid = src.relnamespace
                   JOIN pg_class dst ON dst.oid = con.confrelid
+                  JOIN pg_namespace dstns ON dstns.oid = dst.relnamespace
                  WHERE con.contype = 'f' AND ns.nspname = current_schema()
+                   AND dstns.nspname = current_schema()
                    AND src.relname = ?
                 """, (rs, rowNum) -> new ActualForeignKey(rs.getString("constraint_name"),
                 rs.getString("source_table"), rs.getString("target_table"),
@@ -178,7 +180,8 @@ public class DataModelRelationService {
             if (found == null) {
                 differences.add(new RelationDrift(key.constraintName(), "MISSING",
                         key.sourceTable(), null, key.targetTable(), null,
-                        key.sourceField(), null, key.targetField(), null));
+                        key.sourceField(), null, key.targetField(), null,
+                        key.onDelete(), null, key.onUpdate(), null));
                 continue;
             }
             boolean match = key.sourceTable().equals(found.sourceTable())
@@ -190,13 +193,15 @@ public class DataModelRelationService {
             if (!match) {
                 differences.add(new RelationDrift(key.constraintName(), "MISMATCH",
                         key.sourceTable(), found.sourceTable(), key.targetTable(), found.targetTable(),
-                        key.sourceField(), found.sourceFields(), key.targetField(), found.targetFields()));
+                        key.sourceField(), found.sourceFields(), key.targetField(), found.targetFields(),
+                        key.onDelete(), found.onDelete(), key.onUpdate(), found.onUpdate()));
             }
         }
         for (ActualForeignKey key : actualByName.values()) {
             differences.add(new RelationDrift(key.constraintName(), "UNEXPECTED",
                     null, key.sourceTable(), null, key.targetTable(),
-                    null, key.sourceFields(), null, key.targetFields()));
+                    null, key.sourceFields(), null, key.targetFields(),
+                    null, key.onDelete(), null, key.onUpdate()));
         }
         return List.copyOf(differences);
     }
@@ -302,7 +307,9 @@ public class DataModelRelationService {
                                 String expectedSourceTable, String actualSourceTable,
                                 String expectedTargetTable, String actualTargetTable,
                                 String expectedSourceField, String actualSourceField,
-                                String expectedTargetField, String actualTargetField) { }
+                                String expectedTargetField, String actualTargetField,
+                                String expectedOnDelete, String actualOnDelete,
+                                String expectedOnUpdate, String actualOnUpdate) { }
     public record RelationSchemaDrift(long modelId, String status, boolean releaseIntegrityVerified,
                                       List<RelationDrift> differences, List<String> notes) { }
     private record FieldShape(String type, Integer length) { }
