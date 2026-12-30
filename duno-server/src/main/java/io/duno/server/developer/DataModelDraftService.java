@@ -825,8 +825,12 @@ public class DataModelDraftService {
                         throw new IllegalStateException("迁移计划预检未通过，不能创建执行任务");
                     }
                     return new MigrationTaskCandidate(rs.getLong("id"), rs.getLong("model_id"),
-                            digest, targetVersion, fromRelease);
+                            digest, targetVersion, fromRelease, rs.getLong("recorded_by"),
+                            rs.getLong("approval_decided_by"));
                 }, recordId);
+        if (!isMigrationTaskCreatorIndependent(actor, candidate.planAuthor(), candidate.approvalDecider())) {
+            throw new IdentityAccessDeniedException("迁移任务创建者必须同时区别于计划创建者和审批人");
+        }
         String idempotencyKey = "migration:" + candidate.recordId() + ":" + candidate.planSha256();
         Long taskId = jdbc.query("""
                 INSERT INTO duno_data_model_migration_task
@@ -914,7 +918,7 @@ public class DataModelDraftService {
         if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
         return jdbc.query("""
                 SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256 AS task_plan_sha256,
-                       t.status AS task_status, t.execution_enabled,
+                       t.status AS task_status, t.execution_enabled, t.created_by AS task_created_by,
                        r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release, r.recorded_by,
                        a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
@@ -943,6 +947,9 @@ public class DataModelDraftService {
                     Long approvalDecider = (Long) rs.getObject("approval_decided_by");
                     boolean approvalIndependent = isMigrationApprovalIndependent(
                             approvalDecider, rs.getLong("recorded_by"));
+                    boolean taskCreatorIndependent = isMigrationTaskCreatorIndependent(
+                            rs.getLong("task_created_by"), rs.getLong("recorded_by"),
+                            approvalDecider == null ? -1L : approvalDecider);
                     boolean approvalValid = recordDigest != null
                             && recordDigest.equals(rs.getString("approval_hash"))
                             && approvalIndependent
@@ -955,11 +962,12 @@ public class DataModelDraftService {
                     String status = rs.getString("task_status");
                     boolean executionEnabled = rs.getBoolean("execution_enabled");
                     List<String> blockers = migrationTaskInspectionBlockers(
-                            integrity, approvalValid, approvalIndependent, draftCurrent, status, executionEnabled);
+                            integrity, approvalValid, approvalIndependent, taskCreatorIndependent,
+                            draftCurrent, status, executionEnabled);
                     return new MigrationTaskInspection(rs.getLong("id"),
                             rs.getLong("migration_record_id"), rs.getLong("model_id"),
-                            taskDigest, status, integrity, approvalValid, approvalIndependent, draftCurrent,
-                            executionEnabled, false, expiresAt, blockers);
+                            taskDigest, status, integrity, approvalValid, approvalIndependent,
+                            taskCreatorIndependent, draftCurrent, executionEnabled, false, expiresAt, blockers);
                 }, taskId);
     }
 
@@ -1032,6 +1040,7 @@ public class DataModelDraftService {
                     List<String> blockers = new ArrayList<>();
                     if (!integrity) blockers.add("迁移计划快照摘要校验失败");
                     if (!approvalIndependent) blockers.add("审批人与迁移计划创建者必须是不同用户");
+        if (!taskCreatorIndependent) blockers.add("迁移任务创建者必须同时区别于计划创建者和审批人");
                     if (!"APPROVED".equals(decision)) {
                         blockers.add("迁移计划尚未获得批准" + ("REJECTED".equals(decision) ? "（已拒绝）" : ""));
                     } else if (!approvalValid) {
@@ -1490,6 +1499,7 @@ public class DataModelDraftService {
     static List<String> migrationTaskInspectionBlockers(boolean integrityVerified,
                                                            boolean approvalValid,
                                                            boolean approvalIndependent,
+                                                           boolean taskCreatorIndependent,
                                                            boolean draftCurrent,
                                                            String status,
                                                            boolean executionEnabled) {
@@ -1502,6 +1512,20 @@ public class DataModelDraftService {
         if (executionEnabled) blockers.add("检测到执行开关异常开启");
         blockers.add("平台尚未开放真实 DDL 执行");
         return List.copyOf(blockers);
+    }
+
+    static boolean isMigrationTaskCreatorIndependent(long taskCreator, long planAuthor, long approvalDecider) {
+        return taskCreator != planAuthor && taskCreator != approvalDecider;
+    }
+
+    static List<String> migrationTaskInspectionBlockers(boolean integrityVerified,
+                                                           boolean approvalValid,
+                                                           boolean approvalIndependent,
+                                                           boolean draftCurrent,
+                                                           String status,
+                                                           boolean executionEnabled) {
+        return migrationTaskInspectionBlockers(integrityVerified, approvalValid, approvalIndependent,
+                true, draftCurrent, status, executionEnabled);
     }
 
     static boolean isMigrationTaskEventPageValid(long afterId, int limit) {
@@ -1590,11 +1614,12 @@ public class DataModelDraftService {
                                     String decision, long decidedBy, Instant decidedAt, Instant expiresAt,
                                     String decisionNote, boolean valid) { }
     private record MigrationTaskCandidate(long recordId, long modelId, String planSha256,
-                                          int targetDraftVersion, int fromRelease) { }
+                                          int targetDraftVersion, int fromRelease,
+                                          long planAuthor, long approvalDecider) { }
     public record MigrationTaskInspection(long taskId, long migrationRecordId, long modelId,
                                            String planSha256, String status,
                                            boolean integrityVerified, boolean approvalValid, boolean approvalIndependent,
-                                           boolean draftCurrent, boolean executionEnabled,
+                                           boolean taskCreatorIndependent, boolean draftCurrent, boolean executionEnabled,
                                            boolean executionAvailable, Instant approvalExpiresAt,
                                            List<String> blockers) { }
     public record MigrationTaskEvent(long id, long taskId, String eventType,
