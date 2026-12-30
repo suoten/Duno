@@ -354,6 +354,10 @@ public class BackupQuarantineDeletionExecutionService {
                 stagedFileCleaner.inventory());
     }
 
+    BackupQuarantineStagedFileCleaner.Inventory stagedFileInventoryForReconciliation() {
+        return stagedFileCleaner.inventory();
+    }
+
     public ReconciliationReport reconcileAbandonedExecutionsWithReport() {
         long staleAfterMillis = staleAfterMillis(executionTimeout);
         List<Long> staleIds = jdbc.query("""

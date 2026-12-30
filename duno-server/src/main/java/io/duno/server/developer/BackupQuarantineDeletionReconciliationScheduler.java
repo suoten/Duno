@@ -15,10 +15,13 @@ import java.util.concurrent.TimeUnit;
 public class BackupQuarantineDeletionReconciliationScheduler {
     private static final Logger log = LoggerFactory.getLogger(BackupQuarantineDeletionReconciliationScheduler.class);
     private final BackupQuarantineDeletionExecutionService deletionExecutionService;
+    private final BackupOperationalAlertService operationalAlerts;
 
     public BackupQuarantineDeletionReconciliationScheduler(
-            BackupQuarantineDeletionExecutionService deletionExecutionService) {
+            BackupQuarantineDeletionExecutionService deletionExecutionService,
+            BackupOperationalAlertService operationalAlerts) {
         this.deletionExecutionService = deletionExecutionService;
+        this.operationalAlerts = operationalAlerts;
     }
 
     @Scheduled(
@@ -34,6 +37,7 @@ public class BackupQuarantineDeletionReconciliationScheduler {
                     ? "DEGRADED" : "SUCCESS";
             deletionExecutionService.recordReconciliationRun(report,
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos), outcome, null);
+            synchronizeAlerts(report, deletionExecutionService.stagedFileInventoryForReconciliation());
             if (report.staleCandidates() > 0 || report.stagedFileCleanup().scanned() > 0
                     || report.pendingExecutions() > 0 || report.stagedFileCleanup().failures() > 0) {
                 log.info("Quarantine deletion reconciliation: staleCandidates={}, recovered={}, skipped={}, "
@@ -46,6 +50,8 @@ public class BackupQuarantineDeletionReconciliationScheduler {
                         report.oldestPendingHeartbeat());
             }
         } catch (RuntimeException failure) {
+            observeSafely("QUARANTINE_RECONCILIATION_FAILED", "CRITICAL",
+                    "隔离删除自动巡检执行失败，未确认的删除任务继续保持保护状态");
             try {
                 deletionExecutionService.recordReconciliationRun(null,
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos),
@@ -55,6 +61,62 @@ public class BackupQuarantineDeletionReconciliationScheduler {
             }
             log.warn("Quarantine deletion reconciliation failed; unresolved deletion attempts remain protected",
                     failure);
+        }
+    }
+
+    private void synchronizeAlerts(BackupQuarantineDeletionExecutionService.ReconciliationReport report,
+            BackupQuarantineStagedFileCleaner.Inventory inventory) {
+        resolveSafely("QUARANTINE_RECONCILIATION_FAILED");
+
+        if (report.failedExecutions() > 0) {
+            observeSafely("QUARANTINE_DELETION_EXECUTION_FAILED", "WARNING",
+                    "隔离删除巡检发现 " + report.failedExecutions() + " 个失败执行，需要人工复核");
+        } else {
+            resolveSafely("QUARANTINE_DELETION_EXECUTION_FAILED");
+        }
+
+        if (report.stagedFileCleanup().failures() > 0) {
+            observeSafely("QUARANTINE_STAGED_CLEANUP_FAILED", "WARNING",
+                    "隔离暂存文件清理失败 " + report.stagedFileCleanup().failures() + " 次，后续巡检将重试");
+        } else {
+            resolveSafely("QUARANTINE_STAGED_CLEANUP_FAILED");
+        }
+
+        if (!inventory.available()) {
+            observeSafely("QUARANTINE_STAGED_INVENTORY_UNAVAILABLE", "CRITICAL",
+                    "隔离暂存目录当前不可检查，无法确认残留文件安全状态");
+        } else {
+            resolveSafely("QUARANTINE_STAGED_INVENTORY_UNAVAILABLE");
+        }
+
+        if (inventory.malformedEntries() > 0) {
+            observeSafely("QUARANTINE_STAGED_MALFORMED_ENTRIES", "WARNING",
+                    "隔离暂存目录存在 " + inventory.malformedEntries() + " 个无法识别的文件条目，已保留待人工检查");
+        } else {
+            resolveSafely("QUARANTINE_STAGED_MALFORMED_ENTRIES");
+        }
+
+        if (inventory.unsafeEntries() > 0) {
+            observeSafely("QUARANTINE_STAGED_UNSAFE_ENTRIES", "CRITICAL",
+                    "隔离暂存目录存在 " + inventory.unsafeEntries() + " 个不安全文件条目，已保留且不会自动删除");
+        } else {
+            resolveSafely("QUARANTINE_STAGED_UNSAFE_ENTRIES");
+        }
+    }
+
+    private void observeSafely(String eventType, String severity, String summary) {
+        try {
+            operationalAlerts.observe(eventType, severity, summary);
+        } catch (RuntimeException alertFailure) {
+            log.warn("Could not persist quarantine operational alert; eventType={}", eventType, alertFailure);
+        }
+    }
+
+    private void resolveSafely(String eventType) {
+        try {
+            operationalAlerts.resolve(eventType);
+        } catch (RuntimeException alertFailure) {
+            log.warn("Could not resolve quarantine operational alert; eventType={}", eventType, alertFailure);
         }
     }
 }
