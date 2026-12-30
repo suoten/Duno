@@ -207,7 +207,7 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                                 mock(PermissionAuthorizationService.class), "");
                 var saved = service.review(executionId, "ESCALATED",
                         "Legacy execution has no structured file evidence; escalated for investigation");
-                assertEquals(executionId, saved.deletionExecutionId());
+                assertEquals(executionId, saved.executionId());
                 assertEquals("ESCALATED", saved.disposition());
                 assertEquals(reviewer, saved.reviewedBy());
 
