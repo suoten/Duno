@@ -13,10 +13,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserRoleAssignmentService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public UserRoleAssignmentService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public UserRoleAssignmentService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                     UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional
@@ -38,6 +41,8 @@ public class UserRoleAssignmentService {
         }
         authorization.requireCurrentUserPermission(PermissionCodes.Security.ROLE_MANAGE);
         long actorId = resolveActorId();
+
+        dataScopes.requireUserWithinCurrentScope(userId);
 
         String targetStatus;
         try {
