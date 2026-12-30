@@ -68,6 +68,14 @@ Migration plans support one immutable approval or rejection decision bound to th
 
 The migration-plan endpoint compares current draft fields with the latest immutable release snapshot. It classifies nullable additions as additive, required additions as requiring backfill, modifications as requiring review, and removals as destructive. It emits SQL suggestions only for nullable added columns on an existing released table. First-release plans never emit executable DDL. No migration plan is executed by the application.
 
+## Declarative model indexes
+
+Create and update requests may include an optional `indexes` array. Each entry contains `indexCode`, `fieldCodes`, `uniqueValue` and `sortOrder`. A model supports up to 50 index definitions; each index references 1 to 8 distinct fields already declared by that model. Index codes must match the platform's lowercase identifier rule and be unique within the model. Existing clients that omit `indexes` continue to create/update drafts with no index definitions.
+
+The model detail response includes the current `indexes`. SQL preview emits the CREATE TABLE statement followed by deterministic CREATE INDEX statements. Composite and unique indexes are supported. Physical index names are generated from a SHA-256 digest rather than accepted from the client. Release snapshots retain the exact index metadata and the generated SQL; the SQL digest therefore covers both table and index statements.
+
+The current migration-plan comparison still classifies field changes only. The read-only schema-drift endpoint also remains column-focused: it does not yet compare the declared index definitions with PostgreSQL's physical indexes. Model relations and foreign keys are not implemented yet. Publishing still records a release contract only and does not execute the preview SQL.
+
 ## Safety boundary
 
 The catalog stores identifiers and metadata as bound SQL parameters. It never concatenates model or field identifiers into SQL and never executes user-supplied SQL. Index SQL previews are rendered only from validated model/index codes and field references; generated physical index names are deterministic SHA-256-derived identifiers. The index catalog is stored as metadata and does not run CREATE INDEX against the database. Physical index drift comparison and model relations/foreign keys remain future work. Physical schema migration, generated CRUD, data-scope enforcement and source generation require separate implementation and security review before being advertised as available.
