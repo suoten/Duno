@@ -70,7 +70,7 @@ The migration-plan endpoint compares current draft fields with the latest immuta
 
 ## Declarative model indexes
 
-Create and update requests may include an optional `indexes` array. Each entry contains `indexCode`, `fieldCodes`, `uniqueValue` and `sortOrder`. A model supports up to 50 index definitions; each index references 1 to 8 distinct fields already declared by that model. Index codes must match the platform's lowercase identifier rule and be unique within the model. Existing clients that omit `indexes` continue to create/update drafts with no index definitions.
+Create and update requests may include an optional `indexes` array. Each entry contains `indexCode`, `fieldCodes`, `uniqueValue` and `sortOrder`. A model supports up to 50 index definitions; each index references 1 to 8 distinct fields already declared by that model. Index codes must match the platform's lowercase identifier rule and be unique within the model. For backward compatibility, create requests that omit `indexes` create a draft without indexes; update requests that omit the property preserve the existing index definitions. An explicit empty array clears all index definitions.
 
 The model detail response includes the current `indexes`. SQL preview emits the CREATE TABLE statement followed by deterministic CREATE INDEX statements. Composite and unique indexes are supported. Physical index names are generated from a SHA-256 digest rather than accepted from the client. Release snapshots retain the exact index metadata and the generated SQL; the SQL digest therefore covers both table and index statements.
 
