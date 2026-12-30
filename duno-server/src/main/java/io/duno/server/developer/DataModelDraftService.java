@@ -185,7 +185,7 @@ public class DataModelDraftService {
         java.util.Map<String, ExpectedColumn> expected = new java.util.LinkedHashMap<>();
         expected.put("id", new ExpectedColumn("bigint", null, false, null, null, false, true));
         expected.put("created_at", new ExpectedColumn("timestamp with time zone", null, false, null, null, false, false));
-        expected.put("updated_at", new ExpectedColumn("timestamp with time zone", null, false, null, null, false));
+        expected.put("updated_at", new ExpectedColumn("timestamp with time zone", null, false, null, null, false, false));
         for (FieldDefinition field : expectedFields) {
             expected.put(field.fieldCode(), new ExpectedColumn(expectedSqlType(field),
                     "STRING".equals(field.fieldType())
