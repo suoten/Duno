@@ -68,6 +68,7 @@ public class PostgresBackupExecutionService {
 
     public ExecutionResult executeFullBackup() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        snapshots.validateForBackupTimeout(timeout);
         return executeFullBackupAs(actorId());
     }
 
@@ -76,6 +77,7 @@ public class PostgresBackupExecutionService {
      * be active and hold the same database-backed MODEL_MANAGE permission as an interactive user.
      */
     ExecutionResult executeScheduledFullBackup() {
+        snapshots.validateForBackupTimeout(timeout);
         if (scheduledActorUsername == null || scheduledActorUsername.isBlank()) {
             throw new IllegalStateException("自动备份已启用，但未配置 DUNO_BACKUP_SCHEDULED_ACTOR_USERNAME");
         }
@@ -101,7 +103,6 @@ public class PostgresBackupExecutionService {
     }
 
     private ExecutionResult executeFullBackupAs(long actor) {
-        snapshots.validateForBackupTimeout(timeout);
         if (storageRoot == null || storageRoot.isBlank())
             throw new IllegalStateException("尚未配置 DUNO_BACKUP_LOCAL_STORAGE_ROOT");
         if (maxBytes < 1 || timeout == null || timeout.isZero() || timeout.isNegative())
