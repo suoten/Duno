@@ -615,8 +615,11 @@ class DataModelDraftServiceTest {
                 "客户档案", "", "DRAFT", 5, 2, java.time.Instant.EPOCH);
         var fields = List.of(new DataModelDraftService.FieldDefinition(
                 "account_id", "账户", "INTEGER", false, false, null, 0));
-        var previous = List.of(new DataModelDraftService.ModelRelationDefinition(
-                "account_ref", 2L, "account_id", "id", "NO ACTION", "NO ACTION", 0));
+        var previous = List.of(
+                new DataModelDraftService.ModelRelationDefinition(
+                        "account_ref", 2L, "account_id", "id", "NO ACTION", "NO ACTION", 0),
+                new DataModelDraftService.ModelRelationDefinition(
+                        "obsolete_ref", 5L, "account_id", "id", "NO ACTION", "NO ACTION", 1));
         var current = List.of(
                 new DataModelDraftService.ModelRelationDefinition(
                         "account_ref", 3L, "account_id", "id", "CASCADE", "NO ACTION", 0),
