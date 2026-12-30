@@ -33,30 +33,19 @@ public class UserDataScopeService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IdentityAccessDeniedException("当前账户不可用");
         }
-        Boolean all = jdbc.queryForObject("""
-                SELECT COALESCE(BOOL_OR(ds.scope_type = 'ALL'), FALSE)
+        java.util.Map<String, Object> policy = jdbc.queryForMap("""
+                SELECT COALESCE(BOOL_OR(ds.scope_type = 'ALL'), FALSE) AS can_all,
+                       COALESCE(BOOL_OR(ds.scope_type = 'DEPARTMENT'), FALSE) AS can_department,
+                       COALESCE(BOOL_OR(ds.scope_type = 'DEPARTMENT_TREE'), FALSE) AS can_department_tree
                   FROM duno_user_role ur
                   JOIN duno_role r ON r.id = ur.role_id AND r.status = 'ACTIVE'
                   JOIN duno_role_data_scope ds ON ds.role_id = r.id
                  WHERE ur.user_id = ?
-                """, Boolean.class, actorId);
-        Boolean department = jdbc.queryForObject("""
-                SELECT COALESCE(BOOL_OR(ds.scope_type = 'DEPARTMENT'), FALSE)
-                  FROM duno_user_role ur
-                  JOIN duno_role r ON r.id = ur.role_id AND r.status = 'ACTIVE'
-                  JOIN duno_role_data_scope ds ON ds.role_id = r.id
-                 WHERE ur.user_id = ?
-                """, Boolean.class, actorId);
-        Boolean departmentTree = jdbc.queryForObject("""
-                SELECT COALESCE(BOOL_OR(ds.scope_type = 'DEPARTMENT_TREE'), FALSE)
-                  FROM duno_user_role ur
-                  JOIN duno_role r ON r.id = ur.role_id AND r.status = 'ACTIVE'
-                  JOIN duno_role_data_scope ds ON ds.role_id = r.id
-                 WHERE ur.user_id = ?
-                """, Boolean.class, actorId);
+                """, actorId);
         return new UserScope(actorId, departmentId,
-                Boolean.TRUE.equals(all), Boolean.TRUE.equals(department),
-                Boolean.TRUE.equals(departmentTree));
+                Boolean.TRUE.equals(policy.get("can_all")),
+                Boolean.TRUE.equals(policy.get("can_department")),
+                Boolean.TRUE.equals(policy.get("can_department_tree")));
     }
 
     @Transactional(readOnly = true)
