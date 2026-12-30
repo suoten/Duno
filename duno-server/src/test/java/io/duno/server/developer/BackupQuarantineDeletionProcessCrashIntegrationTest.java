@@ -86,9 +86,23 @@ class BackupQuarantineDeletionProcessCrashIntegrationTest {
 
             String sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            long sizeBytes = content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            assertEquals("STAGED",
+                    BackupQuarantineDeletionExecutionService.classifyRecoveryLocation(
+                            Files.exists(source), Files.exists(staged)),
+                    "the production recovery classifier must locate the file in the deterministic staging area");
+            String observedSha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(Files.readAllBytes(staged)));
+            var fileEvidence = BackupQuarantineDeletionExecutionService.classifyRecoveryEvidence(
+                    sha256, sizeBytes, observedSha256, Files.size(staged));
+            var recoveryEvidence = BackupQuarantineDeletionExecutionService.classifyStagedEvidence(fileEvidence);
+            assertEquals("STAGED_MATCH", recoveryEvidence.assessment(),
+                    "the production recovery classifier must require both digest and size to match");
+            assertEquals(sha256, recoveryEvidence.observedSha256());
+            assertEquals(sizeBytes, recoveryEvidence.observedSizeBytes());
+
             Path restored = new BackupQuarantineFileStager(root).restore(executionId,
-                    ".duno-quarantine/crash.dump", sha256,
-                    content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+                    ".duno-quarantine/crash.dump", sha256, sizeBytes);
             assertEquals(source, restored);
             assertEquals(content, Files.readString(source));
             assertFalse(Files.exists(staged), "recovery must consume the staged file only after digest verification");
