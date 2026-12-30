@@ -1,0 +1,143 @@
+package io.duno.server.identity;
+
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Resolves row-level visibility from current database grants, never from client input.
+ * Multiple active role scopes are unioned. Missing scope rows fail closed to SELF.
+ */
+@Service
+public class UserDataScopeService {
+    private final JdbcTemplate jdbc;
+    private final PermissionAuthorizationService authorization;
+
+    public UserDataScopeService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+        this.jdbc = jdbc;
+        this.authorization = authorization;
+    }
+
+    @Transactional(readOnly = true)
+    public UserScope currentUserScope() {
+        long actorId = currentActorId();
+        Long departmentId;
+        try {
+            departmentId = jdbc.queryForObject(
+                    "SELECT department_id FROM duno_user WHERE id = ? AND status = 'ACTIVE'",
+                    Long.class, actorId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("当前账户不可用");
+        }
+        Boolean all = jdbc.queryForObject("""
+                SELECT COALESCE(BOOL_OR(ds.scope_type = 'ALL'), FALSE)
+                  FROM duno_user_role ur
+                  JOIN duno_role r ON r.id = ur.role_id AND r.status = 'ACTIVE'
+                  JOIN duno_role_data_scope ds ON ds.role_id = r.id
+                 WHERE ur.user_id = ?
+                """, Boolean.class, actorId);
+        Boolean department = jdbc.queryForObject("""
+                SELECT COALESCE(BOOL_OR(ds.scope_type = 'DEPARTMENT'), FALSE)
+                  FROM duno_user_role ur
+                  JOIN duno_role r ON r.id = ur.role_id AND r.status = 'ACTIVE'
+                  JOIN duno_role_data_scope ds ON ds.role_id = r.id
+                 WHERE ur.user_id = ?
+                """, Boolean.class, actorId);
+        Boolean departmentTree = jdbc.queryForObject("""
+                SELECT COALESCE(BOOL_OR(ds.scope_type = 'DEPARTMENT_TREE'), FALSE)
+                  FROM duno_user_role ur
+                  JOIN duno_role r ON r.id = ur.role_id AND r.status = 'ACTIVE'
+                  JOIN duno_role_data_scope ds ON ds.role_id = r.id
+                 WHERE ur.user_id = ?
+                """, Boolean.class, actorId);
+        return new UserScope(actorId, departmentId,
+                Boolean.TRUE.equals(all), Boolean.TRUE.equals(department),
+                Boolean.TRUE.equals(departmentTree));
+    }
+
+    @Transactional(readOnly = true)
+    public RoleScope roleScope(String roleCode) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Security.ROLE_READ);
+        if (roleCode == null || roleCode.isBlank() || roleCode.length() > 64) {
+            throw new IllegalArgumentException("角色编码无效");
+        }
+        return jdbc.query("""
+                SELECT r.role_code, r.privileged_sod, COALESCE(ds.scope_type, 'SELF') AS scope_type
+                  FROM duno_role r
+                  LEFT JOIN duno_role_data_scope ds ON ds.role_id = r.id
+                 WHERE r.role_code = ?
+                """, rs -> {
+            if (!rs.next()) throw new IllegalArgumentException("角色不存在");
+            return new RoleScope(rs.getString("role_code"), rs.getString("scope_type"),
+                    rs.getBoolean("privileged_sod"));
+        }, roleCode);
+    }
+
+    @Transactional
+    public boolean updateRoleScope(String roleCode, String scopeType) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Security.ROLE_MANAGE);
+        if (roleCode == null || roleCode.isBlank() || roleCode.length() > 64) {
+            throw new IllegalArgumentException("角色编码无效");
+        }
+        if (!"ALL".equals(scopeType) && !"DEPARTMENT".equals(scopeType)
+                && !"DEPARTMENT_TREE".equals(scopeType) && !"SELF".equals(scopeType)) {
+            throw new IllegalArgumentException("不支持的数据范围类型");
+        }
+        long actorId = currentActorId();
+        RoleScope current = jdbc.query("""
+                SELECT r.role_code, r.privileged_sod, COALESCE(ds.scope_type, 'SELF') AS scope_type
+                  FROM duno_role r
+                  LEFT JOIN duno_role_data_scope ds ON ds.role_id = r.id
+                 WHERE r.role_code = ?
+                 FOR UPDATE OF r
+                """, rs -> {
+            if (!rs.next()) throw new IllegalArgumentException("角色不存在");
+            return new RoleScope(rs.getString("role_code"), rs.getString("scope_type"),
+                    rs.getBoolean("privileged_sod"));
+        }, roleCode);
+        if (current.privileged()) {
+            throw new IdentityAccessDeniedException("三员分立角色的数据范围固定为全部数据，不能修改");
+        }
+        if (current.scopeType().equals(scopeType)) return false;
+        jdbc.update("""
+                INSERT INTO duno_role_data_scope (role_id, scope_type, updated_by, updated_at)
+                SELECT id, ?, ?, CURRENT_TIMESTAMP FROM duno_role WHERE role_code = ?
+                ON CONFLICT (role_id) DO UPDATE
+                    SET scope_type = EXCLUDED.scope_type,
+                        updated_by = EXCLUDED.updated_by,
+                        updated_at = CURRENT_TIMESTAMP
+                """, scopeType, actorId, roleCode);
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, detail_json)
+                VALUES ('ROLE_DATA_SCOPE_CHANGED', ?, jsonb_build_object(
+                    'roleCode', ?, 'previousScope', ?, 'newScope', ?))
+                """, actorId, roleCode, current.scopeType(), scopeType);
+        return true;
+    }
+
+    private long currentActorId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || authentication instanceof AnonymousAuthenticationToken
+                || !authentication.isAuthenticated() || authentication.getName() == null
+                || authentication.getName().isBlank() || "anonymousUser".equals(authentication.getName())) {
+            throw new IdentityAccessDeniedException("需要有效的登录身份");
+        }
+        try {
+            Long id = jdbc.queryForObject(
+                    "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                    Long.class, authentication.getName());
+            if (id == null) throw new IdentityAccessDeniedException("当前账户不可用");
+            return id;
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("当前账户不可用");
+        }
+    }
+
+    public record UserScope(long actorId, Long departmentId, boolean all,
+                            boolean department, boolean departmentTree) { }
+    public record RoleScope(String roleCode, String scopeType, boolean privileged) { }
+}
