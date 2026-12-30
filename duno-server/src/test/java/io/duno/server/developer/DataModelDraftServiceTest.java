@@ -40,7 +40,7 @@ class DataModelDraftServiceTest {
                 new DataModelDraftService.FieldDefinition(
                         "age", "年龄", "INTEGER", false, false, null, 1));
         var actual = List.of(
-                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, null, null, false, true),
+                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("name", "text", "text", true, null, null, null, true, false),
                 new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
@@ -48,7 +48,7 @@ class DataModelDraftServiceTest {
 
         var drift = DataModelDraftService.comparePhysicalColumns(fields, actual);
 
-        assertEquals(3, drift.size());
+        assertEquals(4, drift.size());
         var nameDrift = drift.stream().filter(item -> item.columnName().equals("name"))
                 .findFirst().orElseThrow();
         assertEquals("MISMATCH", nameDrift.status());
@@ -58,6 +58,11 @@ class DataModelDraftServiceTest {
                 item.columnName().equals("age") && item.status().equals("MISSING")));
         assertTrue(drift.stream().anyMatch(item ->
                 item.columnName().equals("legacy_code") && item.status().equals("UNEXPECTED")));
+        var primaryKeyDrift = drift.stream().filter(item -> item.columnName().equals("id"))
+                .findFirst().orElseThrow();
+        assertEquals("MISMATCH", primaryKeyDrift.status());
+        assertEquals(true, primaryKeyDrift.expectedPrimaryKey());
+        assertEquals(false, primaryKeyDrift.actualPrimaryKey());
     }
 
     @Test
