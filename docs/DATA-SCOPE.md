@@ -1,0 +1,35 @@
+# Role-based user data scopes
+
+Duno now provides the first enforced row-level data-scope slice for the identity user directory.
+
+## Scope types
+
+| Type | Visibility |
+| --- | --- |
+| `ALL` | All user records |
+| `DEPARTMENT` | Users whose direct department matches the current user's department |
+| `DEPARTMENT_TREE` | Users in the current user's department and active descendant departments |
+| `SELF` | The current user's own record |
+
+Scopes from multiple active roles are combined as a **union**. For example, a user with one SELF role and one DEPARTMENT role can see their own record plus records in their department. Disabled roles do not contribute a scope. Missing role-scope rows fail closed to SELF.
+
+Existing privileged separation-of-duties roles are seeded with ALL to preserve their existing administrative visibility. Their scope is fixed by a database trigger and cannot be changed or deleted. Ordinary roles start with SELF.
+
+## API
+
+Both endpoints are under `/api/v1/security/roles`:
+
+- `GET /{roleCode}/data-scope` requires `security.role.read`.
+- `PUT /{roleCode}/data-scope` requires `security.role.manage` and accepts `{"scopeType":"SELF"}` (or one of the other supported values).
+
+Changes are attributed to the authenticated active user and written to the append-only security event stream. The API rejects changes to privileged SOD roles.
+
+## Enforcement boundary
+
+The scope is enforced in both user-directory search and single-user detail retrieval. The list's total count uses the same predicate as its result page, preventing total-count leakage. Department-tree visibility is calculated by a recursive PostgreSQL query; callers cannot submit an actor ID, department ID, or scope filter to widen their own access.
+
+This is the first bounded rollout, not yet the platform-wide data-permission system. Other identity, developer, audit, backup, and future business queries must adopt the same server-side policy before Duno can claim comprehensive row-level data-scope enforcement. Column-level masking, tenant isolation, and tenant lifecycle management remain separate future work.
+
+## Validation
+
+Automated tests cover scope union resolution and anonymous identity rejection. GitHub Actions is the authority for build/test status. Deployment-level PostgreSQL migration and authorization integration tests remain necessary before production use.
