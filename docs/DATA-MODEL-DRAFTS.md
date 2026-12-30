@@ -129,3 +129,24 @@ The same backup resource exposes `GET /api/v1/developer/backup-artifacts/{id}/ve
 ## Isolated PostgreSQL restore execution
 
 `POST /api/v1/developer/backup-artifacts/{artifactId}/restore` performs a real `pg_restore` into a separately configured disposable database. The target URL, username and password must be provided independently using `DUNO_BACKUP_RESTORE_TARGET_URL`, `DUNO_BACKUP_RESTORE_TARGET_USERNAME` and `DUNO_BACKUP_RESTORE_TARGET_PASSWORD`. The restore username and password must both differ from the application's `DUNO_DATABASE_USERNAME` and `DUNO_DATABASE_PASSWORD`; startup-time configuration validation rejects credential reuse. The restore account should have only the privileges needed to replace objects inside this dedicated target database, and must not be a PostgreSQL superuser or a production application account. The target database name must start with `duno_restore_`; production database credentials must never be reused. The operation requires an attested FULL artifact, the latest platform file verification to be `MATCH`, and the latest archive inspection to be `ARCHIVE_VALID`. Restore uses `--clean --if-exists --exit-on-error --single-transaction --no-owner --no-privileges`. Execution history is available at `GET /api/v1/developer/backup-artifacts/restores`. A successful result means pg_restore completed in the configured isolated target only; application-level consistency still needs separate validation.
+
+
+## Declarative model relations
+
+Model relationships are stored separately from fields and indexes in Flyway V86 (`duno_data_model_relation`). The catalog records a relation code, source field, target model/field, delete/update action and display order. A model supports up to 50 relations. Relation replacement is restricted to DRAFT source models and requires the current model version; a successful replacement increments that version so existing migration approvals become stale.
+
+The API exposes:
+
+| Method | Endpoint | Permission | Purpose |
+| --- | --- | --- | --- |
+| GET | /api/v1/developer/models/{id}/relations | developer.model.read | Read relation definitions |
+| PUT | /api/v1/developer/models/{id}/relations | developer.model.manage | Replace relation definitions using expectedVersion |
+| GET | /api/v1/developer/models/{id}/relations/preview | developer.model.read | Render read-only ALTER TABLE foreign-key SQL |
+
+Source and target field types and lengths must match. A target must be the platform id field or a field marked single-column unique, and its model must have at least one published metadata release. `SET NULL` is rejected for required source fields. Supported referential actions are `NO ACTION`, `RESTRICT`, `CASCADE` and `SET NULL`. Identifiers are validated and physical constraint names are SHA-256-derived; client-supplied SQL is never accepted.
+
+The relation SQL preview is informational only. It does not create constraints or validate existing rows. At this stage, relation definitions are not yet embedded in immutable release snapshots, included in migration-plan digests/risk classification, or compared by the physical schema-drift endpoint. The API also does not yet generate foreign-key-aware CRUD joins. These are explicit follow-up tasks; do not treat relation metadata as an installed physical foreign key.
+
+## Current relation execution boundary
+
+Foreign-key DDL remains disabled. Before execution is introduced, the platform must bind relation definitions into release snapshots and approvals, classify additions/removals/changes as reviewed migration risks, inspect PostgreSQL `pg_constraint` for missing/mismatched/unexpected constraints, validate existing data, and test locking/rollback behavior against PostgreSQL. Cyclic relationships and target-table provisioning order also require explicit handling.
