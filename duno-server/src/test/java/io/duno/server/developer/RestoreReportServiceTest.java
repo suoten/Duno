@@ -46,9 +46,55 @@ class RestoreReportServiceTest {
                   "detail":"content hash mismatch"}]
                 """);
         var diagnosis = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED", checks);
-        assertEquals("BACKUP_SNAPSHOT_MISMATCH", diagnosis.category());
+        assertEquals("BACKUP_SNAPSHOT_TABLE_MISMATCH", diagnosis.category());
         assertTrue(diagnosis.recommendedAction().contains("隔离恢复"));
         assertFalse(diagnosis.recommendedAction().contains("password"));
+    }
+
+    @Test
+    void snapshotDiagnosisIdentifiesAffectedTableAndMismatchKind() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var contentMismatch = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
+                mapper.readTree("""
+                        [{"name":"business_snapshot_table_comparison","status":"FAILED",
+                          "table":"duno_user_notification","rowCountMatches":true,"sha256Matches":false}]
+                        """));
+        assertEquals("BACKUP_SNAPSHOT_TABLE_MISMATCH", contentMismatch.category());
+        assertEquals("duno_user_notification", contentMismatch.affectedTable());
+        assertEquals("CONTENT_HASH", contentMismatch.mismatchType());
+
+        var rowCountMismatch = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
+                mapper.readTree("""
+                        [{"name":"business_snapshot_table_comparison","status":"FAILED",
+                          "table":"duno_user","rowCountMatches":false,"sha256Matches":true}]
+                        """));
+        assertEquals("ROW_COUNT", rowCountMismatch.mismatchType());
+
+        var combinedMismatch = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
+                mapper.readTree("""
+                        [{"name":"business_snapshot_table_comparison","status":"FAILED",
+                          "table":"duno_role","rowCountMatches":false,"sha256Matches":false}]
+                        """));
+        assertEquals("ROW_COUNT_AND_CONTENT", combinedMismatch.mismatchType());
+    }
+
+    @Test
+    void snapshotDiagnosisDistinguishesMissingTableBaselineFromMissingDigest() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var missingTable = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
+                mapper.readTree("""
+                        [{"name":"business_snapshot_duno_user_notification","status":"FAILED"}]
+                        """));
+        assertEquals("BACKUP_SNAPSHOT_BASELINE_MISSING", missingTable.category());
+        assertEquals("duno_user_notification", missingTable.affectedTable());
+        assertEquals("BASELINE_MISSING", missingTable.mismatchType());
+
+        var missingDigest = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
+                mapper.readTree("""
+                        [{"name":"business_snapshot_content_comparison","status":"FAILED"}]
+                        """));
+        assertEquals("BACKUP_SNAPSHOT_DIGEST_MISSING", missingDigest.category());
+        assertNull(missingDigest.affectedTable());
     }
 
     @Test
