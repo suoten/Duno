@@ -224,19 +224,22 @@ public class BackupQuarantineDeletionExecutionService {
                        AS stale_heartbeat_candidates,
                    MIN(e.last_heartbeat_at) FILTER (WHERE e.status = 'PREPARING') AS oldest_pending_heartbeat,
                    COUNT(*) FILTER (WHERE e.status = 'FAILED'
-                       AND e.recovery_assessment IS NOT NULL AND r.id IS NULL) AS awaiting_manual_review,
+                       AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
+                                        WHERE r.deletion_execution_id = e.id)) AS awaiting_manual_review,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED' AND e.recovery_assessment = 'STAGED_MATCH'
+                       AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
+                                        WHERE r.deletion_execution_id = e.id)) AS staged_match,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED' AND e.recovery_assessment = 'STAGED_MISMATCH'
+                       AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
+                                        WHERE r.deletion_execution_id = e.id)) AS staged_mismatch,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED' AND e.recovery_assessment = 'AMBIGUOUS_COPIES'
+                       AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
+                                        WHERE r.deletion_execution_id = e.id)) AS ambiguous_copies,
                    COUNT(*) FILTER (WHERE e.status = 'FAILED'
-                       AND e.recovery_assessment = 'STAGED_MATCH' AND r.id IS NULL) AS staged_match,
-                   COUNT(*) FILTER (WHERE e.status = 'FAILED'
-                       AND e.recovery_assessment = 'STAGED_MISMATCH' AND r.id IS NULL) AS staged_mismatch,
-                   COUNT(*) FILTER (WHERE e.status = 'FAILED'
-                       AND e.recovery_assessment = 'AMBIGUOUS_COPIES' AND r.id IS NULL) AS ambiguous_copies,
-                   COUNT(*) FILTER (WHERE e.status = 'FAILED'
-                       AND e.recovery_assessment IN ('UNAVAILABLE', 'UNSAFE_PATH') AND r.id IS NULL)
-                       AS unsafe_or_unavailable
+                       AND e.recovery_assessment IN ('UNAVAILABLE', 'UNSAFE_PATH')
+                       AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
+                                        WHERE r.deletion_execution_id = e.id)) AS unsafe_or_unavailable
               FROM duno_backup_quarantine_deletion_execution e
-              LEFT JOIN duno_backup_quarantine_deletion_review r
-                ON r.deletion_execution_id = e.id
             """, (rs, row) -> new ReconciliationStatus(
                 rs.getLong("pending_executions"),
                 rs.getLong("stale_heartbeat_candidates"),

@@ -213,7 +213,9 @@ class BackupQuarantineDeletionExecutionServiceTest {
         assertTrue(sql.getValue().contains("awaiting_manual_review"));
         assertTrue(sql.getValue().contains("STAGED_MATCH"));
         assertTrue(sql.getValue().contains("AMBIGUOUS_COPIES"));
-        assertTrue(sql.getValue().contains("LEFT JOIN duno_backup_quarantine_deletion_review"));
+        assertTrue(sql.getValue().contains("NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review"));
+        assertFalse(sql.getValue().contains("recovery_assessment IS NOT NULL"),
+                "legacy failed executions without recovery assessment must remain in the manual-review backlog");
     }
 
 }
