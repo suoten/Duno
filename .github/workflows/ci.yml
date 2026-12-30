@@ -686,8 +686,8 @@ jobs:
               expression_value BOOLEAN;
           BEGIN
               SELECT string_agg(att.attname, ',' ORDER BY key_column.ordinality),
-                     ix.indisunique, ix.indpred IS NOT NULL,
-                     ix.indnatts <> ix.indnkeyatts, ix.indexprs IS NOT NULL
+                     ix.indisunique, bool_or(ix.indpred IS NOT NULL),
+                     ix.indnatts <> ix.indnkeyatts, bool_or(ix.indexprs IS NOT NULL)
                 INTO composite_columns, unique_value, partial_value, include_value, expression_value
                 FROM pg_index ix
                 JOIN pg_class tbl ON tbl.oid = ix.indrelid
@@ -699,7 +699,7 @@ jobs:
                      ON att.attrelid = tbl.oid AND att.attnum = key_column.attnum
                WHERE ns.nspname = current_schema() AND tbl.relname = 'model_probe'
                  AND idx.relname = 'duno_ix_ci_composite'
-               GROUP BY ix.indisunique, ix.indpred, ix.indnatts, ix.indnkeyatts, ix.indexprs;
+               GROUP BY ix.indisunique, ix.indnatts, ix.indnkeyatts;
               IF composite_columns <> 'tenant_id,code' OR unique_value
                  OR partial_value OR include_value OR expression_value THEN
                   RAISE EXCEPTION 'Composite index catalog inspection did not preserve ordered key columns';
