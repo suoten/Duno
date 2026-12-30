@@ -11,6 +11,9 @@ import org.springframework.boot.web.servlet.context.ServletWebServerApplicationC
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -22,6 +25,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.List;
 import java.time.Duration;
 
 import static org.mockito.Mockito.mock;
@@ -100,6 +104,9 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             assertEquals(0, reviewQueue.totalPending());
             assertEquals(0, reviewQueue.unclassified());
 
+            assertLegacyReviewEscalation(first.getBean(JdbcTemplate.class),
+                    first.getBean(PlatformTransactionManager.class));
+
             ExecutorService workers = Executors.newFixedThreadPool(2);
             try {
                 Future<BackupQuarantineDeletionExecutionService.ReconciliationReport> firstRun =
@@ -119,6 +126,153 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                 workers.shutdownNow();
             }
         }
+    }
+
+    private static void assertLegacyReviewEscalation(
+            JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.executeWithoutResult(status -> {
+            String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
+            String executorName = "it-delete-executor-" + suffix;
+            String requesterName = "it-delete-requester-" + suffix;
+            String approverName = "it-delete-approver-" + suffix;
+            String reviewerName = "it-delete-reviewer-" + suffix;
+            long executor = createIntegrationUser(jdbc, executorName);
+            long requester = createIntegrationUser(jdbc, requesterName);
+            long approver = createIntegrationUser(jdbc, approverName);
+            long reviewer = createIntegrationUser(jdbc, reviewerName);
+
+            // Temporary shadow tables let the real production review service and the migrated
+            // PostgreSQL trigger exercise a complete legacy execution without polluting the
+            // permanent backup/quarantine business ledger.
+            jdbc.execute("""
+                CREATE TEMP TABLE duno_user (
+                    id BIGINT PRIMARY KEY, username VARCHAR(64), status VARCHAR(16)
+                ) ON COMMIT DROP
+                """);
+            jdbc.update("INSERT INTO pg_temp.duno_user(id, username, status) VALUES (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE')",
+                    executor, executorName, requester, requesterName, approver, approverName, reviewer, reviewerName);
+            jdbc.execute("""
+                CREATE TEMP TABLE duno_backup_quarantine (
+                    id BIGINT PRIMARY KEY, quarantine_relative_path VARCHAR(512)
+                ) ON COMMIT DROP
+                """);
+            jdbc.execute("""
+                CREATE TEMP TABLE duno_backup_quarantine_deletion_request (
+                    id BIGINT PRIMARY KEY, requested_by BIGINT, approved_by BIGINT
+                ) ON COMMIT DROP
+                """);
+            jdbc.execute("""
+                CREATE TEMP TABLE duno_backup_quarantine_deletion_execution (
+                    id BIGINT PRIMARY KEY, deletion_request_id BIGINT, quarantine_id BIGINT,
+                    executed_by BIGINT, recovery_assessment VARCHAR(24), error_code VARCHAR(64),
+                    status VARCHAR(16), verified_sha256 VARCHAR(64), verified_size_bytes BIGINT,
+                    recovery_observed_sha256 VARCHAR(64), recovery_observed_size_bytes BIGINT
+                ) ON COMMIT DROP
+                """);
+            jdbc.execute("""
+                CREATE TEMP TABLE duno_backup_quarantine_deletion_review (
+                    id BIGSERIAL PRIMARY KEY, deletion_execution_id BIGINT NOT NULL UNIQUE,
+                    quarantine_id BIGINT NOT NULL, disposition VARCHAR(24) NOT NULL,
+                    reason VARCHAR(500) NOT NULL, reviewed_by BIGINT NOT NULL,
+                    reviewed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                ) ON COMMIT DROP
+                """);
+            jdbc.execute("""
+                CREATE TRIGGER trg_it_legacy_review_guard
+                BEFORE INSERT OR UPDATE OR DELETE ON pg_temp.duno_backup_quarantine_deletion_review
+                FOR EACH ROW EXECUTE FUNCTION duno_guard_backup_quarantine_deletion_review()
+                """);
+
+            long executionId = (java.util.UUID.randomUUID().getMostSignificantBits() & 0x3fffffffffffffffL) + 1;
+            long quarantineId = executionId + 1;
+            long requestId = executionId + 2;
+            jdbc.update("INSERT INTO pg_temp.duno_backup_quarantine VALUES (?, ?)",
+                    quarantineId, ".duno-quarantine/legacy-" + suffix);
+            jdbc.update("INSERT INTO pg_temp.duno_backup_quarantine_deletion_request VALUES (?, ?, ?)",
+                    requestId, requester, approver);
+            jdbc.update("""
+                INSERT INTO pg_temp.duno_backup_quarantine_deletion_execution
+                    (id, deletion_request_id, quarantine_id, executed_by, recovery_assessment,
+                     error_code, status, verified_sha256, verified_size_bytes)
+                VALUES (?, ?, ?, ?, NULL, 'FILESYSTEM_DELETE_FAILED', 'FAILED', ?, 128)
+                """, executionId, requestId, quarantineId, executor, "a".repeat(64));
+
+            var previousAuthentication = SecurityContextHolder.getContext().getAuthentication();
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(reviewerName, "integration-test", List.of()));
+            try {
+                BackupQuarantineDeletionReviewService service =
+                        new BackupQuarantineDeletionReviewService(jdbc,
+                                mock(PermissionAuthorizationService.class), "");
+                var saved = service.review(executionId, "ESCALATED",
+                        "Legacy execution has no structured file evidence; escalated for investigation");
+                assertEquals(executionId, saved.deletionExecutionId());
+                assertEquals("ESCALATED", saved.disposition());
+                assertEquals(reviewer, saved.reviewedBy());
+
+                // The database trigger must independently reject unsafe dispositions even when
+                // callers bypass the Java service and write directly to the review table.
+                jdbc.execute("""
+                    DO $legacy_review$
+                    BEGIN
+                        BEGIN
+                            INSERT INTO duno_backup_quarantine_deletion_review
+                                (deletion_execution_id, quarantine_id, disposition, reason, reviewed_by)
+                            VALUES (%d, %d, 'RETRY_APPROVED', 'must be rejected without evidence', %d);
+                            RAISE EXCEPTION 'legacy evidence unexpectedly allowed RETRY_APPROVED';
+                        EXCEPTION WHEN check_violation THEN
+                            NULL;
+                        END;
+                        BEGIN
+                            INSERT INTO duno_backup_quarantine_deletion_review
+                                (deletion_execution_id, quarantine_id, disposition, reason, reviewed_by)
+                            VALUES (%d, %d, 'RESTORE_STAGED', 'must be rejected without evidence', %d);
+                            RAISE EXCEPTION 'legacy evidence unexpectedly allowed RESTORE_STAGED';
+                        EXCEPTION WHEN check_violation THEN
+                            NULL;
+                        END;
+                    END
+                    $legacy_review$
+                    """.formatted(executionId, quarantineId, reviewer,
+                            executionId, quarantineId, reviewer));
+                assertEquals(1, jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM pg_temp.duno_backup_quarantine_deletion_review", Integer.class));
+                assertEquals(1, jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM duno_security_event
+                     WHERE event_type = 'BACKUP_QUARANTINE_DELETION_MANUALLY_REVIEWED'
+                       AND detail_json ->> 'deletionExecutionId' = ?
+                    """, Integer.class, Long.toString(executionId)));
+
+                Boolean validAudit = jdbc.queryForObject("""
+                    SELECT e.event_hash = duno_audit_event_digest(
+                               e.id, e.event_type, e.actor_user_id, e.subject_user_id,
+                               e.detail_json, e.occurred_at, e.previous_hash)
+                           AND e.previous_hash = COALESCE(
+                               (SELECT prior.event_hash FROM duno_security_event prior
+                                 WHERE prior.chain_position = e.chain_position - 1),
+                               repeat('0', 64)::CHAR(64))
+                      FROM duno_security_event e
+                     WHERE e.event_type = 'BACKUP_QUARANTINE_DELETION_MANUALLY_REVIEWED'
+                       AND e.detail_json ->> 'deletionExecutionId' = ?
+                    """, Boolean.class, Long.toString(executionId));
+                assertEquals(Boolean.TRUE, validAudit,
+                        "successful ESCALATED review must append a valid event to the real audit hash chain");
+            } finally {
+                SecurityContextHolder.clearContext();
+                if (previousAuthentication != null) {
+                    SecurityContextHolder.getContext().setAuthentication(previousAuthentication);
+                }
+            }
+        });
+    }
+
+    private static long createIntegrationUser(JdbcTemplate jdbc, String username) {
+        return jdbc.queryForObject("""
+            INSERT INTO duno_user (username, password_hash, display_name, status)
+            VALUES (?, 'integration-test-not-a-login-credential', ?, 'ACTIVE')
+            RETURNING id
+            """, Long.class, username, username);
     }
 
     private static void assertHealthyHttpEndpoint(int port) throws Exception {
