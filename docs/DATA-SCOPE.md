@@ -26,7 +26,7 @@ Changes are attributed to the authenticated active user and written to the appen
 
 ## Enforcement boundary
 
-The scope is enforced in user-directory search and single-user detail retrieval, and the list's total count uses the same predicate as its result page. Mutation guards now also restrict user creation to visible departments and enforce row scope before account status changes, department transfers, profile updates, and setup-token reissue. Department-tree visibility is calculated by recursive PostgreSQL queries; callers cannot submit an actor ID or scope filter to widen their own access.
+The scope is enforced in user-directory search and single-user detail retrieval, and the list's total count uses the same predicate as its result page. Mutation guards also restrict user creation to visible departments and enforce row scope before account status changes, department transfers, profile updates, setup-token reissue, role assignment/revocation, position assignment/revocation, and login-lock recovery. Missing role-policy rows are treated as SELF even when another assigned role has a broader scope. Recursive department traversal uses duplicate-eliminating recursion so malformed cycles cannot cause unbounded traversal. Department-tree visibility is calculated by recursive PostgreSQL queries; callers cannot submit an actor ID or scope filter to widen their own access.
 
 This is the first bounded rollout, not yet the platform-wide data-permission system. Other identity, developer, audit, backup, and future business queries must adopt the same server-side policy before Duno can claim comprehensive row-level data-scope enforcement. Column-level masking, tenant isolation, and tenant lifecycle management remain separate future work.
 
