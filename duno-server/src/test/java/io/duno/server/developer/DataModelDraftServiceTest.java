@@ -496,6 +496,26 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void existingMigrationTaskIsReusableOnlyWhileAllSafetyGatesRemainValid() {
+        assertTrue(DataModelDraftService.isExistingMigrationTaskConsistent(
+                true, true, true, true, "PREPARED", false));
+        assertTrue(DataModelDraftService.isExistingMigrationTaskConsistent(
+                true, true, true, true, "CANCELLED", false));
+        assertFalse(DataModelDraftService.isExistingMigrationTaskConsistent(
+                false, true, true, true, "PREPARED", false));
+        assertFalse(DataModelDraftService.isExistingMigrationTaskConsistent(
+                true, false, true, true, "PREPARED", false));
+        assertFalse(DataModelDraftService.isExistingMigrationTaskConsistent(
+                true, true, false, true, "PREPARED", false));
+        assertFalse(DataModelDraftService.isExistingMigrationTaskConsistent(
+                true, true, true, false, "PREPARED", false));
+        assertFalse(DataModelDraftService.isExistingMigrationTaskConsistent(
+                true, true, true, true, "RUNNING", false));
+        assertFalse(DataModelDraftService.isExistingMigrationTaskConsistent(
+                true, true, true, true, "PREPARED", true));
+    }
+
+    @Test
     void migrationTaskPreparationRequiresAllIndependentSafetyGates() {
         assertTrue(DataModelDraftService.isMigrationTaskPreparationAllowed(true, true, true));
         assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(false, true, true));
