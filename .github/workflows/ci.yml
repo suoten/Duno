@@ -615,6 +615,49 @@ jobs:
           DROP TABLE duno_schema_drift_single_probe;
           SQL
 
+      - name: Verify declarative model index metadata schema
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $model_index$
+          DECLARE
+              model_id BIGINT;
+              index_id BIGINT;
+              index_table BOOLEAN;
+          BEGIN
+              SELECT to_regclass('public.duno_data_model_index') IS NOT NULL INTO index_table;
+              IF NOT index_table THEN
+                  RAISE EXCEPTION 'Declarative model index metadata table is missing';
+              END IF;
+              INSERT INTO duno_data_model (model_code, model_name)
+              VALUES ('ci_index_contract', 'CI index contract')
+              RETURNING id INTO model_id;
+              INSERT INTO duno_data_model_index
+                  (model_id, index_code, field_codes, unique_value, sort_order)
+              VALUES (model_id, 'by_tenant_code', '["tenant_id","code"]'::jsonb, TRUE, 0)
+              RETURNING id INTO index_id;
+              IF index_id IS NULL THEN
+                  RAISE EXCEPTION 'Expected declarative composite index metadata row';
+              END IF;
+              BEGIN
+                  INSERT INTO duno_data_model_index
+                      (model_id, index_code, field_codes, unique_value, sort_order)
+                  VALUES (model_id, 'invalid_shape', '{"field":"code"}'::jsonb, FALSE, 1);
+                  RAISE EXCEPTION 'Expected non-array index field metadata to be rejected';
+              EXCEPTION WHEN check_violation THEN NULL;
+              END;
+              BEGIN
+                  INSERT INTO duno_data_model_index
+                      (model_id, index_code, field_codes, unique_value, sort_order)
+                  VALUES (model_id, 'invalid_count', '[]'::jsonb, FALSE, 1);
+                  RAISE EXCEPTION 'Expected empty index field metadata to be rejected';
+              EXCEPTION WHEN check_violation THEN NULL;
+              END;
+          END $model_index$;
+          SQL
+
       - name: Verify immutable developer model release schema
         env:
           PGPASSWORD: duno_ci_only
