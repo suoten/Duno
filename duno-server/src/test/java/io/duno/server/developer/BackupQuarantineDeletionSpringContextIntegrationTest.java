@@ -158,8 +158,9 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     id BIGINT PRIMARY KEY, username VARCHAR(64), status VARCHAR(16)
                 ) ON COMMIT DROP
                 """);
-            jdbc.update("INSERT INTO pg_temp.duno_user(id, username, status) VALUES (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE')",
-                    executor, executorName, requester, requesterName, approver, approverName, reviewer, reviewerName);
+            jdbc.update("INSERT INTO pg_temp.duno_user(id, username, status) VALUES (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE'), (?, ?, 'ACTIVE')",
+                    executor, executorName, requester, requesterName, approver, approverName,
+                    reviewer, reviewerName, retryExecutor, retryExecutorName);
             jdbc.execute("""
                 CREATE TEMP TABLE duno_backup_quarantine (
                     id BIGINT PRIMARY KEY, quarantine_relative_path VARCHAR(512)
