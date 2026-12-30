@@ -240,6 +240,25 @@ jobs:
             EXCEPTION WHEN check_violation THEN NULL;
             END;
 
+            BEGIN
+              INSERT INTO duno_data_model_migration_task
+                  (migration_record_id, model_id, plan_sha256, idempotency_key,
+                   status, execution_enabled, created_by)
+              VALUES (missing_event_record_id, model_id, repeat('d', 64),
+                      'ci:model-task-missing-cancel-event', 'PREPARED', FALSE, task_actor_id)
+              RETURNING id INTO v_task_id;
+              INSERT INTO duno_data_model_migration_task_event
+                  (task_id, event_type, from_status, to_status, actor_user_id, detail)
+              VALUES (v_task_id, 'TASK_PREPARED', NULL, 'PREPARED',
+                      task_actor_id, 'CI cancellation event prerequisite');
+              UPDATE duno_data_model_migration_task
+                 SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP
+               WHERE id = v_task_id;
+              SET CONSTRAINTS trg_duno_model_migration_task_lifecycle_event_complete IMMEDIATE;
+              RAISE EXCEPTION 'Expected cancellation without TASK_CANCELLED event to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+
             INSERT INTO duno_data_model_migration_task
                 (migration_record_id, model_id, plan_sha256, idempotency_key,
                  status, execution_enabled, created_by)
