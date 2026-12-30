@@ -610,6 +610,32 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationPlanClassifiesForeignKeyAddModifyAndRemoveAsReviewedChanges() {
+        var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
+                "客户档案", "", "DRAFT", 5, 2, java.time.Instant.EPOCH);
+        var fields = List.of(new DataModelDraftService.FieldDefinition(
+                "account_id", "账户", "INTEGER", false, false, null, 0));
+        var previous = List.of(new DataModelDraftService.ModelRelationDefinition(
+                "account_ref", 2L, "account_id", "id", "NO ACTION", "NO ACTION", 0));
+        var current = List.of(
+                new DataModelDraftService.ModelRelationDefinition(
+                        "account_ref", 3L, "account_id", "id", "CASCADE", "NO ACTION", 0),
+                new DataModelDraftService.ModelRelationDefinition(
+                        "owner_ref", 4L, "account_id", "id", "RESTRICT", "RESTRICT", 1));
+
+        var plan = DataModelDraftService.buildMigrationPlan(model, 3, fields, fields,
+                List.of(), List.of(), previous, current);
+
+        assertEquals(2, plan.relationChanges().size());
+        assertTrue(plan.relationChanges().stream().anyMatch(change ->
+                change.operation().equals("MODIFY") && change.relationCode().equals("account_ref")));
+        assertTrue(plan.relationChanges().stream().anyMatch(change ->
+                change.operation().equals("ADD") && change.relationCode().equals("owner_ref")));
+        assertTrue(plan.manualReviewRequired());
+        assertTrue(plan.safeSqlSuggestions().isEmpty());
+    }
+
+    @Test
     void firstMigrationPlanNeverSuggestsExecutableDdl() {
         var model = new DataModelDraftService.ModelSummary(1L, "customer_profile",
                 "客户档案", "", "DRAFT", 1, 1, java.time.Instant.EPOCH);
