@@ -235,6 +235,21 @@ public class BackupQuarantineDeletionExecutionService {
                    COUNT(*) FILTER (WHERE e.status = 'FAILED' AND e.recovery_assessment = 'AMBIGUOUS_COPIES'
                        AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
                                         WHERE r.deletion_execution_id = e.id)) AS ambiguous_copies,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED' AND e.recovery_assessment = 'PRESENT_MATCH'
+                       AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
+                                        WHERE r.deletion_execution_id = e.id)) AS original_match,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED' AND e.recovery_assessment = 'PRESENT_MISMATCH'
+                       AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
+                                        WHERE r.deletion_execution_id = e.id)) AS original_mismatch,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED' AND e.recovery_assessment = 'MISSING'
+                       AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
+                                        WHERE r.deletion_execution_id = e.id)) AS missing_files,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED'
+                       AND (e.recovery_assessment IS NULL OR e.recovery_assessment NOT IN
+                           ('STAGED_MATCH', 'STAGED_MISMATCH', 'AMBIGUOUS_COPIES',
+                            'UNAVAILABLE', 'UNSAFE_PATH', 'PRESENT_MATCH', 'PRESENT_MISMATCH', 'MISSING'))
+                       AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
+                                        WHERE r.deletion_execution_id = e.id)) AS unclassified,
                    COUNT(*) FILTER (WHERE e.status = 'FAILED'
                        AND e.recovery_assessment IN ('UNAVAILABLE', 'UNSAFE_PATH')
                        AND NOT EXISTS (SELECT 1 FROM duno_backup_quarantine_deletion_review r
@@ -249,6 +264,10 @@ public class BackupQuarantineDeletionExecutionService {
                 rs.getLong("staged_mismatch"),
                 rs.getLong("ambiguous_copies"),
                 rs.getLong("unsafe_or_unavailable"),
+                rs.getLong("original_match"),
+                rs.getLong("original_mismatch"),
+                rs.getLong("missing_files"),
+                rs.getLong("unclassified"),
                 staleAfter), staleAfter);
     }
 
@@ -737,6 +756,7 @@ public class BackupQuarantineDeletionExecutionService {
     public record ReconciliationStatus(long pendingExecutions, long staleHeartbeatCandidates,
             Instant oldestPendingHeartbeat, long awaitingManualReview, long stagedMatch,
             long stagedMismatch, long ambiguousCopies, long unsafeOrUnavailable,
+            long originalMatch, long originalMismatch, long missingFiles, long unclassified,
             long staleAfterMillis) { }
 
     public record ReconciliationReport(int staleCandidates, int recoveredExecutions,
