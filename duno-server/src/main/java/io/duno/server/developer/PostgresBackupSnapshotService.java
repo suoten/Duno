@@ -68,13 +68,13 @@ public class PostgresBackupSnapshotService {
             tableDigests.normalizeSession(connection);
             Map<String, Long> counts = new LinkedHashMap<>();
             Map<String, String> hashes = new LinkedHashMap<>();
-            for (String table : PostgresRestoreValidationService.REQUIRED_TABLES) {
+            for (String table : PostgresRestoreValidationService.SNAPSHOT_TABLES) {
                 PostgresTableDigestService.TableDigest tableDigest = tableDigests.digest(connection, table);
                 counts.put(table, tableDigest.rowCount());
                 hashes.put(table, tableDigest.sha256());
             }
             var manifest = JSON.createObjectNode();
-            manifest.put("formatVersion", 2);
+            manifest.put("formatVersion", 3);
             manifest.put("capturedAt", capturedAt.toString());
             manifest.put("migrationVersion", migrationVersion);
             var tableCounts = manifest.putObject("tableRowCounts");
