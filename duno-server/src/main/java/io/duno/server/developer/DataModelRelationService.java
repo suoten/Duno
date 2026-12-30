@@ -1,5 +1,7 @@
 package io.duno.server.developer;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,6 +23,7 @@ import java.util.Set;
  */
 @Service
 public class DataModelRelationService {
+    private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> ACTIONS = Set.of("NO ACTION", "RESTRICT", "CASCADE", "SET NULL");
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
@@ -86,6 +89,116 @@ public class DataModelRelationService {
                 List.of("仅生成供审查的 PostgreSQL 外键 SQL，不执行任何 DDL。",
                         "目标字段必须是平台 id 或单列唯一字段；目标模型必须已有发布版本。",
                         "外键新增/变更可能扫描数据并持有锁，实际执行前必须进行独立审批和数据校验。"));
+    }
+
+    @Transactional(readOnly = true)
+    public RelationSchemaDrift schemaDrift(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        String sourceCode = requireModel(modelId);
+        String sourceTable = physicalTableName(sourceCode);
+        ReleaseContract release = jdbc.query("""
+                SELECT table_name, sql_sha256, snapshot::text AS snapshot
+                  FROM duno_data_model_release
+                 WHERE model_id = ? ORDER BY release_number DESC LIMIT 1
+                """, rs -> {
+            if (!rs.next()) return null;
+            String table = rs.getString("table_name");
+            String digest = rs.getString("sql_sha256");
+            String snapshot = rs.getString("snapshot");
+            if (!DataModelDraftService.verifyReleaseSnapshot(table, digest, snapshot)) {
+                throw new IllegalStateException("已发布模型快照完整性校验失败，已阻止外键漂移检查");
+            }
+            try {
+                var root = JSON.readTree(snapshot);
+                List<RelationDefinition> expected = root.has("relations")
+                        ? JSON.convertValue(root.path("relations"), new TypeReference<List<RelationDefinition>>() { })
+                        : List.of();
+                return new ReleaseContract(table, expected);
+            } catch (java.io.IOException invalid) {
+                throw new IllegalStateException("发布快照中的关系定义无法读取", invalid);
+            }
+        }, modelId);
+        if (release == null) {
+            return new RelationSchemaDrift(modelId, "NOT_PUBLISHED", false, List.of(),
+                    List.of("模型尚无已发布版本，暂无外键物理结构契约。"));
+        }
+        List<ActualForeignKey> actual = jdbc.query("""
+                SELECT con.conname AS constraint_name,
+                       src.relname AS source_table, dst.relname AS target_table,
+                       (SELECT string_agg(att.attname, ',' ORDER BY key_column.ordinality)
+                          FROM unnest(con.conkey) WITH ORDINALITY key_column(attnum, ordinality)
+                          JOIN pg_attribute att ON att.attrelid = con.conrelid
+                                               AND att.attnum = key_column.attnum) AS source_fields,
+                       (SELECT string_agg(att.attname, ',' ORDER BY key_column.ordinality)
+                          FROM unnest(con.confkey) WITH ORDINALITY key_column(attnum, ordinality)
+                          JOIN pg_attribute att ON att.attrelid = con.confrelid
+                                               AND att.attnum = key_column.attnum) AS target_fields,
+                       CASE con.confdeltype WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT'
+                            WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' ELSE 'SET DEFAULT' END AS on_delete,
+                       CASE con.confupdtype WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT'
+                            WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' ELSE 'SET DEFAULT' END AS on_update,
+                       con.convalidated AS validated
+                  FROM pg_constraint con
+                  JOIN pg_class src ON src.oid = con.conrelid
+                  JOIN pg_namespace ns ON ns.oid = src.relnamespace
+                  JOIN pg_class dst ON dst.oid = con.confrelid
+                 WHERE con.contype = 'f' AND ns.nspname = current_schema()
+                   AND src.relname = ?
+                """, (rs, rowNum) -> new ActualForeignKey(rs.getString("constraint_name"),
+                rs.getString("source_table"), rs.getString("target_table"),
+                rs.getString("source_fields"), rs.getString("target_fields"),
+                rs.getString("on_delete"), rs.getString("on_update"), rs.getBoolean("validated")),
+                sourceTable);
+        List<ExpectedForeignKey> expected = new ArrayList<>();
+        for (RelationDefinition relation : release.relations()) {
+            String targetCode = requireModel(relation.targetModelId());
+            expected.add(new ExpectedForeignKey(physicalConstraintName(sourceCode, relation.relationCode()),
+                    sourceTable, physicalTableName(targetCode), relation.sourceFieldCode(),
+                    relation.targetFieldCode(), relation.onDelete(), relation.onUpdate()));
+        }
+        List<RelationDrift> differences = comparePhysicalRelations(expected, actual);
+        return new RelationSchemaDrift(modelId, differences.isEmpty() ? "IN_SYNC" : "DRIFTED",
+                true, differences, List.of("仅检查发布快照中声明的单列外键、目标表/字段、引用动作和 validated 状态。",
+                        "本检查只读；不创建、删除或修复外键。额外外键会报告为 UNEXPECTED。"));
+    }
+
+    static List<RelationDrift> comparePhysicalRelations(
+            List<ExpectedForeignKey> expected, List<ActualForeignKey> actual) {
+        if (expected == null || actual == null) throw new IllegalArgumentException("外键比对输入不能为空");
+        java.util.Map<String, ActualForeignKey> actualByName = new java.util.LinkedHashMap<>();
+        for (ActualForeignKey key : actual) {
+            if (key == null || key.constraintName() == null
+                    || actualByName.put(key.constraintName(), key) != null) {
+                throw new IllegalArgumentException("物理外键名称为空或重复");
+            }
+        }
+        List<RelationDrift> differences = new ArrayList<>();
+        for (ExpectedForeignKey key : expected) {
+            ActualForeignKey found = actualByName.remove(key.constraintName());
+            if (found == null) {
+                differences.add(new RelationDrift(key.constraintName(), "MISSING",
+                        key.sourceTable(), null, key.targetTable(), null,
+                        key.sourceField(), null, key.targetField(), null));
+                continue;
+            }
+            boolean match = key.sourceTable().equals(found.sourceTable())
+                    && key.targetTable().equals(found.targetTable())
+                    && key.sourceField().equals(found.sourceFields())
+                    && key.targetField().equals(found.targetFields())
+                    && key.onDelete().equals(found.onDelete())
+                    && key.onUpdate().equals(found.onUpdate()) && found.validated();
+            if (!match) {
+                differences.add(new RelationDrift(key.constraintName(), "MISMATCH",
+                        key.sourceTable(), found.sourceTable(), key.targetTable(), found.targetTable(),
+                        key.sourceField(), found.sourceFields(), key.targetField(), found.targetFields()));
+            }
+        }
+        for (ActualForeignKey key : actualByName.values()) {
+            differences.add(new RelationDrift(key.constraintName(), "UNEXPECTED",
+                    null, key.sourceTable(), null, key.targetTable(),
+                    null, key.sourceFields(), null, key.targetFields()));
+        }
+        return List.copyOf(differences);
     }
 
     private void validate(long sourceModelId, List<RelationDefinition> relations) {
@@ -179,6 +292,19 @@ public class DataModelRelationService {
         }
     }
 
+    private record ReleaseContract(String tableName, List<RelationDefinition> relations) { }
+    record ExpectedForeignKey(String constraintName, String sourceTable, String targetTable,
+                               String sourceField, String targetField, String onDelete, String onUpdate) { }
+    record ActualForeignKey(String constraintName, String sourceTable, String targetTable,
+                            String sourceFields, String targetFields, String onDelete,
+                            String onUpdate, boolean validated) { }
+    public record RelationDrift(String constraintName, String status,
+                                String expectedSourceTable, String actualSourceTable,
+                                String expectedTargetTable, String actualTargetTable,
+                                String expectedSourceField, String actualSourceField,
+                                String expectedTargetField, String actualTargetField) { }
+    public record RelationSchemaDrift(long modelId, String status, boolean releaseIntegrityVerified,
+                                      List<RelationDrift> differences, List<String> notes) { }
     private record FieldShape(String type, Integer length) { }
     public record RelationDefinition(String relationCode, long targetModelId, String sourceFieldCode,
                                      String targetFieldCode, String onDelete, String onUpdate, int sortOrder) { }
