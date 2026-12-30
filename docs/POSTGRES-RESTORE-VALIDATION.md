@@ -40,6 +40,18 @@ Migration `V34__postgres_restore_execution_progress.sql` adds a constrained prog
 
 A restore advances through `PREPARING`, `RESTORING`, and `VERIFYING`. While `pg_restore` is active, Duno refreshes the heartbeat every ten seconds. Terminal records use `COMPLETED` for successful restores and `FAILED` for unsuccessful restores, with the duration calculated by PostgreSQL from the recorded start and completion times. The migration enforces valid stage/status combinations and non-negative durations. This heartbeat is execution progress evidence; it does not replace the PostgreSQL activity check used by abandoned-execution reconciliation.
 
+## Table-level snapshot failure diagnosis
+
+Restore reports classify snapshot-baseline failures separately from other restore failures. For a per-table comparison failure, the diagnosis includes the affected table and one of:
+
+- `ROW_COUNT`: restored row count differs from the same-export-snapshot baseline.
+- `CONTENT_HASH`: row counts match but the normalized SHA-256 digest differs.
+- `ROW_COUNT_AND_CONTENT`: both row count and digest differ.
+- `BASELINE_MISSING`: the manifest does not contain a row-count baseline for the table.
+- `BACKUP_SNAPSHOT_DIGEST_MISSING`: the manifest does not contain a usable per-table SHA-256 digest.
+
+These fields are diagnostic evidence only. They do not weaken verification, permit a partial restore, or turn a failed restore into a successful one. The management view shows the affected table and mismatch type alongside the recommended next action.
+
 ## Consolidated restore evidence report
 
 The read-only endpoint `GET /api/v1/developer/backup-artifacts/{artifactId}/restore-report?limit=20` consolidates the backup manifest and attestation, the latest platform-read file verification, the latest PostgreSQL archive inspection, recent actual restore executions (including stage, heartbeat, duration, and post-restore verification evidence), and recent operator-reported restore rehearsals.
