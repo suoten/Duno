@@ -11,7 +11,7 @@ All endpoints require an authenticated session and check a database-backed permi
 | Method | Endpoint | Permission | Purpose |
 | --- | --- | --- | --- |
 | GET | /api/v1/developer/models | developer.model.read | List model drafts |
-| GET | /api/v1/developer/models/{id} | developer.model.read | Read model and fields |
+| GET | /api/v1/developer/models/{id} | developer.model.read | Read model, fields and index definitions |
 | POST | /api/v1/developer/models | developer.model.manage | Create a draft with optional declarative index definitions |
 | PUT | /api/v1/developer/models/{id} | developer.model.manage | Replace draft fields and optional declarative index definitions |
 | GET | /api/v1/developer/models/{id}/preview | developer.model.read | Generate a read-only PostgreSQL CREATE TABLE preview |
