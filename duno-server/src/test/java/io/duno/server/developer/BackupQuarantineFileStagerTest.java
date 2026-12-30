@@ -127,6 +127,29 @@ class BackupQuarantineFileStagerTest {
     }
 
     @Test
+    void completesInterruptedHardLinkRestoreWithoutTreatingIndependentCopiesAsSafe() throws Exception {
+        String content = "same inode after atomic restore publication";
+        Path source = root.resolve(".duno-quarantine/recover-link.dump");
+        Files.writeString(source, content);
+        BackupQuarantineFileStager stager = stager();
+        stager.stage(source, 96);
+        Path staged = root.resolve(".duno-quarantine-pending/96.pending");
+        String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        // Simulate a crash after the atomic destination link was created but before the
+        // staging link was removed.
+        Files.createLink(source, staged);
+        assertTrue(Files.isSameFile(source, staged));
+
+        assertEquals(source, stager.restore(96, ".duno-quarantine/recover-link.dump", sha,
+                content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length));
+        assertTrue(Files.exists(source));
+        assertFalse(Files.exists(staged));
+        assertEquals(content, Files.readString(source));
+    }
+
+    @Test
     void refusesRestoreWhenOriginalAndStagedCopiesBothExist() throws Exception {
         String content = "preserve both copies";
         Path source = root.resolve(".duno-quarantine/ambiguous.dump");

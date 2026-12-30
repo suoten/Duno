@@ -510,14 +510,21 @@ An independent reviewer (not the requester, approver, or executor) may submit
 the immutable SHA-256 and byte count against both the execution manifest and
 the observed recovery evidence, validates the quarantine destination and
 staging directory against symbolic links and path traversal, requires the
-original destination to be absent (or already contain the exact same file for
-idempotent recovery), and performs an atomic same-filesystem move. A conflicting
-destination or mismatched staged file fails closed.
+original destination to be absent (or, after interrupted publication, contain the
+exact same filesystem object as the staged path). Restoration uses atomic
+same-filesystem hard-link creation, which publishes the destination without
+overwriting a path created by a competing process; Duno verifies the published
+file before unlinking the staging name. Filesystems or permissions that do not
+support hard links fail closed rather than falling back to a replace-capable move
+or copy/delete sequence. A conflicting destination or mismatched staged file
+fails closed.
 
 The append-only review record and security audit are committed in the same
-database transaction. If that transaction is interrupted after the file move,
-a repeated reviewed operation can confirm the exact original file already
-exists and complete the audit record without overwriting it. This operation
+database transaction. If the process exits after hard-link publication but before removing the staging
+name, a repeated reviewed operation verifies that both names refer to the same
+file and removes only the staging name. If the database transaction is interrupted
+after the staging name is removed, a repeated operation confirms the exact
+original file and completes the audit record without overwriting it. This operation
 restores the file to quarantine; it does not approve deletion or release the
 retention reservation.
 

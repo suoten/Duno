@@ -123,9 +123,15 @@ final class BackupQuarantineFileStager {
                 throw new IOException("quarantine restore destination already exists or does not match manifest");
             }
             if (Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) {
-                throw new IOException("both staged and original quarantine files exist; manual investigation required");
+                if (Files.isSymbolicLink(staged) || !Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS)
+                        || !Files.isSameFile(destination, staged)
+                        || !matches(staged, expectedSha256, expectedSizeBytes)) {
+                    throw new IOException("both staged and original quarantine files exist; manual investigation required");
+                }
+                // A previous restore may have atomically linked the destination and crashed
+                // before unlinking the staging name. Complete that exact same-file operation.
+                Files.delete(staged);
             }
-            // Idempotent recovery when the file move succeeded but the review transaction did not commit.
             return destination;
         }
         if (!Files.exists(staged, LinkOption.NOFOLLOW_LINKS)
@@ -137,7 +143,18 @@ final class BackupQuarantineFileStager {
         if (!Files.getFileStore(staged).equals(Files.getFileStore(quarantine))) {
             throw new IOException("quarantine restore must remain on the same filesystem");
         }
-        return Files.move(staged, destination, StandardCopyOption.ATOMIC_MOVE);
+        // createLink is an atomic, no-replace publication: unlike ATOMIC_MOVE, it cannot
+        // silently replace a destination created by a competing process. If the process
+        // crashes after link creation, the next restore recognizes the two names as one file.
+        Files.createLink(destination, staged);
+        if (Files.isSymbolicLink(destination)
+                || !Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isSameFile(destination, staged)
+                || !matches(destination, expectedSha256, expectedSizeBytes)) {
+            throw new IOException("restored quarantine destination failed post-publication verification");
+        }
+        Files.delete(staged);
+        return destination;
     }
 
     private static boolean matches(Path file, String expectedSha256, long expectedSizeBytes)
