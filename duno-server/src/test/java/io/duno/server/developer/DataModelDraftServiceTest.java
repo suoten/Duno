@@ -477,6 +477,13 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationTaskInspectionTreatsMissingOrSelfApprovalAsNotIndependent() {
+        assertFalse(DataModelDraftService.isMigrationApprovalIndependent(null, 10L));
+        assertFalse(DataModelDraftService.isMigrationApprovalIndependent(10L, 10L));
+        assertTrue(DataModelDraftService.isMigrationApprovalIndependent(11L, 10L));
+    }
+
+    @Test
     void migrationTaskPreparationRequiresAllIndependentSafetyGates() {
         assertTrue(DataModelDraftService.isMigrationTaskPreparationAllowed(true, true, true));
         assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(false, true, true));
