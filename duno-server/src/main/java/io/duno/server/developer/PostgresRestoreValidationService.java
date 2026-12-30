@@ -29,6 +29,38 @@ public class PostgresRestoreValidationService {
             "duno_security_event", "duno_backup_artifact", "duno_backup_verification",
             "duno_backup_archive_inspection", "duno_backup_restore_execution", "duno_restore_rehearsal");
 
+    // Kept separate from the original snapshot baseline to preserve v1/v2 compatibility.
+    static final List<String> REQUIRED_OPERATIONAL_TABLES = List.of(
+            "duno_backup_operational_alert", "duno_backup_operational_alert_action",
+            "duno_backup_operational_alert_escalation", "duno_user_notification");
+
+    static final List<IntegrityCheck> OPERATIONAL_INTEGRITY_CHECKS = List.of(
+            new IntegrityCheck("backup_alert_owners",
+                    "SELECT count(*) FROM public.duno_backup_operational_alert a " +
+                    "LEFT JOIN public.duno_user assignee ON assignee.id = a.assignee_user_id " +
+                    "LEFT JOIN public.duno_user acknowledger ON acknowledger.id = a.acknowledged_by " +
+                    "LEFT JOIN public.duno_user resolver ON resolver.id = a.resolved_by " +
+                    "WHERE (a.assignee_user_id IS NOT NULL AND assignee.id IS NULL) " +
+                    "OR (a.acknowledged_by IS NOT NULL AND acknowledger.id IS NULL) " +
+                    "OR (a.resolved_by IS NOT NULL AND resolver.id IS NULL)"),
+            new IntegrityCheck("backup_alert_action_references",
+                    "SELECT count(*) FROM public.duno_backup_operational_alert_action action " +
+                    "LEFT JOIN public.duno_backup_operational_alert alert ON alert.id = action.alert_id " +
+                    "LEFT JOIN public.duno_user actor ON actor.id = action.actor_user_id " +
+                    "LEFT JOIN public.duno_user target ON target.id = action.target_user_id " +
+                    "WHERE alert.id IS NULL OR actor.id IS NULL " +
+                    "OR (action.target_user_id IS NOT NULL AND target.id IS NULL)"),
+            new IntegrityCheck("backup_alert_escalation_references",
+                    "SELECT count(*) FROM public.duno_backup_operational_alert_escalation escalation " +
+                    "LEFT JOIN public.duno_backup_operational_alert alert ON alert.id = escalation.alert_id " +
+                    "WHERE alert.id IS NULL"),
+            new IntegrityCheck("user_notification_references",
+                    "SELECT count(*) FROM public.duno_user_notification notification " +
+                    "LEFT JOIN public.duno_user recipient ON recipient.id = notification.user_id " +
+                    "LEFT JOIN public.duno_backup_operational_alert alert ON alert.id = notification.related_alert_id " +
+                    "WHERE recipient.id IS NULL " +
+                    "OR (notification.related_alert_id IS NOT NULL AND alert.id IS NULL)"));
+
     static final List<IntegrityCheck> BUSINESS_INTEGRITY_CHECKS = List.of(
             new IntegrityCheck("department_parent", "SELECT count(*) FROM public.duno_department child LEFT JOIN public.duno_department parent ON parent.id = child.parent_id WHERE child.parent_id IS NOT NULL AND parent.id IS NULL"),
             new IntegrityCheck("user_department", "SELECT count(*) FROM public.duno_user u LEFT JOIN public.duno_department d ON d.id = u.department_id WHERE u.department_id IS NOT NULL AND d.id IS NULL"),
@@ -114,6 +146,18 @@ public class PostgresRestoreValidationService {
                 if (!missing.isEmpty()) {
                     return VerificationResult.failed("恢复目标缺少必要数据表：" + String.join(", ", missing), checksJson(checks));
                 }
+                List<String> missingOperational = new ArrayList<>();
+                for (String table : REQUIRED_OPERATIONAL_TABLES) {
+                    if (!tableExists(connection, table)) missingOperational.add(table);
+                }
+                checks.add(check("required_operational_tables", missingOperational.isEmpty(),
+                        REQUIRED_OPERATIONAL_TABLES.size() - missingOperational.size(),
+                        missingOperational.isEmpty() ? "备份告警、操作审计、SLA 升级和站内通知表全部存在"
+                                : "missing=" + String.join(",", missingOperational)));
+                if (!missingOperational.isEmpty()) {
+                    return VerificationResult.failed("恢复目标缺少必要运维数据表：" + String.join(", ", missingOperational),
+                            checksJson(checks));
+                }
                 long invalidForeignKeys = scalarLong(connection,
                         "SELECT count(*) FROM pg_constraint WHERE contype='f' AND NOT convalidated");
                 checks.add(check("validated_foreign_keys", invalidForeignKeys == 0, invalidForeignKeys, "未验证外键约束数量"));
@@ -129,6 +173,23 @@ public class PostgresRestoreValidationService {
                 if (!businessFailures.isEmpty()) {
                     return VerificationResult.failed("恢复目标业务关系检查失败：" + String.join(", ", businessFailures), checksJson(checks));
                 }
+                List<String> operationalFailures = new ArrayList<>();
+                for (IntegrityCheck integrityCheck : OPERATIONAL_INTEGRITY_CHECKS) {
+                    long violations = scalarLong(connection, integrityCheck.sql());
+                    checks.add(check(integrityCheck.name(), violations == 0, violations, "备份运维关系异常记录数量"));
+                    if (violations != 0) operationalFailures.add(integrityCheck.name() + "=" + violations);
+                }
+                if (!operationalFailures.isEmpty()) {
+                    return VerificationResult.failed("恢复目标备份运维关系检查失败："
+                            + String.join(", ", operationalFailures), checksJson(checks));
+                }
+                List<String> operationalCounts = new ArrayList<>();
+                for (String table : REQUIRED_OPERATIONAL_TABLES) {
+                    operationalCounts.add(table + "=" + scalarLong(connection,
+                            "SELECT count(*) FROM public." + table));
+                }
+                checks.add(check("operational_table_row_counts", true, REQUIRED_OPERATIONAL_TABLES.size(),
+                        String.join(", ", operationalCounts)));
 
                 long auditChainViolations = scalarLong(connection, """
                         WITH ordered_events AS (
@@ -225,9 +286,12 @@ public class PostgresRestoreValidationService {
                                 "全部关键表逐行 SHA-256 摘要匹配"));
                     }
                 }
-                return new VerificationResult("PASSED", REQUIRED_TABLES.size(), expectedVersion,
-                        "迁移版本、必要表、外键约束、业务关系、安全审计哈希链及业务快照比较通过；"
-                                + "业务关系异常=0，审计链异常=0；关键表记录数：" + String.join(", ", counts), checksJson(checks));
+                return new VerificationResult("PASSED",
+                        REQUIRED_TABLES.size() + REQUIRED_OPERATIONAL_TABLES.size(), expectedVersion,
+                        "迁移版本、核心表、备份运维表、外键约束、业务关系、安全审计哈希链及业务快照比较通过；"
+                                + "业务关系异常=0，备份运维关系异常=0，审计链异常=0；关键表记录数："
+                                + String.join(", ", counts) + "；运维表记录数：" + String.join(", ", operationalCounts),
+                        checksJson(checks));
             }
         } catch (SQLException | RuntimeException | JsonProcessingException failure) {
             return VerificationResult.failed("恢复后数据库验证失败，连接或结构检查未通过", "[]");
