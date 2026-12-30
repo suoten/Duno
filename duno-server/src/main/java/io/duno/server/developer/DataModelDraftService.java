@@ -306,14 +306,19 @@ public class DataModelDraftService {
             return buildMigrationPlan(current.model(), 0, List.of(), current.fields());
         }
         try {
-            List<FieldDefinition> previous = JSON.readValue(
-                    JSON.readTree(snapshot).path("fields").toString(),
+            var root = JSON.readTree(snapshot);
+            List<FieldDefinition> previous = JSON.readValue(root.path("fields").toString(),
                     new TypeReference<List<FieldDefinition>>() { });
+            List<IndexDefinition> previousIndexes = root.has("indexes")
+                    ? JSON.readValue(root.path("indexes").toString(),
+                            new TypeReference<List<IndexDefinition>>() { })
+                    : List.of();
             Integer releaseNumber = jdbc.queryForObject(
                     "SELECT published_version FROM duno_data_model WHERE id = ?",
                     Integer.class, modelId);
             return buildMigrationPlan(current.model(),
-                    releaseNumber == null ? 0 : releaseNumber, previous, current.fields());
+                    releaseNumber == null ? 0 : releaseNumber, previous, current.fields(),
+                    previousIndexes, current.indexes());
         } catch (java.io.IOException invalidSnapshot) {
             throw new IllegalStateException("已发布模型快照无法读取，已阻止生成迁移计划", invalidSnapshot);
         }
@@ -322,11 +327,21 @@ public class DataModelDraftService {
     static ModelMigrationPlan buildMigrationPlan(
             ModelSummary model, int fromRelease, List<FieldDefinition> previous,
             List<FieldDefinition> current) {
-        if (model == null || previous == null || current == null) {
+        return buildMigrationPlan(model, fromRelease, previous, current, List.of(), List.of());
+    }
+
+    static ModelMigrationPlan buildMigrationPlan(
+            ModelSummary model, int fromRelease, List<FieldDefinition> previous,
+            List<FieldDefinition> current, List<IndexDefinition> previousIndexes,
+            List<IndexDefinition> currentIndexes) {
+        if (model == null || previous == null || current == null
+                || previousIndexes == null || currentIndexes == null) {
             throw new IllegalArgumentException("迁移计划输入不能为空");
         }
         validateFields(previous);
         validateFields(current);
+        validateIndexes(previousIndexes, previous);
+        validateIndexes(currentIndexes, current);
         String table = physicalTableName(model.modelCode());
         java.util.Map<String, FieldDefinition> oldByCode = new java.util.LinkedHashMap<>();
         java.util.Map<String, FieldDefinition> newByCode = new java.util.LinkedHashMap<>();
@@ -364,16 +379,60 @@ public class DataModelDraftService {
                 manualReview = true;
             }
         }
+        List<IndexChange> indexChanges = compareIndexDefinitions(previousIndexes, currentIndexes);
+        if (!indexChanges.isEmpty()) manualReview = true;
         if (fromRelease == 0) {
             manualReview = true;
         }
         return new ModelMigrationPlan(fromRelease, model.version(), table, changes,
-                safeStatements, manualReview,
+                indexChanges, safeStatements, manualReview,
                 List.of("本计划仅比较当前草稿与最新已发布快照，不执行任何 DDL。",
-                        "仅为已发布表新增可空字段时提供 SQL 建议。",
+                        "字段与声明式索引变化均纳入风险记录；索引增删、字段顺序变化及唯一性变化均需人工评审。",
+                        "本阶段不会为索引变化生成可执行 SQL 建议，避免在未知数据分布和锁影响下自动执行。",
                         "必填字段、字段修改和删除均需要人工评审及备份策略。",
                         fromRelease == 0 ? "尚无历史发布版本；首次建表需要独立的受控发布流程。" :
                                 "SQL 建议仍需在维护窗口验证后才能执行。"));
+    }
+
+    static List<IndexChange> compareIndexDefinitions(
+            List<IndexDefinition> previous, List<IndexDefinition> current) {
+        if (previous == null || current == null) {
+            throw new IllegalArgumentException("索引迁移比对输入不能为空");
+        }
+        java.util.Map<String, IndexDefinition> oldByCode = new java.util.LinkedHashMap<>();
+        java.util.Map<String, IndexDefinition> newByCode = new java.util.LinkedHashMap<>();
+        for (IndexDefinition index : previous) {
+            if (index == null || oldByCode.put(index.indexCode(), index) != null) {
+                throw new IllegalArgumentException("历史索引编码为空或重复");
+            }
+        }
+        for (IndexDefinition index : current) {
+            if (index == null || newByCode.put(index.indexCode(), index) != null) {
+                throw new IllegalArgumentException("当前索引编码为空或重复");
+            }
+        }
+        List<IndexChange> changes = new ArrayList<>();
+        for (IndexDefinition index : current) {
+            IndexDefinition old = oldByCode.get(index.indexCode());
+            if (old == null) {
+                changes.add(new IndexChange("ADD", index.indexCode(), null,
+                        index.fieldCodes(), null, index.uniqueValue(), "REQUIRES_REVIEW",
+                        "新增索引可能引发扫描、锁等待或唯一性冲突，需要评估数据规模和维护窗口"));
+            } else if (!old.fieldCodes().equals(index.fieldCodes())
+                    || old.uniqueValue() != index.uniqueValue()) {
+                changes.add(new IndexChange("MODIFY", index.indexCode(), old.fieldCodes(),
+                        index.fieldCodes(), old.uniqueValue(), index.uniqueValue(),
+                        "REQUIRES_REVIEW", "索引字段顺序或唯一性发生变化，需要人工评审"));
+            }
+        }
+        for (IndexDefinition old : previous) {
+            if (!newByCode.containsKey(old.indexCode())) {
+                changes.add(new IndexChange("REMOVE", old.indexCode(), old.fieldCodes(),
+                        null, old.uniqueValue(), null, "DESTRUCTIVE",
+                        "删除索引可能影响查询性能和唯一性保证，必须人工评审"));
+            }
+        }
+        return List.copyOf(changes);
     }
 
     private static boolean sameSchema(FieldDefinition left, FieldDefinition right) {
@@ -1320,8 +1379,13 @@ public class DataModelDraftService {
                                boolean integrityVerified) { }
     public record FieldChange(String operation, String fieldCode, String previousType,
                               String nextType, String risk, String explanation) { }
+    public record IndexChange(String operation, String indexCode,
+                              List<String> previousFieldCodes, List<String> nextFieldCodes,
+                              Boolean previousUnique, Boolean nextUnique,
+                              String risk, String explanation) { }
     public record ModelMigrationPlan(int fromRelease, int draftVersion, String tableName,
-                                     List<FieldChange> changes, List<String> safeSqlSuggestions,
+                                     List<FieldChange> changes, List<IndexChange> indexChanges,
+                                     List<String> safeSqlSuggestions,
                                      boolean manualReviewRequired, List<String> notes) { }
     public record MigrationRecord(long id, long modelId, int fromRelease, int targetDraftVersion,
                                   String tableName, String planSha256, boolean integrityVerified, boolean created, String snapshot) { }
