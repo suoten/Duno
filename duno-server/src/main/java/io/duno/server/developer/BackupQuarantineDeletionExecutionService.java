@@ -210,6 +210,45 @@ public class BackupQuarantineDeletionExecutionService {
         return reconcileAbandonedExecutionsWithReport().recoveredExecutions();
     }
 
+    /**
+     * Read-only operational snapshot. A stale heartbeat is only a reconciliation candidate;
+     * the reconciler still has to acquire the PostgreSQL session lock before changing state.
+     */
+    public ReconciliationStatus reconciliationStatus() {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        long staleAfter = staleAfterMillis(executionTimeout);
+        return jdbc.queryForObject("""
+            SELECT COUNT(*) FILTER (WHERE e.status = 'PREPARING') AS pending_executions,
+                   COUNT(*) FILTER (WHERE e.status = 'PREPARING'
+                       AND e.last_heartbeat_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 millisecond'))
+                       AS stale_heartbeat_candidates,
+                   MIN(e.last_heartbeat_at) FILTER (WHERE e.status = 'PREPARING') AS oldest_pending_heartbeat,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED'
+                       AND e.recovery_assessment IS NOT NULL AND r.id IS NULL) AS awaiting_manual_review,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED'
+                       AND e.recovery_assessment = 'STAGED_MATCH' AND r.id IS NULL) AS staged_match,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED'
+                       AND e.recovery_assessment = 'STAGED_MISMATCH' AND r.id IS NULL) AS staged_mismatch,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED'
+                       AND e.recovery_assessment = 'AMBIGUOUS_COPIES' AND r.id IS NULL) AS ambiguous_copies,
+                   COUNT(*) FILTER (WHERE e.status = 'FAILED'
+                       AND e.recovery_assessment IN ('UNAVAILABLE', 'UNSAFE_PATH') AND r.id IS NULL)
+                       AS unsafe_or_unavailable
+              FROM duno_backup_quarantine_deletion_execution e
+              LEFT JOIN duno_backup_quarantine_deletion_review r
+                ON r.deletion_execution_id = e.id
+            """, (rs, row) -> new ReconciliationStatus(
+                rs.getLong("pending_executions"),
+                rs.getLong("stale_heartbeat_candidates"),
+                instant(rs.getTimestamp("oldest_pending_heartbeat")),
+                rs.getLong("awaiting_manual_review"),
+                rs.getLong("staged_match"),
+                rs.getLong("staged_mismatch"),
+                rs.getLong("ambiguous_copies"),
+                rs.getLong("unsafe_or_unavailable"),
+                staleAfter), staleAfter);
+    }
+
     public ReconciliationReport reconcileAbandonedExecutionsWithReport() {
         long staleAfterMillis = staleAfterMillis(executionTimeout);
         List<Long> staleIds = jdbc.query("""
@@ -691,6 +730,11 @@ public class BackupQuarantineDeletionExecutionService {
     private record Prepared(long executionId, long requestId, long quarantineId, long artifactId,
             String relativePath, String sha256, long sizeBytes, long reservationId, long evaluationId) { }
     public record PendingExecutionSummary(long pendingCount, Instant oldestHeartbeat) { }
+
+    public record ReconciliationStatus(long pendingExecutions, long staleHeartbeatCandidates,
+            Instant oldestPendingHeartbeat, long awaitingManualReview, long stagedMatch,
+            long stagedMismatch, long ambiguousCopies, long unsafeOrUnavailable,
+            long staleAfterMillis) { }
 
     public record ReconciliationReport(int staleCandidates, int recoveredExecutions,
             int skippedExecutions, int failedExecutions,

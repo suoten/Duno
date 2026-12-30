@@ -185,4 +185,35 @@ class BackupQuarantineDeletionExecutionServiceTest {
         assertThrows(IllegalStateException.class, () -> service().appendInterruptedAudit(92L));
     }
 
+    @Test
+    void reconciliationStatusRequiresReadPermissionBeforeDatabaseAccess() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service().reconciliationStatus());
+
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void reconciliationStatusExposesStaleCandidatesAndManualReviewBacklog() {
+        var expected = new BackupQuarantineDeletionExecutionService.ReconciliationStatus(
+                3, 1, Instant.EPOCH, 4, 1, 1, 1, 1,
+                Duration.ofHours(2).plusMinutes(5).toMillis());
+        doReturn(expected).when(jdbc).queryForObject(
+                anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+
+        var actual = service().reconciliationStatus();
+
+        assertEquals(expected, actual);
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(),
+                any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+        assertTrue(sql.getValue().contains("stale_heartbeat_candidates"));
+        assertTrue(sql.getValue().contains("awaiting_manual_review"));
+        assertTrue(sql.getValue().contains("STAGED_MATCH"));
+        assertTrue(sql.getValue().contains("AMBIGUOUS_COPIES"));
+        assertTrue(sql.getValue().contains("LEFT JOIN duno_backup_quarantine_deletion_review"));
+    }
+
 }
