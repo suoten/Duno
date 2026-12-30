@@ -13,7 +13,8 @@ import static org.mockito.Mockito.*;
 class UserStatusManagementServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final UserStatusManagementService service = new UserStatusManagementService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final UserStatusManagementService service = new UserStatusManagementService(jdbc, authorization, dataScopes);
 
     @AfterEach
     void clearSecurityContext() {
