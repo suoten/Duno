@@ -13,10 +13,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserStatusManagementService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public UserStatusManagementService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public UserStatusManagementService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                       UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional
@@ -41,6 +44,8 @@ public class UserStatusManagementService {
         if (actorId == null) {
             throw new IdentityAccessDeniedException("当前操作者账户不可用");
         }
+
+        dataScopes.requireUserWithinCurrentScope(userId);
 
         String currentStatus;
         try {
