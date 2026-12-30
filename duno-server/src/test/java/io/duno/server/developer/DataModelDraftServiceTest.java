@@ -95,7 +95,7 @@ class DataModelDraftServiceTest {
                         "credit_limit", "信用额度", "DECIMAL", false, false, null, 1));
         var actual = List.of(
                 new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, 64, 0, false),
-                new DataModelDraftService.ActualColumn("external_ref", "character varying", "varchar", false, 64, null, null, true),
+                new DataModelDraftService.ActualColumn("external_ref", "character varying", "varchar", true, 64, null, null, true),
                 new DataModelDraftService.ActualColumn("credit_limit", "numeric", "numeric", true, null, 18, 4, false),
                 new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false),
                 new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false));
