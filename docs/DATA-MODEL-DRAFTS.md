@@ -2,7 +2,7 @@
 
 ## Scope in this release
 
-The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Publishing records the exact model definition, generated SQL and SHA-256 digest; the editor exposes the published version history; it does not create physical business tables, execute user-authored SQL, generate CRUD endpoints, or generate application source code.
+The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Drafts now include declarative index definitions (single/composite and unique/non-unique); index identifiers and referenced fields are validated against the draft field catalog. Publishing records fields, index metadata, generated table/index SQL and its SHA-256 digest in the immutable release snapshot. This remains a metadata and preview capability: it does not create physical business tables, execute user-authored SQL, generate CRUD endpoints, or generate application source code.
 
 ## API
 
@@ -12,6 +12,8 @@ All endpoints require an authenticated session and check a database-backed permi
 | --- | --- | --- | --- |
 | GET | /api/v1/developer/models | developer.model.read | List model drafts |
 | GET | /api/v1/developer/models/{id} | developer.model.read | Read model and fields |
+| POST | /api/v1/developer/models | developer.model.manage | Create a draft with optional declarative index definitions |
+| PUT | /api/v1/developer/models/{id} | developer.model.manage | Replace draft fields and optional declarative index definitions |
 | GET | /api/v1/developer/models/{id}/preview | developer.model.read | Generate a read-only PostgreSQL CREATE TABLE preview |
 | GET | /api/v1/developer/models/{id}/schema-drift | developer.model.read | Compare the latest immutable release contract with the current PostgreSQL table (read-only) |
 | GET | /api/v1/developer/models/{id}/migration-plan | developer.model.read | Compare the current draft with the latest release and classify schema risks |
@@ -68,7 +70,7 @@ The migration-plan endpoint compares current draft fields with the latest immuta
 
 ## Safety boundary
 
-The catalog stores identifiers and metadata as bound SQL parameters. It never concatenates model or field identifiers into SQL and never executes user-supplied SQL. Physical schema migration, generated CRUD, data-scope enforcement and source generation require separate implementation and security review before being advertised as available.
+The catalog stores identifiers and metadata as bound SQL parameters. It never concatenates model or field identifiers into SQL and never executes user-supplied SQL. Index SQL previews are rendered only from validated model/index codes and field references; generated physical index names are deterministic SHA-256-derived identifiers. The index catalog is stored as metadata and does not run CREATE INDEX against the database. Physical index drift comparison and model relations/foreign keys remain future work. Physical schema migration, generated CRUD, data-scope enforcement and source generation require separate implementation and security review before being advertised as available.
 
 ## Backup artifact manifest and attestation (metadata-only)
 
