@@ -13,6 +13,7 @@ All endpoints require an authenticated session and check a database-backed permi
 | GET | /api/v1/developer/models | developer.model.read | List model drafts |
 | GET | /api/v1/developer/models/{id} | developer.model.read | Read model and fields |
 | GET | /api/v1/developer/models/{id}/preview | developer.model.read | Generate a read-only PostgreSQL CREATE TABLE preview |
+| GET | /api/v1/developer/models/{id}/schema-drift | developer.model.read | Compare the latest immutable release contract with the current PostgreSQL table (read-only) |
 | GET | /api/v1/developer/models/{id}/migration-plan | developer.model.read | Compare the current draft with the latest release and classify schema risks |
 | GET | /api/v1/developer/models/{id}/releases | developer.model.read | List immutable published schema snapshots |
 | GET | /api/v1/developer/models/{id}/migration-records | developer.model.read | List immutable migration-plan audit records |
@@ -51,6 +52,10 @@ The preview maps the supported metadata types to PostgreSQL types and generates 
 ## Versioned releases
 
 Publishing locks the draft row, verifies the editor's expected version, and stores an immutable JSONB snapshot containing the field contract and generated DDL. Each release records the source draft version, deterministic physical table name, SHA-256 digest and actor. Release rows reject UPDATE and DELETE at the database layer. Release-history reads verify that each snapshot's embedded table name matches its indexed table name and that the SHA-256 digest matches the embedded SQL. Migration planning refuses to proceed if the latest release fails this integrity check. Publishing increments the model version and published release number atomically. This is a metadata release only: it does not execute DDL or provision a physical table.
+
+## Physical schema drift inspection
+
+`GET /api/v1/developer/models/{id}/schema-drift` compares the latest release's integrity-verified immutable field snapshot with the physical table in PostgreSQL's current schema. It reports `NOT_PUBLISHED`, `TABLE_MISSING`, `IN_SYNC` or `DRIFTED`. The column comparison covers missing/unexpected columns, PostgreSQL data types, STRING length and NULL constraints. It is a read-only inspection: it does not execute DDL or attempt repairs. Unique constraints, indexes, foreign keys and row data are explicitly outside this first comparison slice and must be added before this check can be treated as a complete schema attestation. A valid metadata release still does not imply that a physical table exists.
 
 ## Migration planning
 
