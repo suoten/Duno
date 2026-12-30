@@ -132,6 +132,7 @@ jobs:
             record_id BIGINT;
             expired_record_id BIGINT;
             stale_record_id BIGINT;
+            missing_event_record_id BIGINT;
             v_task_id BIGINT;
           BEGIN
             INSERT INTO duno_user (username, password_hash, display_name, status)
@@ -179,6 +180,17 @@ jobs:
             VALUES (stale_record_id, repeat('c', 64), 'APPROVED', approval_actor_id,
                     CURRENT_TIMESTAMP + INTERVAL '1 day');
 
+            INSERT INTO duno_data_model_migration_record
+                (model_id, from_release, target_draft_version, table_name,
+                 plan_sha256, plan_snapshot, recorded_by)
+            VALUES (model_id, 0, 1, 'duno_biz_ci_model_task_no_event_12345678',
+                    repeat('d', 64), '{}'::jsonb, planner_id)
+            RETURNING id INTO missing_event_record_id;
+            INSERT INTO duno_data_model_migration_approval
+                (migration_record_id, plan_sha256, decision, decided_by, expires_at)
+            VALUES (missing_event_record_id, repeat('d', 64), 'APPROVED', approval_actor_id,
+                    CURRENT_TIMESTAMP + INTERVAL '1 day');
+
             BEGIN
               INSERT INTO duno_data_model_migration_task
                   (migration_record_id, model_id, plan_sha256, idempotency_key,
@@ -214,6 +226,17 @@ jobs:
               VALUES (record_id, model_id, repeat('a', 64), 'ci:model-task-same-planner',
                       'PREPARED', FALSE, planner_id);
               RAISE EXCEPTION 'Expected task creator and planner separation';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+
+            BEGIN
+              INSERT INTO duno_data_model_migration_task
+                  (migration_record_id, model_id, plan_sha256, idempotency_key,
+                   status, execution_enabled, created_by)
+              VALUES (missing_event_record_id, model_id, repeat('d', 64),
+                      'ci:model-task-missing-prepared-event', 'PREPARED', FALSE, task_actor_id);
+              SET CONSTRAINTS trg_duno_model_migration_task_lifecycle_event_complete IMMEDIATE;
+              RAISE EXCEPTION 'Expected task without TASK_PREPARED event to be rejected';
             EXCEPTION WHEN check_violation THEN NULL;
             END;
 
@@ -260,6 +283,12 @@ jobs:
               UPDATE duno_data_model_migration_task_event AS event_row
                  SET detail = 'tampered' WHERE event_row.task_id = v_task_id;
               RAISE EXCEPTION 'Expected task event mutation to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+
+            BEGIN
+              DELETE FROM duno_data_model_migration_task WHERE id = v_task_id;
+              RAISE EXCEPTION 'Expected migration task deletion to be rejected';
             EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
             END;
           END $model_task_guard$;
