@@ -88,7 +88,7 @@ class BackupQuarantineStagedFileCleanerTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
 
         BackupQuarantineStagedFileCleaner.CleanupResult result =
-                new BackupQuarantineStagedFileCleaner(jdbc, root.toString()).cleanupCommittedStagedFiles();
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString(), transactionManager()).cleanupCommittedStagedFiles();
         assertEquals(1, result.scanned());
         assertEquals(0, result.deleted());
         assertEquals(1, result.preserved());
@@ -108,7 +108,7 @@ class BackupQuarantineStagedFileCleanerTest {
                 .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("database unavailable"));
 
         BackupQuarantineStagedFileCleaner.CleanupResult result =
-                new BackupQuarantineStagedFileCleaner(jdbc, root.toString()).cleanupCommittedStagedFiles();
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString(), transactionManager()).cleanupCommittedStagedFiles();
 
         assertEquals(1, result.scanned());
         assertEquals(0, result.deleted());
@@ -137,9 +137,9 @@ class BackupQuarantineStagedFileCleanerTest {
                 .thenReturn(14L);
 
         BackupQuarantineStagedFileCleaner firstInstance =
-                new BackupQuarantineStagedFileCleaner(jdbc, root.toString());
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString(), transactionManager());
         BackupQuarantineStagedFileCleaner secondInstance =
-                new BackupQuarantineStagedFileCleaner(jdbc, root.toString());
+                new BackupQuarantineStagedFileCleaner(jdbc, root.toString(), transactionManager());
         ExecutorService workers = Executors.newFixedThreadPool(2);
         try {
             Future<BackupQuarantineStagedFileCleaner.CleanupResult> first =
