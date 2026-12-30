@@ -147,4 +147,9 @@ class BackupQuarantineStagedFileCleanerTest {
                 "999999999999999999999999.pending"));
         assertNull(BackupQuarantineStagedFileCleaner.executionIdFromStagedFileName(null));
     }
+
+    private static String sha256(String value) throws Exception {
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
 }
