@@ -11,8 +11,10 @@ CREATE TABLE duno_data_model_index (
     CONSTRAINT uq_duno_data_model_index_code UNIQUE (model_id, index_code),
     CONSTRAINT ck_duno_data_model_index_code CHECK (index_code ~ '^[a-z][a-z0-9_]{0,47}$'),
     CONSTRAINT ck_duno_data_model_index_fields CHECK (
-        jsonb_typeof(field_codes) = 'array'
-        AND jsonb_array_length(field_codes) BETWEEN 1 AND 8
+        CASE WHEN jsonb_typeof(field_codes) = 'array'
+             THEN jsonb_array_length(field_codes) BETWEEN 1 AND 8
+             ELSE FALSE
+        END
     ),
     CONSTRAINT ck_duno_data_model_index_sort CHECK (sort_order >= 0)
 );
