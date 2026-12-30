@@ -108,7 +108,7 @@ jobs:
         run: |
           set -euo pipefail
           migration_dir="duno-server/src/main/resources/db/migration"
-          duplicate_versions=$(find "$migration_dir" -maxdepth 1 -type f -name 'V*.sql' -printf '%f\\n' | sed -E 's/^V([0-9]+)__.*/\\1/' | sort -n | uniq -d)
+          duplicate_versions=$(find "$migration_dir" -maxdepth 1 -type f -name 'V*.sql' | awk -F/ '{name=$NF; sub(/^V/, "", name); sub(/__.*/, "", name); print name}' | sort -n | uniq -d)
           if [ -n "$duplicate_versions" ]; then
             echo "Duplicate Flyway migration versions detected: $duplicate_versions" >&2
             exit 1
