@@ -724,6 +724,109 @@ jobs:
           DROP SCHEMA ci_model_index_drift CASCADE;
           SQL
 
+      - name: Verify PostgreSQL model relation metadata and foreign key catalog inspection
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $relation_metadata$
+          DECLARE
+              source_model BIGINT;
+              target_model BIGINT;
+              relation_id BIGINT;
+          BEGIN
+              IF to_regclass('public.duno_data_model_relation') IS NULL THEN
+                  RAISE EXCEPTION 'Declarative model relation metadata table is missing';
+              END IF;
+              INSERT INTO duno_data_model (model_code, model_name)
+              VALUES ('ci_relation_source', 'CI relation source') RETURNING id INTO source_model;
+              INSERT INTO duno_data_model (model_code, model_name)
+              VALUES ('ci_relation_target', 'CI relation target') RETURNING id INTO target_model;
+              INSERT INTO duno_data_model_relation
+                  (source_model_id, target_model_id, relation_code, source_field_code,
+                   target_field_code, on_delete, on_update, sort_order)
+              VALUES (source_model, target_model, 'account_ref', 'account_id', 'id',
+                      'RESTRICT', 'CASCADE', 0) RETURNING id INTO relation_id;
+              IF relation_id IS NULL THEN
+                  RAISE EXCEPTION 'Expected declarative relation metadata row';
+              END IF;
+              BEGIN
+                  INSERT INTO duno_data_model_relation
+                      (source_model_id, target_model_id, relation_code, source_field_code,
+                       target_field_code, on_delete, on_update, sort_order)
+                  VALUES (source_model, target_model, 'invalid_action', 'account_id', 'id',
+                          'DROP TABLE', 'NO ACTION', 1);
+                  RAISE EXCEPTION 'Expected unsafe referential action to be rejected';
+              EXCEPTION WHEN check_violation THEN NULL;
+              END;
+              BEGIN
+                  INSERT INTO duno_data_model_relation
+                      (source_model_id, target_model_id, relation_code, source_field_code,
+                       target_field_code, on_delete, on_update, sort_order)
+                  VALUES (source_model, target_model, 'invalid-code', 'account_id', 'id',
+                          'NO ACTION', 'NO ACTION', 1);
+                  RAISE EXCEPTION 'Expected unsafe relation identifier to be rejected';
+              EXCEPTION WHEN check_violation THEN NULL;
+              END;
+          END $relation_metadata$;
+
+          CREATE SCHEMA ci_model_relation_drift;
+          SET search_path = ci_model_relation_drift;
+          CREATE TABLE target_probe (id BIGINT PRIMARY KEY, external_code TEXT UNIQUE);
+          CREATE TABLE source_probe (target_id BIGINT, external_code TEXT);
+          ALTER TABLE source_probe ADD CONSTRAINT duno_fk_ci_target
+              FOREIGN KEY (target_id) REFERENCES target_probe(id)
+              ON DELETE RESTRICT ON UPDATE CASCADE;
+          ALTER TABLE source_probe ADD CONSTRAINT duno_fk_ci_external
+              FOREIGN KEY (external_code) REFERENCES target_probe(external_code)
+              ON DELETE SET NULL ON UPDATE NO ACTION NOT VALID;
+          DO $physical_foreign_keys$
+          DECLARE
+              fk_count INTEGER;
+              delete_action TEXT;
+              update_action TEXT;
+              validated BOOLEAN;
+              source_column TEXT;
+              target_column TEXT;
+          BEGIN
+              SELECT COUNT(*) INTO fk_count
+                FROM pg_constraint con
+                JOIN pg_class src ON src.oid = con.conrelid
+                JOIN pg_namespace ns ON ns.oid = src.relnamespace
+               WHERE con.contype = 'f' AND ns.nspname = current_schema()
+                 AND src.relname = 'source_probe';
+              IF fk_count <> 2 THEN
+                  RAISE EXCEPTION 'Expected two physical foreign keys, found %', fk_count;
+              END IF;
+              SELECT CASE con.confdeltype WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT'
+                              WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' ELSE 'SET DEFAULT' END,
+                     CASE con.confupdtype WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT'
+                              WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' ELSE 'SET DEFAULT' END,
+                     con.convalidated,
+                     (SELECT att.attname FROM unnest(con.conkey) WITH ORDINALITY k(attnum, ord)
+                       JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = k.attnum),
+                     (SELECT att.attname FROM unnest(con.confkey) WITH ORDINALITY k(attnum, ord)
+                       JOIN pg_attribute att ON att.attrelid = con.confrelid AND att.attnum = k.attnum)
+                INTO delete_action, update_action, validated, source_column, target_column
+                FROM pg_constraint con
+                JOIN pg_class src ON src.oid = con.conrelid
+                JOIN pg_namespace ns ON ns.oid = src.relnamespace
+               WHERE con.contype = 'f' AND ns.nspname = current_schema()
+                 AND src.relname = 'source_probe' AND con.conname = 'duno_fk_ci_target';
+              IF delete_action <> 'RESTRICT' OR update_action <> 'CASCADE'
+                 OR NOT validated OR source_column <> 'target_id' OR target_column <> 'id' THEN
+                  RAISE EXCEPTION 'Foreign key catalog did not preserve expected columns/actions/validation';
+              END IF;
+              SELECT con.convalidated INTO validated
+                FROM pg_constraint con WHERE con.conname = 'duno_fk_ci_external';
+              IF validated THEN
+                  RAISE EXCEPTION 'NOT VALID foreign key must remain unvalidated';
+              END IF;
+          END $physical_foreign_keys$;
+          DROP SCHEMA ci_model_relation_drift CASCADE;
+          SQL
+
       - name: Verify immutable developer model release schema
         env:
           PGPASSWORD: duno_ci_only
