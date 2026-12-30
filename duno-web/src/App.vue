@@ -320,6 +320,9 @@ const mfaActivationPendingLogout = ref(false)
 type Role = { roleCode: string; roleName: string; privileged: boolean; status: 'ACTIVE' | 'DISABLED'; permissionCount: number }
 type Permission = { permissionCode: string; permissionName: string; resourceCode: string; actionCode: string; description: string }
 type RoleDetail = { role: Role; permissions: Permission[] }
+type RoleDataScope = { roleCode: string; scopeType: 'ALL' | 'DEPARTMENT' | 'DEPARTMENT_TREE' | 'SELF'; privileged: boolean }
+const roleDataScope = ref<RoleDataScope | null>(null)
+const selectedDataScope = ref<RoleDataScope['scopeType']>('SELF')
 const roles = ref<Role[]>([])
 const permissions = ref<Permission[]>([])
 const selectedRole = ref<RoleDetail | null>(null)
@@ -359,12 +362,44 @@ async function loadRoleDetail(roleCode: string) {
     const response = await fetch(`/api/v1/security/roles/${encodeURIComponent(roleCode)}`, {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
-    const body = await response.json() as ApiEnvelope<RoleDetail>
+    const [body, scopeResponse] = await Promise.all([
+      response.json() as Promise<ApiEnvelope<RoleDetail>>,
+      fetch(`/api/v1/security/roles/${encodeURIComponent(roleCode)}/data-scope`, {
+        credentials: 'same-origin', headers: { Accept: 'application/json' },
+      }),
+    ])
     if (!response.ok || !body.success) throw new Error(body.message || '角色详情读取失败。')
+    const scopeBody = await scopeResponse.json() as ApiEnvelope<RoleDataScope>
+    if (!scopeResponse.ok || !scopeBody.success) throw new Error(scopeBody.message || '角色数据范围读取失败。')
     selectedRole.value = body.data
+    roleDataScope.value = scopeBody.data
+    selectedDataScope.value = scopeBody.data.scopeType
   } catch (cause) {
     selectedRole.value = null
     roleError.value = cause instanceof Error ? cause.message : '暂时无法读取角色详情。'
+  }
+}
+async function saveRoleDataScope() {
+  const role = selectedRole.value?.role
+  if (!role || role.privileged || roleSaving.value || !roleDataScope.value) return
+  roleSaving.value = true
+  roleError.value = ''
+  roleMessage.value = ''
+  try {
+    const csrf = await csrfHeaders()
+    const response = await fetch(`/api/v1/security/roles/${encodeURIComponent(role.roleCode)}/data-scope`, {
+      method: 'PUT', credentials: 'same-origin',
+      headers: csrf,
+      body: JSON.stringify({ scopeType: selectedDataScope.value }),
+    })
+    const body = await response.json() as ApiEnvelope<boolean>
+    if (!response.ok || !body.success) throw new Error(body.message || '数据范围保存失败。')
+    roleMessage.value = body.data ? '数据范围已更新，变更已写入安全审计。' : '数据范围没有变化。'
+    await loadRoleDetail(role.roleCode)
+  } catch (cause) {
+    roleError.value = cause instanceof Error ? cause.message : '数据范围保存失败，请稍后重试。'
+  } finally {
+    roleSaving.value = false
   }
 }
 async function changeRolePermission(permission: Permission, grant: boolean) {
@@ -2185,6 +2220,23 @@ watch(securityTab, (tab) => {
                   </div>
                   <div v-if="roleMessage" class="action-success" role="status">{{ roleMessage }}</div>
                   <div v-if="selectedRole.role.privileged" class="protected-note">该角色属于三员分立体系。为避免职责冲突，不能在普通角色工作台中修改其权限。</div>
+                  <section v-if="roleDataScope" class="permission-group">
+                    <div class="permission-group-title"><strong>数据范围</strong><span>多个角色按可见范围并集生效</span></div>
+                    <div class="permission-row">
+                      <div class="permission-description">
+                        <strong>控制此角色可查看的用户数据</strong>
+                        <small>范围在服务端强制执行；未配置时默认仅本人</small>
+                      </div>
+                      <select v-model="selectedDataScope" class="filter-select" :disabled="selectedRole.role.privileged || roleSaving" aria-label="角色数据范围">
+                        <option value="SELF">仅本人</option>
+                        <option value="DEPARTMENT">本部门</option>
+                        <option value="DEPARTMENT_TREE">本部门及下级部门</option>
+                        <option value="ALL">全部数据</option>
+                      </select>
+                      <button v-if="!selectedRole.role.privileged" class="permission-action" type="button" :disabled="roleSaving || selectedDataScope === roleDataScope.scopeType" @click="saveRoleDataScope">{{ roleSaving ? '处理中…' : '保存范围' }}</button>
+                    </div>
+                    <p class="security-note">三员分立角色固定为全部数据范围，不允许通过普通角色工作台修改。</p>
+                  </section>
                   <div v-for="[group, items] in permissionGroups" :key="group" class="permission-group">
                     <div class="permission-group-title"><strong>{{ group }}</strong><span>{{ items.filter(item => assignedPermissionCodes.has(item.permissionCode)).length }} / {{ items.length }} 已授权</span></div>
                     <div v-for="permission in items" :key="permission.permissionCode" class="permission-row">
