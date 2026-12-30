@@ -484,6 +484,17 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationTaskCreatorMustDifferFromBothPlanAuthorAndApprover() {
+        assertTrue(DataModelDraftService.isMigrationTaskCreatorIndependent(30L, 10L, 20L));
+        assertFalse(DataModelDraftService.isMigrationTaskCreatorIndependent(10L, 10L, 20L));
+        assertFalse(DataModelDraftService.isMigrationTaskCreatorIndependent(20L, 10L, 20L));
+
+        var blockers = DataModelDraftService.migrationTaskInspectionBlockers(
+                true, true, true, false, true, "PREPARED", false);
+        assertTrue(blockers.contains("迁移任务创建者必须同时区别于计划创建者和审批人"));
+    }
+
+    @Test
     void migrationTaskPreparationRequiresAllIndependentSafetyGates() {
         assertTrue(DataModelDraftService.isMigrationTaskPreparationAllowed(true, true, true));
         assertFalse(DataModelDraftService.isMigrationTaskPreparationAllowed(false, true, true));
