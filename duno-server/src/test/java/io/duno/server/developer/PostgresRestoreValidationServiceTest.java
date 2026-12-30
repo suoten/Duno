@@ -21,6 +21,24 @@ class PostgresRestoreValidationServiceTest {
         assertEquals(14, PostgresRestoreValidationService.REQUIRED_TABLES.size());
     }
 
+    @Test void requiresOperationalAlertAndNotificationTablesWithoutChangingSnapshotBaseline() {
+        assertEquals(14, PostgresRestoreValidationService.REQUIRED_TABLES.size());
+        assertEquals(4, PostgresRestoreValidationService.REQUIRED_OPERATIONAL_TABLES.size());
+        assertTrue(PostgresRestoreValidationService.REQUIRED_OPERATIONAL_TABLES.containsAll(java.util.List.of(
+                "duno_backup_operational_alert", "duno_backup_operational_alert_action",
+                "duno_backup_operational_alert_escalation", "duno_user_notification")));
+    }
+
+    @Test void operationalIntegrityChecksCoverAlertOwnershipAuditEscalationAndNotifications() {
+        assertEquals(4, PostgresRestoreValidationService.OPERATIONAL_INTEGRITY_CHECKS.size());
+        assertTrue(PostgresRestoreValidationService.OPERATIONAL_INTEGRITY_CHECKS.stream()
+                .anyMatch(check -> check.name().equals("backup_alert_action_references")));
+        assertTrue(PostgresRestoreValidationService.OPERATIONAL_INTEGRITY_CHECKS.stream()
+                .anyMatch(check -> check.name().equals("user_notification_references")));
+        assertTrue(PostgresRestoreValidationService.OPERATIONAL_INTEGRITY_CHECKS.stream()
+                .allMatch(check -> check.name().matches("[a-z_]+")));
+    }
+
     @Test void businessIntegrityChecksExposeNamedCategories() {
         assertEquals(12, PostgresRestoreValidationService.BUSINESS_INTEGRITY_CHECKS.size());
         assertTrue(PostgresRestoreValidationService.BUSINESS_INTEGRITY_CHECKS.stream()
