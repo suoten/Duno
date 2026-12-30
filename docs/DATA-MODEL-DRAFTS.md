@@ -55,7 +55,7 @@ Publishing locks the draft row, verifies the editor's expected version, and stor
 
 ## Physical schema drift inspection
 
-`GET /api/v1/developer/models/{id}/schema-drift` compares the latest release's integrity-verified immutable field snapshot with the physical table in PostgreSQL's current schema. It reports `NOT_PUBLISHED`, `TABLE_MISSING`, `IN_SYNC` or `DRIFTED`. The column comparison covers missing/unexpected columns, PostgreSQL data types, STRING length and NULL constraints. It is a read-only inspection: it does not execute DDL or attempt repairs. Unique constraints, indexes, foreign keys and row data are explicitly outside this first comparison slice and must be added before this check can be treated as a complete schema attestation. A valid metadata release still does not imply that a physical table exists.
+`GET /api/v1/developer/models/{id}/schema-drift` compares the latest release's integrity-verified immutable field snapshot with the physical table in PostgreSQL's current schema. It reports `NOT_PUBLISHED`, `TABLE_MISSING`, `IN_SYNC` or `DRIFTED`. The comparison covers missing/unexpected columns, PostgreSQL data types, STRING length, NULL constraints, single-column UNIQUE constraints, and DECIMAL precision/scale (NUMERIC(18, 4)). Composite unique constraints are not treated as per-column uniqueness. It is a read-only inspection: it does not execute DDL or attempt repairs. Unique constraints, indexes, foreign keys and row data are explicitly outside this first comparison slice and must be added before this check can be treated as a complete schema attestation. A valid metadata release still does not imply that a physical table exists.
 
 ## Migration planning
 
