@@ -1,0 +1,57 @@
+package io.duno.server.identity;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class UserDataScopeServiceTest {
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final UserDataScopeService service = new UserDataScopeService(jdbc, authorization);
+
+    @AfterEach
+    void clearContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void combinesActiveRoleScopesAsUnion() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("alice", "n/a", List.of()));
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("alice")))
+                .thenReturn(7L);
+        when(jdbc.queryForObject(contains("SELECT department_id"), eq(Long.class), eq(7L)))
+                .thenReturn(20L);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(7L)))
+                .thenReturn(false, true, true);
+
+        UserDataScopeService.UserScope scope = service.currentUserScope();
+
+        assertEquals(7L, scope.actorId());
+        assertEquals(20L, scope.departmentId());
+        assertFalse(scope.all());
+        assertTrue(scope.department());
+        assertTrue(scope.departmentTree());
+        verify(jdbc, times(3)).queryForObject(anyString(), eq(Boolean.class), eq(7L));
+    }
+
+    @Test
+    void rejectsAnonymousIdentityBeforeReadingScope() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new AnonymousAuthenticationToken("test", "anonymousUser",
+                        List.of(new SimpleGrantedAuthority("ROLE_ANONYMOUS"))));
+
+        assertThrows(IdentityAccessDeniedException.class, service::currentUserScope);
+        verifyNoInteractions(jdbc);
+    }
+}
