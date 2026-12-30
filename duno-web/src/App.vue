@@ -1484,6 +1484,15 @@ type RetentionCandidate = { artifactId: number; storageReference: string; sha256
 type RetentionPlan = { minimumAgeDays: number; retainLatestPerKind: number; totalArtifacts: number; returnedArtifacts: number; eligibleCandidateCount: number; evaluatedAt: string; candidates: RetentionCandidate[]; safetyNote: string }
 type RestoreVerificationCheck = { name: string; status: string; detail?: string; table?: string; baselineRowCount?: number; restoredRowCount?: number; rowCountMatches?: boolean; baselineSha256?: string | null; restoredSha256?: string | null; sha256Matches?: boolean | null }
 type RestoreReport = { artifact: { id: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<Omit<RestoreExecution, 'executionId' | 'backupArtifactId' | 'startedBy'> & { id: number; startedBy: number; verificationChecks: RestoreVerificationCheck[]; failureDiagnosis: { category: string; recommendedAction: string } | null }>; evidenceInterpretation: string }
+type OperationalAlert = { id: number; eventType: string; severity: string; status: string; summary: string; firstSeenAt: string; lastSeenAt: string; acknowledgedAt: string | null; acknowledgedBy: number | null; acknowledgementNote: string | null; resolvedAt: string | null; resolvedBy: number | null; resolutionReason: string | null; occurrenceCount: number }
+type OperationalAlertAction = { id: number; alertId: number; actorUserId: number; action: string; note: string; createdAt: string }
+const operationalAlerts = ref<OperationalAlert[]>([])
+const operationalAlertActions = ref<OperationalAlertAction[]>([])
+const operationalAlertLoading = ref(false)
+const operationalAlertBusyId = ref<number | null>(null)
+const operationalAlertError = ref('')
+const operationalAlertMessage = ref('')
+const operationalAlertHistoryId = ref<number | null>(null)
 const backupArtifacts = ref<BackupArtifact[]>([])
 const backupExecutions = ref<BackupExecution[]>([])
 const restoreExecutions = ref<RestoreExecution[]>([])
@@ -1534,6 +1543,71 @@ async function loadRetentionPlan() {
   } finally {
     retentionPlanLoading.value = false
   }
+}
+async function loadOperationalAlerts() {
+  operationalAlertLoading.value = true
+  operationalAlertError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/backup-artifacts/operational-alerts?limit=100', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<OperationalAlert[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '运维告警读取失败。')
+    operationalAlerts.value = body.data
+  } catch (cause) {
+    operationalAlertError.value = cause instanceof Error ? cause.message : '运维告警暂时不可用。'
+  } finally {
+    operationalAlertLoading.value = false
+  }
+}
+async function handleOperationalAlert(alert: OperationalAlert, action: 'acknowledge' | 'resolve') {
+  if (operationalAlertBusyId.value !== null) return
+  const prompt = action === 'acknowledge' ? '确认说明（必填）' : '关闭原因（必填）'
+  const note = window.prompt(prompt, action === 'acknowledge' ? '已接手，正在排查' : '')
+  if (note === null) return
+  if (!note.trim() || note.trim().length > 500) {
+    operationalAlertError.value = '处理说明必须为1到500个字符。'
+    return
+  }
+  operationalAlertBusyId.value = alert.id
+  operationalAlertError.value = ''
+  operationalAlertMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch(`/api/v1/developer/backup-artifacts/operational-alerts/${alert.id}/${action}`, {
+      method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ note: note.trim() }),
+    })
+    const body = await response.json() as ApiEnvelope<OperationalAlert>
+    if (!response.ok || !body.success) throw new Error(body.message || '告警处置失败。')
+    operationalAlertMessage.value = action === 'acknowledge' ? `告警 #${alert.id} 已确认接手。` : `告警 #${alert.id} 已关闭。`
+    await loadOperationalAlerts()
+    if (operationalAlertHistoryId.value === alert.id) await loadOperationalAlertActions(alert.id)
+  } catch (cause) {
+    operationalAlertError.value = cause instanceof Error ? cause.message : '告警处置失败。'
+  } finally {
+    operationalAlertBusyId.value = null
+  }
+}
+async function loadOperationalAlertActions(alertId: number) {
+  operationalAlertError.value = ''
+  operationalAlertHistoryId.value = alertId
+  try {
+    const response = await fetch(`/api/v1/developer/backup-artifacts/operational-alerts/${alertId}/actions?limit=100`, {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<OperationalAlertAction[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '告警处理历史读取失败。')
+    operationalAlertActions.value = body.data
+  } catch (cause) {
+    operationalAlertActions.value = []
+    operationalAlertError.value = cause instanceof Error ? cause.message : '告警处理历史读取失败。'
+  }
+}
+function operationalAlertStatusLabel(value: string) {
+  return ({ OPEN: '待处理', ACKNOWLEDGED: '已接手', RESOLVED: '已关闭' } as Record<string, string>)[value] ?? value
+}
+function operationalAlertSeverityLabel(value: string) {
+  return ({ INFO: '提示', WARNING: '警告', CRITICAL: '严重' } as Record<string, string>)[value] ?? value
 }
 async function loadBackupWorkspace() {
   backupLoading.value = true
@@ -1651,8 +1725,10 @@ watch(activeSection, (section) => {
   if (backupRefreshTimer !== null) { window.clearInterval(backupRefreshTimer); backupRefreshTimer = null }
   if (section === 'backups') {
     if (!backupLoaded.value) void loadBackupWorkspace()
+    void loadOperationalAlerts()
     backupRefreshTimer = window.setInterval(() => {
       if (!backupLoading.value && !backupBusy.value) void loadBackupWorkspace()
+      if (!operationalAlertLoading.value && operationalAlertBusyId.value === null) void loadOperationalAlerts()
     }, 15000)
   }
   if (section === 'audit' && !auditLoaded.value) void loadAuditEvents()
@@ -2220,6 +2296,44 @@ watch(securityTab, (tab) => {
           </div>
           <div v-if="backupError" class="feedback error-feedback" role="alert"><strong>备份与恢复操作未完成</strong><p>{{ backupError }}</p></div>
           <div v-if="backupMessage" class="action-success" role="status">{{ backupMessage }}</div>
+          <section class="permission-panel alert-center-panel">
+            <div class="permission-heading">
+              <div><span class="detail-kicker">OPERATIONAL ALERT CENTER</span><h2>运维告警中心</h2>
+                <p>{{ operationalAlerts.filter(item => item.status !== 'RESOLVED').length }} 条待处理 / 已接手 · {{ operationalAlerts.length }} 条近期记录</p></div>
+              <button class="back-button" type="button" :disabled="operationalAlertLoading" @click="loadOperationalAlerts">{{ operationalAlertLoading ? '正在刷新…' : '刷新告警' }}</button>
+            </div>
+            <div v-if="operationalAlertError" class="feedback error-feedback" role="alert"><p>{{ operationalAlertError }}</p></div>
+            <div v-if="operationalAlertMessage" class="action-success" role="status">{{ operationalAlertMessage }}</div>
+            <div class="alert-list">
+              <article v-for="alert in operationalAlerts" :key="alert.id" class="alert-row">
+                <div class="alert-main">
+                  <div class="alert-title-line">
+                    <strong>{{ alert.eventType }}</strong>
+                    <span class="alert-severity" :class="alert.severity.toLowerCase()">{{ operationalAlertSeverityLabel(alert.severity) }}</span>
+                    <span class="alert-status" :class="alert.status.toLowerCase()">{{ operationalAlertStatusLabel(alert.status) }}</span>
+                  </div>
+                  <p>{{ alert.summary }}</p>
+                  <small>首次：{{ formatDate(alert.firstSeenAt) }} · 最近：{{ formatDate(alert.lastSeenAt) }} · 发生 {{ alert.occurrenceCount }} 次</small>
+                  <small v-if="alert.acknowledgedAt">确认人 #{{ alert.acknowledgedBy }} · {{ formatDate(alert.acknowledgedAt) }} · {{ alert.acknowledgementNote }}</small>
+                  <small v-if="alert.resolvedAt">关闭：{{ formatDate(alert.resolvedAt) }} · {{ alert.resolvedBy ? '操作人 #' + alert.resolvedBy : '自动巡检' }} · {{ alert.resolutionReason }}</small>
+                </div>
+                <div class="alert-actions">
+                  <button v-if="alert.status === 'OPEN'" class="text-button" type="button" :disabled="operationalAlertBusyId !== null" @click="handleOperationalAlert(alert, 'acknowledge')">确认接手</button>
+                  <button v-if="alert.status !== 'RESOLVED'" class="text-button" type="button" :disabled="operationalAlertBusyId !== null" @click="handleOperationalAlert(alert, 'resolve')">手动关闭</button>
+                  <button class="text-button" type="button" @click="operationalAlertHistoryId === alert.id ? (operationalAlertHistoryId = null, operationalAlertActions = []) : loadOperationalAlertActions(alert.id)">处理历史</button>
+                </div>
+                <div v-if="operationalAlertHistoryId === alert.id" class="alert-history">
+                  <strong>处理记录</strong>
+                  <p v-for="entry in operationalAlertActions" :key="entry.id">
+                    {{ entry.action === 'ACKNOWLEDGED' ? '确认接手' : '手动关闭' }} · 操作人 #{{ entry.actorUserId }} · {{ formatDate(entry.createdAt) }}<br>
+                    {{ entry.note }}
+                  </p>
+                  <small v-if="!operationalAlertActions.length">暂无人工处置记录；自动巡检恢复不会伪装成人工操作。</small>
+                </div>
+              </article>
+              <div v-if="!operationalAlertLoading && !operationalAlerts.length" class="empty-state">当前没有运维告警记录。</div>
+            </div>
+          </section>
           <section class="permission-panel">
             <div class="permission-heading"><div><span class="detail-kicker">BACKUP ARTIFACTS</span><h2>备份文件</h2><p>{{ backupArtifacts.length }} 个已登记备份 · 按创建时间倒序</p></div></div>
             <div class="table-scroll"><table class="data-table"><thead><tr><th>备份</th><th>类型 / 状态</th><th>文件大小</th><th>SHA-256</th><th>创建时间</th><th>操作</th></tr></thead>
