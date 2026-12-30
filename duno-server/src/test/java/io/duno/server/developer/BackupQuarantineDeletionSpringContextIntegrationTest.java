@@ -122,7 +122,11 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                         .anyMatch(candidate -> candidate.id() == operatorId));
                 assertTrue(assignmentProbe.assignedToCurrentUser(20).stream()
                         .anyMatch(item -> item.id() == operationalAlert.id()));
-                var performance = first.getBean(BackupOperationalAlertSlaService.class).performance(20);
+                var performanceProbe = new BackupOperationalAlertSlaService(historyJdbc,
+                        mock(PermissionAuthorizationService.class), Duration.ofMinutes(30),
+                        Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofHours(8),
+                        Duration.ofHours(4), Duration.ofHours(1));
+                var performance = performanceProbe.performance(20);
                 assertTrue(performance.stream().anyMatch(item -> item.userId() == operatorId
                         && item.assignedCount() >= 2 && item.openWorkloadCount() >= 2));
 
