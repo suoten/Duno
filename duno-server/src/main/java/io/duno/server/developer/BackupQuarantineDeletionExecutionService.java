@@ -271,7 +271,7 @@ public class BackupQuarantineDeletionExecutionService {
                 rs.getLong("original_mismatch"),
                 rs.getLong("missing_files"),
                 rs.getLong("unclassified"),
-                staleAfter), staleAfter);
+                staleAfter, new BackupQuarantineStagedFileCleaner.Inventory(false, 0, 0, 0, null, 0)), staleAfter);
         return new ReconciliationStatus(databaseStatus.pendingExecutions(),
                 databaseStatus.staleHeartbeatCandidates(), databaseStatus.oldestPendingHeartbeat(),
                 databaseStatus.awaitingManualReview(), databaseStatus.stagedMatch(),
