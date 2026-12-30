@@ -13,10 +13,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserLoginLockRecoveryService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public UserLoginLockRecoveryService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public UserLoginLockRecoveryService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                        UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional
@@ -24,6 +27,7 @@ public class UserLoginLockRecoveryService {
         authorization.requireCurrentUserPermission(PermissionCodes.Identity.USER_UNLOCK);
         if (userId < 1) throw new IllegalArgumentException("用户ID必须大于0");
         long actorId = actorId();
+        dataScopes.requireUserWithinCurrentScope(userId);
         Account account;
         try {
             account = jdbc.queryForObject("""
