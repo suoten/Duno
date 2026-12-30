@@ -64,8 +64,8 @@ class UserRoleAssignmentServiceTest {
         when(jdbc.update(contains("INSERT INTO duno_security_event"), eq("USER_ROLE_ASSIGNED"),
                 eq(2L), eq(7L), eq("operator"))).thenReturn(1);
 
-        verify(dataScopes).requireUserWithinCurrentScope(7L);
         assertTrue(service.assign(7L, "operator"));
+        verify(dataScopes).requireUserWithinCurrentScope(7L);
         verify(jdbc).update(contains("INSERT INTO duno_security_event"), eq("USER_ROLE_ASSIGNED"),
                 eq(2L), eq(7L), eq("operator"));
     }
