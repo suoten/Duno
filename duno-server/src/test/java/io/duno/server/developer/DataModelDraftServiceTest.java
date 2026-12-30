@@ -21,6 +21,52 @@ class DataModelDraftServiceTest {
     private final DataModelDraftService service = new DataModelDraftService(jdbc, authorization);
 
     @Test
+    void schemaDriftComparisonAcceptsMatchingPostgresColumns() {
+        var fields = List.of(new DataModelDraftService.FieldDefinition(
+                "name", "名称", "STRING", true, false, 80, 0));
+        var actual = List.of(
+                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null),
+                new DataModelDraftService.ActualColumn("name", "character varying", "varchar", false, 80),
+                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null),
+                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null));
+
+        assertTrue(DataModelDraftService.comparePhysicalColumns(fields, actual).isEmpty());
+    }
+
+    @Test
+    void schemaDriftComparisonReportsMissingMismatchedAndUnexpectedColumns() {
+        var fields = List.of(new DataModelDraftService.FieldDefinition(
+                "name", "名称", "STRING", true, false, 80, 0),
+                new DataModelDraftService.FieldDefinition(
+                        "age", "年龄", "INTEGER", false, false, null, 1));
+        var actual = List.of(
+                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null),
+                new DataModelDraftService.ActualColumn("name", "text", "text", true, null),
+                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null),
+                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null),
+                new DataModelDraftService.ActualColumn("legacy_code", "text", "text", true, null));
+
+        var drift = DataModelDraftService.comparePhysicalColumns(fields, actual);
+
+        assertEquals(3, drift.size());
+        assertTrue(drift.stream().anyMatch(item ->
+                item.columnName().equals("name") && item.status().equals("MISMATCH")));
+        assertTrue(drift.stream().anyMatch(item ->
+                item.columnName().equals("age") && item.status().equals("MISSING")));
+        assertTrue(drift.stream().anyMatch(item ->
+                item.columnName().equals("legacy_code") && item.status().equals("UNEXPECTED")));
+    }
+
+    @Test
+    void schemaDriftInspectionRequiresReadPermissionBeforeDatabaseAccess() {
+        doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.schemaDrift(1L));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void requiresReadPermissionBeforeListingModels() {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
