@@ -41,6 +41,8 @@ public class PostgresBackupExecutionService {
     private final String databasePassword;
     private final long maxBytes;
     private final Duration timeout;
+    @Value("${duno.backup.scheduled-actor-username:}")
+    private String scheduledActorUsername;
 
     public PostgresBackupExecutionService(JdbcTemplate jdbc, BackupArtifactService artifacts,
             PostgresBackupSnapshotService snapshots, PermissionAuthorizationService authorization,
@@ -66,12 +68,43 @@ public class PostgresBackupExecutionService {
 
     public ExecutionResult executeFullBackup() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        return executeFullBackupAs(actorId());
+    }
+
+    /**
+     * Invoked only by the package-local scheduled worker. The configured service actor must
+     * be active and hold the same database-backed MODEL_MANAGE permission as an interactive user.
+     */
+    ExecutionResult executeScheduledFullBackup() {
+        if (scheduledActorUsername == null || scheduledActorUsername.isBlank()) {
+            throw new IllegalStateException("自动备份已启用，但未配置 DUNO_BACKUP_SCHEDULED_ACTOR_USERNAME");
+        }
+        Long actor = jdbc.queryForObject("""
+                SELECT u.id
+                  FROM duno_user u
+                 WHERE u.username = ? AND u.status = 'ACTIVE'
+                   AND EXISTS (
+                       SELECT 1
+                         FROM duno_user_role ur
+                         JOIN duno_role r ON r.id = ur.role_id AND r.status = 'ACTIVE'
+                         JOIN duno_role_permission rp ON rp.role_id = r.id
+                         JOIN duno_permission p ON p.id = rp.permission_id
+                        WHERE ur.user_id = u.id
+                          AND p.permission_code = ?
+                   )
+                """, Long.class, scheduledActorUsername, PermissionCodes.Developer.MODEL_MANAGE);
+        if (actor == null) {
+            throw new IllegalStateException("自动备份服务账户不存在、已停用或缺少备份管理权限");
+        }
+        return executeFullBackupAs(actor);
+    }
+
+    private ExecutionResult executeFullBackupAs(long actor) {
         snapshots.validateForBackupTimeout(timeout);
         if (storageRoot == null || storageRoot.isBlank())
             throw new IllegalStateException("尚未配置 DUNO_BACKUP_LOCAL_STORAGE_ROOT");
         if (maxBytes < 1 || timeout == null || timeout.isZero() || timeout.isNegative())
             throw new IllegalStateException("备份大小或执行超时配置无效");
-        long actor = actorId();
         long executionId = jdbc.queryForObject("""
                 INSERT INTO duno_backup_execution (status, started_by)
                 VALUES ('RUNNING', ?) RETURNING id
