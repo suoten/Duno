@@ -118,6 +118,19 @@ public class BackupArtifactController {
         return ApiResponse.ok(operationalAlerts.history(limit), traceId(request));
     }
 
+    @GetMapping("/operational-alerts/assignees")
+    public ApiResponse<List<BackupOperationalAlertService.AlertAssigneeCandidate>> operationalAlertAssignees(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "20") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlerts.searchAssignees(keyword, limit), traceId(request));
+    }
+
+    @GetMapping("/operational-alerts/mine")
+    public ApiResponse<List<BackupOperationalAlertService.Alert>> myOperationalAlerts(
+            @RequestParam(defaultValue = "100") @Min(1) int limit, HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlerts.assignedToCurrentUser(limit), traceId(request));
+    }
+
     @GetMapping("/operational-alerts/metrics")
     public ApiResponse<BackupOperationalAlertService.AlertMetrics> operationalAlertMetrics(
             HttpServletRequest request) {

@@ -154,6 +154,45 @@ public class BackupOperationalAlertService {
     }
 
     @Transactional(readOnly = true)
+    public List<AlertAssigneeCandidate> searchAssignees(String keyword, int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (limit < 1 || limit > 50) throw new IllegalArgumentException("limit 必须在1到50之间");
+        String query = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        if (query != null && query.length() > 100) throw new IllegalArgumentException("搜索关键词不能超过100个字符");
+        return jdbc.query("""
+            SELECT id, username, display_name
+              FROM duno_user
+             WHERE status = 'ACTIVE'
+               AND (CAST(? AS varchar) IS NULL OR username ILIKE '%' || ? || '%'
+                    OR display_name ILIKE '%' || ? || '%')
+             ORDER BY display_name, username, id
+             LIMIT ?
+            """, (rs, row) -> new AlertAssigneeCandidate(rs.getLong("id"),
+                rs.getString("username"), rs.getString("display_name")),
+            query, query, query, limit);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Alert> assignedToCurrentUser(int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        long currentUserId = actorId();
+        return jdbc.query("""
+            SELECT id, event_type, severity, status, summary, first_seen_at, last_seen_at,
+                   acknowledged_at, acknowledged_by, acknowledgement_note,
+                   resolved_at, resolved_by, resolution_reason, occurrence_count,
+                   assignee_user_id, assigned_at, assignment_note,
+                   sla_escalation_count, last_sla_escalated_at
+              FROM duno_backup_operational_alert
+             WHERE assignee_user_id = ?
+             ORDER BY CASE WHEN status = 'RESOLVED' THEN 1 ELSE 0 END,
+                      CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'WARNING' THEN 1 ELSE 2 END,
+                      last_seen_at DESC, id DESC
+             LIMIT ?
+            """, this::mapAlert, currentUserId, limit);
+    }
+
+    @Transactional(readOnly = true)
     public AlertMetrics metrics() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         return jdbc.queryForObject("""
@@ -280,6 +319,8 @@ public class BackupOperationalAlertService {
 
     public record AlertAction(long id, long alertId, long actorUserId, String action,
             String note, Instant createdAt, Long targetUserId) { }
+
+    public record AlertAssigneeCandidate(long id, String username, String displayName) { }
 
     public record AlertMetrics(long openCount, long acknowledgedCount, long criticalCount,
             long eventsLast30Days, Double averageAcknowledgementMs, Double averageResolutionMs) { }

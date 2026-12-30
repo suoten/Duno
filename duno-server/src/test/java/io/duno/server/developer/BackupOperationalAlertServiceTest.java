@@ -200,6 +200,57 @@ class BackupOperationalAlertServiceTest {
         verifyNoInteractions(jdbc);
     }
 
+    @Test
+    void searchesOnlyActiveAssigneeCandidatesWithBoundedKeyword() {
+        var expected = List.of(new BackupOperationalAlertService.AlertAssigneeCandidate(
+                84L, "operator84", "Operator Eighty Four"));
+        when(jdbc.query(contains("FROM duno_user"), any(RowMapper.class),
+                eq("operator"), eq("operator"), eq("operator"), eq(20))).thenReturn(expected);
+
+        var candidates = service.searchAssignees(" operator ", 20);
+
+        assertEquals(expected, candidates);
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        verify(jdbc).query(contains("status = 'ACTIVE'"), any(RowMapper.class),
+                eq("operator"), eq("operator"), eq("operator"), eq(20));
+    }
+
+    @Test
+    void assigneeSearchRejectsInvalidBoundsBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.searchAssignees("x", 51));
+        assertThrows(IllegalArgumentException.class, () -> service.searchAssignees("x".repeat(101), 20));
+        assertThrows(IdentityAccessDeniedException.class, () -> {
+            doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
+                    .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+            service.searchAssignees("x", 20);
+        });
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void assignedToCurrentUserReturnsOnlyAlertsOwnedByAuthenticatedAccount() {
+        authenticate();
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("operator")))
+                .thenReturn(42L);
+        var expected = List.of(alertAssigned(7, "OPEN", 42L));
+        when(jdbc.query(contains("WHERE assignee_user_id = ?"), any(RowMapper.class), eq(42L), eq(50)))
+                .thenReturn(expected);
+
+        var alerts = service.assignedToCurrentUser(50);
+
+        assertEquals(expected, alerts);
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        verify(jdbc).query(contains("ORDER BY CASE WHEN status = 'RESOLVED'"), any(RowMapper.class),
+                eq(42L), eq(50));
+    }
+
+    @Test
+    void assignedAlertsRequireAuthenticatedUserAndBoundedLimit() {
+        assertThrows(IllegalArgumentException.class, () -> service.assignedToCurrentUser(201));
+        assertThrows(IdentityAccessDeniedException.class, () -> service.assignedToCurrentUser(20));
+        verifyNoInteractions(jdbc);
+    }
+
     private void authenticate() {
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated("operator", "n/a", List.of()));

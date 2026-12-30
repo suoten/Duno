@@ -271,6 +271,24 @@ against the alert row and are recorded in the append-only
 The alert response includes acknowledgement and resolution actor IDs, timestamps,
 and notes.
 
+### Alert ownership and personal work queue
+
+The alert center exposes an active-user assignee search at
+`GET /api/v1/developer/backup-artifacts/operational-alerts/assignees?keyword={keyword}&limit=20`.
+Only active users are returned, with the minimum directory fields needed for
+assignment (user ID, username, and display name); credential and contact data
+are never selected. The endpoint requires developer model-read permission.
+
+Operators can retrieve alerts assigned to their authenticated account through
+`GET /api/v1/developer/backup-artifacts/operational-alerts/mine?limit=100`.
+The current user is resolved from the authenticated session and active
+`duno_user` record; callers cannot supply another user's ID. The queue orders
+unresolved alerts first, then CRITICAL, WARNING, INFO, and most recently seen.
+The endpoint requires developer model-read permission and returns resolved
+history too, so ownership handoff and closure remain visible. The web alert
+center provides a personal-work-queue toggle and a searchable active-user
+selector for assigning or reassigning an alert.
+
 ### Operational alert SLA and automatic escalation
 
 The alert SLA reconciler runs every 60 seconds (initial delay 45 seconds by

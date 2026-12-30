@@ -395,6 +395,18 @@ td small.muted { display: block; margin-top: 3px; }
 .alert-history strong { color: #405168; font-size: 10px; }
 .alert-history p { margin: 9px 0 0; color: #69788c; font-size: 10px; line-height: 1.8; }
 .alert-history small { color: #929eac; font-size: 9px; }
+.alert-assign-form { display: grid; gap: 10px; }
+.alert-assignee-field { display: grid; gap: 5px; color: #536278; font-size: 10px; }
+.alert-assignee-field select, .alert-assignee-field textarea {
+  width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid #dfe5ed;
+  border-radius: 6px; background: #fff; color: #34465c; font: inherit;
+}
+.alert-assignee-field textarea { resize: vertical; line-height: 1.6; }
+.alert-assign-form .alert-filter-bar { padding: 0; }
+.alert-assign-form .alert-filter-bar button { flex: 0 0 auto; }
+.alert-assign-form .toolbar-actions { justify-content: flex-start; }
+.alert-assign-form > small { color: #929eac; font-size: 9px; }
+
 @media (max-width: 600px) {
   .alert-row { grid-template-columns: 1fr; }
   .alert-actions { justify-content: flex-start; }

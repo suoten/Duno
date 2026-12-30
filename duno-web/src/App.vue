@@ -1486,6 +1486,7 @@ type RestoreVerificationCheck = { name: string; status: string; detail?: string;
 type RestoreReport = { artifact: { id: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<Omit<RestoreExecution, 'executionId' | 'backupArtifactId' | 'startedBy'> & { id: number; startedBy: number; verificationChecks: RestoreVerificationCheck[]; failureDiagnosis: { category: string; recommendedAction: string } | null }>; evidenceInterpretation: string }
 type OperationalAlert = { id: number; eventType: string; severity: string; status: string; summary: string; firstSeenAt: string; lastSeenAt: string; acknowledgedAt: string | null; acknowledgedBy: number | null; acknowledgementNote: string | null; resolvedAt: string | null; resolvedBy: number | null; resolutionReason: string | null; occurrenceCount: number; assigneeUserId: number | null; assignedAt: string | null; assignmentNote: string | null; slaEscalationCount: number; lastSlaEscalatedAt: string | null }
 type OperationalAlertAction = { id: number; alertId: number; actorUserId: number; action: string; note: string; createdAt: string; targetUserId: number | null }
+type OperationalAlertAssigneeCandidate = { id: number; username: string; displayName: string }
 type OperationalAlertMetrics = { openCount: number; acknowledgedCount: number; criticalCount: number; eventsLast30Days: number; averageAcknowledgementMs: number | null; averageResolutionMs: number | null }
 const operationalAlerts = ref<OperationalAlert[]>([])
 const operationalAlertMetrics = ref<OperationalAlertMetrics | null>(null)
@@ -1506,6 +1507,13 @@ const operationalAlertBusyId = ref<number | null>(null)
 const operationalAlertError = ref('')
 const operationalAlertMessage = ref('')
 const operationalAlertHistoryId = ref<number | null>(null)
+const operationalAlertMineOnly = ref(false)
+const operationalAlertAssignmentId = ref<number | null>(null)
+const operationalAlertAssigneeSearch = ref('')
+const operationalAlertAssigneeCandidates = ref<OperationalAlertAssigneeCandidate[]>([])
+const operationalAlertSelectedAssigneeId = ref<number | null>(null)
+const operationalAlertAssignmentNote = ref('')
+const operationalAlertAssigneeLoading = ref(false)
 const backupArtifacts = ref<BackupArtifact[]>([])
 const backupExecutions = ref<BackupExecution[]>([])
 const restoreExecutions = ref<RestoreExecution[]>([])
@@ -1561,22 +1569,27 @@ async function loadOperationalAlerts() {
   operationalAlertLoading.value = true
   operationalAlertError.value = ''
   try {
-    const response = await fetch('/api/v1/developer/backup-artifacts/operational-alerts?limit=100', {
+    const endpoint = operationalAlertMineOnly.value
+      ? '/api/v1/developer/backup-artifacts/operational-alerts/mine?limit=100'
+      : '/api/v1/developer/backup-artifacts/operational-alerts?limit=100'
+    const response = await fetch(endpoint, {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
     const body = await response.json() as ApiEnvelope<OperationalAlert[]>
     if (!response.ok || !body.success) throw new Error(body.message || '运维告警读取失败。')
     operationalAlerts.value = body.data
-    try {
-      const metricsResponse = await fetch('/api/v1/developer/backup-artifacts/operational-alerts/metrics', {
-        credentials: 'same-origin', headers: { Accept: 'application/json' },
-      })
-      const metricsBody = await metricsResponse.json() as ApiEnvelope<OperationalAlertMetrics>
-      if (!metricsResponse.ok || !metricsBody.success) throw new Error(metricsBody.message || '告警统计读取失败。')
-      operationalAlertMetrics.value = metricsBody.data
-    } catch (metricsCause) {
-      operationalAlertMetrics.value = null
-      operationalAlertError.value = metricsCause instanceof Error ? metricsCause.message : '告警统计读取失败。'
+    if (!operationalAlertMineOnly.value) {
+      try {
+        const metricsResponse = await fetch('/api/v1/developer/backup-artifacts/operational-alerts/metrics', {
+          credentials: 'same-origin', headers: { Accept: 'application/json' },
+        })
+        const metricsBody = await metricsResponse.json() as ApiEnvelope<OperationalAlertMetrics>
+        if (!metricsResponse.ok || !metricsBody.success) throw new Error(metricsBody.message || '告警统计读取失败。')
+        operationalAlertMetrics.value = metricsBody.data
+      } catch (metricsCause) {
+        operationalAlertMetrics.value = null
+        operationalAlertError.value = metricsCause instanceof Error ? metricsCause.message : '告警统计读取失败。'
+      }
     }
   } catch (cause) {
     operationalAlertError.value = cause instanceof Error ? cause.message : '运维告警暂时不可用。'
@@ -1614,16 +1627,44 @@ async function handleOperationalAlert(alert: OperationalAlert, action: 'acknowle
 }
 async function assignOperationalAlert(alert: OperationalAlert) {
   if (operationalAlertBusyId.value !== null || alert.status === 'RESOLVED') return
-  const rawTarget = window.prompt('请输入负责人的 Duno 用户 ID')
-  if (rawTarget === null) return
-  const targetUserId = Number(rawTarget.trim())
-  if (!Number.isSafeInteger(targetUserId) || targetUserId < 1) {
-    operationalAlertError.value = '负责人用户 ID 必须是正整数。'
+  operationalAlertAssignmentId.value = alert.id
+  operationalAlertAssigneeSearch.value = ''
+  operationalAlertAssigneeCandidates.value = []
+  operationalAlertSelectedAssigneeId.value = null
+  operationalAlertAssignmentNote.value = ''
+  await searchOperationalAlertAssignees()
+}
+async function searchOperationalAlertAssignees() {
+  if (operationalAlertAssigneeLoading.value) return
+  operationalAlertAssigneeLoading.value = true
+  operationalAlertError.value = ''
+  try {
+    const query = new URLSearchParams({ limit: '20' })
+    if (operationalAlertAssigneeSearch.value.trim()) query.set('keyword', operationalAlertAssigneeSearch.value.trim())
+    const response = await fetch('/api/v1/developer/backup-artifacts/operational-alerts/assignees?' + query.toString(), {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<OperationalAlertAssigneeCandidate[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '负责人目录读取失败。')
+    operationalAlertAssigneeCandidates.value = body.data
+    if (!body.data.some(item => item.id === operationalAlertSelectedAssigneeId.value)) {
+      operationalAlertSelectedAssigneeId.value = body.data[0]?.id ?? null
+    }
+  } catch (cause) {
+    operationalAlertError.value = cause instanceof Error ? cause.message : '负责人目录读取失败。'
+  } finally {
+    operationalAlertAssigneeLoading.value = false
+  }
+}
+async function submitOperationalAlertAssignment(alert: OperationalAlert) {
+  if (operationalAlertBusyId.value !== null || operationalAlertAssignmentId.value !== alert.id) return
+  const targetUserId = operationalAlertSelectedAssigneeId.value
+  const note = operationalAlertAssignmentNote.value.trim()
+  if (!targetUserId) {
+    operationalAlertError.value = '请先搜索并选择一位启用中的负责人。'
     return
   }
-  const note = window.prompt('分派或转交说明（必填）')
-  if (note === null) return
-  if (!note.trim() || note.trim().length > 500) {
+  if (!note || note.length > 500) {
     operationalAlertError.value = '分派说明必须为1到500个字符。'
     return
   }
@@ -1634,11 +1675,13 @@ async function assignOperationalAlert(alert: OperationalAlert) {
     const headers = await csrfHeaders()
     const response = await fetch(`/api/v1/developer/backup-artifacts/operational-alerts/${alert.id}/assign`, {
       method: 'POST', credentials: 'same-origin', headers,
-      body: JSON.stringify({ targetUserId, note: note.trim() }),
+      body: JSON.stringify({ targetUserId, note }),
     })
     const body = await response.json() as ApiEnvelope<OperationalAlert>
     if (!response.ok || !body.success) throw new Error(body.message || '告警分派失败。')
-    operationalAlertMessage.value = `告警 #${alert.id} 已分派给用户 #${targetUserId}。`
+    const selected = operationalAlertAssigneeCandidates.value.find(item => item.id === targetUserId)
+    operationalAlertMessage.value = `告警 #${alert.id} 已分派给 ${selected?.displayName ?? selected?.username ?? ('用户 #' + targetUserId)}。`
+    operationalAlertAssignmentId.value = null
     await loadOperationalAlerts()
     if (operationalAlertHistoryId.value === alert.id) await loadOperationalAlertActions(alert.id)
   } catch (cause) {
@@ -2366,13 +2409,16 @@ watch(securityTab, (tab) => {
           <div v-if="backupMessage" class="action-success" role="status">{{ backupMessage }}</div>
           <section class="permission-panel alert-center-panel">
             <div class="permission-heading">
-              <div><span class="detail-kicker">OPERATIONAL ALERT CENTER</span><h2>运维告警中心</h2>
-                <p>{{ operationalAlerts.filter(item => item.status !== 'RESOLVED').length }} 条待处理 / 已接手 · {{ operationalAlerts.length }} 条近期记录</p></div>
-              <button class="back-button" type="button" :disabled="operationalAlertLoading" @click="loadOperationalAlerts">{{ operationalAlertLoading ? '正在刷新…' : '刷新告警' }}</button>
+              <div><span class="detail-kicker">OPERATIONAL ALERT CENTER</span><h2>{{ operationalAlertMineOnly ? '我的告警待办' : '运维告警中心' }}</h2>
+                <p>{{ operationalAlerts.filter(item => item.status !== 'RESOLVED').length }} 条待处理 / 已接手 · {{ operationalAlerts.length }} 条{{ operationalAlertMineOnly ? '分派给当前账号' : '近期记录' }}</p></div>
+              <div class="toolbar-actions">
+                <button class="back-button" type="button" :disabled="operationalAlertLoading" @click="operationalAlertMineOnly = !operationalAlertMineOnly; loadOperationalAlerts()">{{ operationalAlertMineOnly ? '返回全部告警' : '我的待办' }}</button>
+                <button class="back-button" type="button" :disabled="operationalAlertLoading" @click="loadOperationalAlerts">{{ operationalAlertLoading ? '正在刷新…' : '刷新告警' }}</button>
+              </div>
             </div>
             <div v-if="operationalAlertError" class="feedback error-feedback" role="alert"><p>{{ operationalAlertError }}</p></div>
             <div v-if="operationalAlertMessage" class="action-success" role="status">{{ operationalAlertMessage }}</div>
-            <div v-if="operationalAlertMetrics" class="alert-metrics-grid">
+            <div v-if="operationalAlertMetrics && !operationalAlertMineOnly" class="alert-metrics-grid">
               <div class="alert-metric"><small>待处理</small><strong>{{ operationalAlertMetrics.openCount }}</strong></div>
               <div class="alert-metric"><small>已接手</small><strong>{{ operationalAlertMetrics.acknowledgedCount }}</strong></div>
               <div class="alert-metric"><small>严重未关闭</small><strong>{{ operationalAlertMetrics.criticalCount }}</strong></div>
@@ -2412,6 +2458,27 @@ watch(securityTab, (tab) => {
                   <button v-if="alert.status === 'OPEN'" class="text-button" type="button" :disabled="operationalAlertBusyId !== null" @click="handleOperationalAlert(alert, 'acknowledge')">确认接手</button>
                   <button v-if="alert.status !== 'RESOLVED'" class="text-button" type="button" :disabled="operationalAlertBusyId !== null" @click="handleOperationalAlert(alert, 'resolve')">手动关闭</button>
                   <button class="text-button" type="button" @click="operationalAlertHistoryId === alert.id ? (operationalAlertHistoryId = null, operationalAlertActions = []) : loadOperationalAlertActions(alert.id)">处理历史</button>
+                </div>
+                <div v-if="operationalAlertAssignmentId === alert.id" class="alert-history alert-assign-form">
+                  <strong>{{ alert.assigneeUserId ? '转交告警负责人' : '指派告警负责人' }}</strong>
+                  <div class="alert-filter-bar">
+                    <input v-model="operationalAlertAssigneeSearch" type="search" maxlength="100" placeholder="搜索姓名或用户名" aria-label="搜索负责人" @keydown.enter.prevent="searchOperationalAlertAssignees">
+                    <button class="text-button" type="button" :disabled="operationalAlertAssigneeLoading" @click="searchOperationalAlertAssignees">{{ operationalAlertAssigneeLoading ? '搜索中…' : '搜索' }}</button>
+                  </div>
+                  <label class="alert-assignee-field">选择负责人
+                    <select v-model.number="operationalAlertSelectedAssigneeId">
+                      <option :value="null" disabled>请选择启用中的用户</option>
+                      <option v-for="candidate in operationalAlertAssigneeCandidates" :key="candidate.id" :value="candidate.id">{{ candidate.displayName }}（{{ candidate.username }} · #{{ candidate.id }}）</option>
+                    </select>
+                  </label>
+                  <label class="alert-assignee-field">分派说明
+                    <textarea v-model="operationalAlertAssignmentNote" rows="2" maxlength="500" placeholder="说明交接原因、处理重点或下一步行动"></textarea>
+                  </label>
+                  <div class="toolbar-actions">
+                    <button class="primary-button" type="button" :disabled="operationalAlertBusyId !== null || !operationalAlertSelectedAssigneeId || !operationalAlertAssignmentNote.trim()" @click="submitOperationalAlertAssignment(alert)">{{ operationalAlertBusyId === alert.id ? '正在提交…' : '确认分派' }}</button>
+                    <button class="back-button" type="button" :disabled="operationalAlertBusyId !== null" @click="operationalAlertAssignmentId = null">取消</button>
+                  </div>
+                  <small v-if="!operationalAlertAssigneeLoading && !operationalAlertAssigneeCandidates.length">没有找到符合条件的启用用户，请修改搜索关键词。</small>
                 </div>
                 <div v-if="operationalAlertHistoryId === alert.id" class="alert-history">
                   <strong>处理记录</strong>

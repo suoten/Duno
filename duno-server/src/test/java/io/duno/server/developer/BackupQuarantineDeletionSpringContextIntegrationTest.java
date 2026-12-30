@@ -116,6 +116,11 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                         SELECT target_user_id FROM duno_backup_operational_alert_action
                          WHERE alert_id = ? AND action = 'ASSIGNED'
                         """, Long.class, operationalAlert.id()));
+                assertTrue(assignmentProbe.searchAssignees(operatorName, 20).stream()
+                        .anyMatch(candidate -> candidate.id() == operatorId));
+                assertTrue(assignmentProbe.assignedToCurrentUser(20).stream()
+                        .anyMatch(item -> item.id() == operationalAlert.id()));
+
             } finally {
                 org.springframework.security.core.context.SecurityContextHolder.clearContext();
             }
