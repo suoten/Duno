@@ -137,6 +137,9 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
         assertNotNull(jdbc.queryForObject(
                 "SELECT to_regprocedure('duno_guard_backup_quarantine_deletion_retry_consumption()')", String.class),
                 "V75 retry-consumption trigger function must be installed");
+        assertNotNull(jdbc.queryForObject(
+                "SELECT to_regprocedure('duno_assert_backup_quarantine_retry_approval_consumed()')", String.class),
+                "V76 deferred retry-authorization invariant must be installed");
         transaction.executeWithoutResult(status -> {
             String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
             String executorName = "it-delete-executor-" + suffix;
@@ -205,6 +208,12 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                 CREATE TRIGGER trg_it_retry_consumption_guard
                 BEFORE INSERT OR UPDATE OR DELETE ON pg_temp.duno_backup_quarantine_deletion_retry_consumption
                 FOR EACH ROW EXECUTE FUNCTION duno_guard_backup_quarantine_deletion_retry_consumption()
+                """);
+            jdbc.execute("""
+                CREATE CONSTRAINT TRIGGER trg_duno_quarantine_retry_requires_consumption
+                AFTER INSERT ON pg_temp.duno_backup_quarantine_deletion_execution
+                DEFERRABLE INITIALLY DEFERRED
+                FOR EACH ROW EXECUTE FUNCTION duno_assert_backup_quarantine_retry_approval_consumed()
                 """);
 
             long executionId = (java.util.UUID.randomUUID().getMostSignificantBits() & 0x3fffffffffffffffL) + 1;
@@ -379,6 +388,56 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     """, Boolean.class, Long.toString(retryExecutionId));
                 assertEquals(Boolean.TRUE, validRetryAudit,
                         "retry approval consumption must append a valid event to the audit hash chain");
+
+                // The deferred database invariant must reject a later PREPARING attempt
+                // inserted directly without consuming a retry approval.
+                long bypassQuarantineId = retryQuarantineId + 10;
+                long bypassRequestId = retryRequestId + 10;
+                long bypassPriorExecutionId = priorExecutionId + 10;
+                long bypassRetryExecutionId = retryExecutionId + 10;
+                jdbc.execute("SET CONSTRAINTS trg_duno_quarantine_retry_requires_consumption IMMEDIATE");
+                try {
+                    jdbc.execute("""
+                        DO $retry_bypass$
+                        BEGIN
+                            INSERT INTO duno_backup_quarantine VALUES (%d, '.duno-quarantine/bypass-%s');
+                            INSERT INTO duno_backup_quarantine_deletion_request
+                                (id, quarantine_id, requested_by, approved_by, backup_artifact_id, evaluation_id, status)
+                            VALUES (%d, %d, %d, %d, %d, %d, 'APPROVED');
+                            INSERT INTO duno_backup_quarantine_deletion_execution
+                                (id, deletion_request_id, quarantine_id, executed_by, recovery_assessment,
+                                 error_code, status, verified_sha256, verified_size_bytes,
+                                 recovery_observed_sha256, recovery_observed_size_bytes, backup_artifact_id, evaluation_id)
+                            VALUES (%d, %d, %d, %d, 'PRESENT_MATCH', 'FILESYSTEM_DELETE_FAILED', 'FAILED',
+                                    '%s', 128, '%s', 128, %d, %d);
+                            INSERT INTO duno_backup_quarantine_deletion_execution
+                                (id, deletion_request_id, quarantine_id, executed_by, status,
+                                 verified_sha256, verified_size_bytes, backup_artifact_id, evaluation_id)
+                            VALUES (%d, %d, %d, %d, 'PREPARING', '%s', 128, %d, %d);
+                            RAISE EXCEPTION 'database accepted a retry execution without consuming approval';
+                        EXCEPTION WHEN check_violation THEN
+                            NULL;
+                        END
+                        $retry_bypass$
+                        """.formatted(bypassQuarantineId, suffix, bypassRequestId, bypassQuarantineId,
+                                requester, approver, artifactId + 10, evaluationId + 10,
+                                bypassPriorExecutionId, bypassRequestId, bypassQuarantineId, executor,
+                                expectedDigest, expectedDigest, artifactId + 10, evaluationId + 10,
+                                bypassRetryExecutionId, bypassRequestId, bypassQuarantineId, retryExecutor,
+                                expectedDigest, artifactId + 10, evaluationId + 10));
+                } finally {
+                    jdbc.execute("SET CONSTRAINTS trg_duno_quarantine_retry_requires_consumption DEFERRED");
+                }
+                assertEquals(0, jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM pg_temp.duno_backup_quarantine_deletion_execution
+                     WHERE id = ?
+                    """, Integer.class, bypassRetryExecutionId),
+                    "a direct retry execution without approval must be rolled back");
+                assertEquals(1, jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM pg_temp.duno_backup_quarantine_deletion_retry_consumption
+                     WHERE retry_execution_id = ?
+                    """, Integer.class, retryExecutionId),
+                    "the legitimate retry remains linked to exactly one consumed approval");
             } finally {
                 SecurityContextHolder.clearContext();
                 if (previousAuthentication != null) {
