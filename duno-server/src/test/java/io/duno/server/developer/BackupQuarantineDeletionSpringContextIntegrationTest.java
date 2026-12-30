@@ -1,6 +1,7 @@
 package io.duno.server.developer;
 
 import io.duno.server.DunoApplication;
+import io.duno.server.identity.PermissionAuthorizationService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.WebApplicationType;
@@ -9,6 +10,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -20,6 +22,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.time.Duration;
+
+import static org.mockito.Mockito.mock;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -63,6 +68,28 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     second.getBean(BackupQuarantineDeletionExecutionService.class));
             assertNotSame(first.getBean(BackupQuarantineDeletionReconciliationScheduler.class),
                     second.getBean(BackupQuarantineDeletionReconciliationScheduler.class));
+
+            // Exercise the production status aggregation against the migrated PostgreSQL schema,
+            // not just a mocked RowMapper/SQL-string assertion.
+            BackupQuarantineDeletionExecutionService statusProbe =
+                    new BackupQuarantineDeletionExecutionService(first.getBean(JdbcTemplate.class),
+                            mock(PermissionAuthorizationService.class), storageRoot.toString(),
+                            Duration.ofHours(24), Duration.ofHours(2),
+                            first.getBean(PlatformTransactionManager.class));
+            var status = statusProbe.reconciliationStatus();
+            assertEquals(0, status.pendingExecutions());
+            assertEquals(0, status.staleHeartbeatCandidates());
+            assertNull(status.oldestPendingHeartbeat());
+            assertEquals(0, status.awaitingManualReview());
+            assertEquals(0, status.stagedMatch());
+            assertEquals(0, status.stagedMismatch());
+            assertEquals(0, status.ambiguousCopies());
+            assertEquals(0, status.unsafeOrUnavailable());
+            assertEquals(0, status.originalMatch());
+            assertEquals(0, status.originalMismatch());
+            assertEquals(0, status.missingFiles());
+            assertEquals(0, status.unclassified());
+            assertEquals(Duration.ofHours(2).plusMinutes(5).toMillis(), status.staleAfterMillis());
 
             ExecutorService workers = Executors.newFixedThreadPool(2);
             try {
