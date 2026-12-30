@@ -32,6 +32,10 @@ class BackupQuarantineStagedFileCleanerTest {
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(101L))).thenReturn(true);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(102L))).thenReturn(false);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(103L))).thenReturn(false);
+        when(jdbc.queryForObject(contains("SELECT verified_sha256"), eq(String.class), eq(101L)))
+                .thenReturn(sha256("committed"));
+        when(jdbc.queryForObject(contains("SELECT verified_size_bytes"), eq(Long.class), eq(101L)))
+                .thenReturn(9L);
 
         BackupQuarantineStagedFileCleaner.CleanupResult result =
                 new BackupQuarantineStagedFileCleaner(jdbc, root.toString()).cleanupCommittedStagedFiles();
@@ -106,7 +110,7 @@ class BackupQuarantineStagedFileCleanerTest {
         when(jdbc.queryForObject(contains("SELECT verified_sha256"), eq(String.class), eq(106L)))
                 .thenReturn(sha256("committed-once"));
         when(jdbc.queryForObject(contains("SELECT verified_size_bytes"), eq(Long.class), eq(106L)))
-                .thenReturn(14L);
+                .thenReturn(13L);
 
         BackupQuarantineStagedFileCleaner firstInstance =
                 new BackupQuarantineStagedFileCleaner(jdbc, root.toString());
