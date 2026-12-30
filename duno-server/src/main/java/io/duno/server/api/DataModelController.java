@@ -40,7 +40,8 @@ public class DataModelController {
     @PostMapping
     public ApiResponse<Long> create(@Valid @RequestBody ModelDraftRequest body, HttpServletRequest request) {
         long id = models.create(body.modelCode(), body.modelName(), body.description(),
-                body.fields().stream().map(FieldRequest::toDefinition).toList());
+                body.fields().stream().map(FieldRequest::toDefinition).toList(),
+                toIndexes(body.indexes()));
         return ApiResponse.ok(id, traceId(request));
     }
 
@@ -150,13 +151,17 @@ public class DataModelController {
     public ApiResponse<Boolean> update(@PathVariable long modelId,
             @Valid @RequestBody ModelUpdateRequest body, HttpServletRequest request) {
         return ApiResponse.ok(models.update(modelId, body.expectedVersion(), body.modelName(), body.description(),
-                body.fields().stream().map(FieldRequest::toDefinition).toList()),
+                body.fields().stream().map(FieldRequest::toDefinition).toList(), toIndexes(body.indexes())),
                 traceId(request));
     }
 
     @DeleteMapping("/{modelId}")
     public ApiResponse<Boolean> archive(@PathVariable long modelId, HttpServletRequest request) {
         return ApiResponse.ok(models.archive(modelId), traceId(request));
+    }
+
+    private static List<DataModelDraftService.IndexDefinition> toIndexes(List<IndexRequest> indexes) {
+        return indexes == null ? List.of() : indexes.stream().map(IndexRequest::toDefinition).toList();
     }
 
     private static String traceId(HttpServletRequest request) {
@@ -171,13 +176,25 @@ public class DataModelController {
             @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{1,62}") String modelCode,
             @NotBlank @Size(max = 128) String modelName,
             @Size(max = 512) String description,
-            @NotNull @Size(max = 100) List<@NotNull @Valid FieldRequest> fields) { }
+            @NotNull @Size(max = 100) List<@NotNull @Valid FieldRequest> fields,
+            @Size(max = 50) List<@NotNull @Valid IndexRequest> indexes) { }
 
     public record ModelUpdateRequest(
             @Min(1) int expectedVersion,
             @NotBlank @Size(max = 128) String modelName,
             @Size(max = 512) String description,
-            @NotNull @Size(max = 100) List<@Valid FieldRequest> fields) { }
+            @NotNull @Size(max = 100) List<@Valid FieldRequest> fields,
+            @Size(max = 50) List<@NotNull @Valid IndexRequest> indexes) { }
+
+    public record IndexRequest(
+            @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{0,47}") String indexCode,
+            @NotNull @Size(min = 1, max = 8) List<@NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{0,62}") String> fieldCodes,
+            boolean uniqueValue,
+            @Min(0) int sortOrder) {
+        DataModelDraftService.IndexDefinition toDefinition() {
+            return new DataModelDraftService.IndexDefinition(indexCode, fieldCodes, uniqueValue, sortOrder);
+        }
+    }
 
     public record FieldRequest(
             @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{0,62}") String fieldCode,
