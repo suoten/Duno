@@ -81,6 +81,122 @@ public class DataModelDraftService {
         return new ModelDetail(model, fields);
     }
 
+    /**
+     * Compares the latest immutable release contract with the physical PostgreSQL table.
+     * This is read-only: it never repairs or executes DDL.
+     */
+    @Transactional(readOnly = true)
+    public ModelSchemaDrift schemaDrift(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        findSummary(modelId);
+        return jdbc.query("""
+                SELECT table_name, sql_sha256, snapshot::text AS snapshot
+                  FROM duno_data_model_release
+                 WHERE model_id = ? ORDER BY release_number DESC LIMIT 1
+                """, rs -> {
+            if (!rs.next()) {
+                return new ModelSchemaDrift(modelId, null, "NOT_PUBLISHED", false, List.of(),
+                        List.of("模型尚无已发布版本，暂时没有物理结构契约可供比对。"));
+            }
+            String table = rs.getString("table_name");
+            String digest = rs.getString("sql_sha256");
+            String snapshot = rs.getString("snapshot");
+            if (!verifyReleaseSnapshot(table, digest, snapshot)) {
+                throw new IllegalStateException("已发布模型快照完整性校验失败，已阻止物理结构比对");
+            }
+            Integer tableCount = jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM information_schema.tables
+                     WHERE table_schema = current_schema() AND table_name = ?
+                       AND table_type = 'BASE TABLE'
+                    """, Integer.class, table);
+            if (tableCount == null || tableCount == 0) {
+                return new ModelSchemaDrift(modelId, table, "TABLE_MISSING", true, List.of(),
+                        List.of("已发布表在当前 schema 中不存在；本检查不会自动创建表。"));
+            }
+            List<ActualColumn> actual = jdbc.query("""
+                    SELECT column_name, data_type, udt_name, is_nullable, character_maximum_length
+                      FROM information_schema.columns
+                     WHERE table_schema = current_schema() AND table_name = ?
+                     ORDER BY ordinal_position
+                    """, (rs2, rowNum) -> new ActualColumn(
+                    rs2.getString("column_name"), rs2.getString("data_type"),
+                    rs2.getString("udt_name"), "YES".equals(rs2.getString("is_nullable")),
+                    (Integer) rs2.getObject("character_maximum_length")), table);
+            try {
+                var root = JSON.readTree(snapshot);
+                List<FieldDefinition> fields = JSON.convertValue(root.path("fields"),
+                        new TypeReference<List<FieldDefinition>>() { });
+                List<SchemaColumnDrift> differences = comparePhysicalColumns(fields, actual);
+                return new ModelSchemaDrift(modelId, table,
+                        differences.isEmpty() ? "IN_SYNC" : "DRIFTED", true, differences,
+                        List.of("比对范围为当前 PostgreSQL schema 中的列名、类型、长度和 NULL 约束。",
+                                "唯一约束、索引、外键及数据内容不在本次只读检查范围内。",
+                                "本接口不会执行 DDL，也不会自动修复结构漂移。"));
+            } catch (java.io.IOException | IllegalArgumentException invalidSnapshot) {
+                throw new IllegalStateException("已发布模型字段快照无法读取，已阻止物理结构比对",
+                        invalidSnapshot);
+            }
+        }, modelId);
+    }
+
+    static List<SchemaColumnDrift> comparePhysicalColumns(
+            List<FieldDefinition> expectedFields, List<ActualColumn> actualColumns) {
+        if (expectedFields == null || actualColumns == null) {
+            throw new IllegalArgumentException("结构比对输入不能为空");
+        }
+        validateFields(expectedFields);
+        java.util.Map<String, ActualColumn> actual = new java.util.LinkedHashMap<>();
+        for (ActualColumn column : actualColumns) actual.put(column.name(), column);
+        java.util.Map<String, ExpectedColumn> expected = new java.util.LinkedHashMap<>();
+        expected.put("id", new ExpectedColumn("bigint", null, false));
+        expected.put("created_at", new ExpectedColumn("timestamp with time zone", null, false));
+        expected.put("updated_at", new ExpectedColumn("timestamp with time zone", null, false));
+        for (FieldDefinition field : expectedFields) {
+            expected.put(field.fieldCode(), new ExpectedColumn(expectedSqlType(field),
+                    "STRING".equals(field.fieldType())
+                            ? (field.lengthLimit() == null ? 255 : field.lengthLimit()) : null,
+                    !field.required()));
+        }
+        List<SchemaColumnDrift> differences = new ArrayList<>();
+        for (var entry : expected.entrySet()) {
+            String name = entry.getKey();
+            ExpectedColumn contract = entry.getValue();
+            ActualColumn found = actual.remove(name);
+            if (found == null) {
+                differences.add(new SchemaColumnDrift(name, "MISSING", contract.type(), null,
+                        contract.nullable(), null, contract.length(), null));
+                continue;
+            }
+            String actualType = found.dataType();
+            boolean typeMatches = contract.type().equals(actualType);
+            boolean lengthMatches = contract.length() == null
+                    || contract.length().equals(found.length());
+            boolean nullableMatches = contract.nullable() == found.nullable();
+            if (!typeMatches || !lengthMatches || !nullableMatches) {
+                differences.add(new SchemaColumnDrift(name, "MISMATCH", contract.type(),
+                        actualType, contract.nullable(), found.nullable(),
+                        contract.length(), found.length()));
+            }
+        }
+        for (ActualColumn unexpected : actual.values()) {
+            differences.add(new SchemaColumnDrift(unexpected.name(), "UNEXPECTED", null,
+                    unexpected.dataType(), null, unexpected.nullable(), null, unexpected.length()));
+        }
+        return List.copyOf(differences);
+    }
+
+    private static String expectedSqlType(FieldDefinition field) {
+        return switch (FieldType.valueOf(field.fieldType())) {
+            case STRING -> "character varying";
+            case TEXT -> "text";
+            case INTEGER -> "integer";
+            case DECIMAL -> "numeric";
+            case BOOLEAN -> "boolean";
+            case DATE -> "date";
+            case DATETIME -> "timestamp with time zone";
+        };
+    }
+
     @Transactional(readOnly = true)
     public List<ModelRelease> listReleases(long modelId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
@@ -1006,6 +1122,16 @@ public class DataModelDraftService {
 
     public record ModelSummary(long id, String modelCode, String modelName, String description,
                                String status, int version, int fieldCount, java.time.Instant updatedAt) { }
+    public record ModelSchemaDrift(long modelId, String tableName, String status,
+                                   boolean releaseIntegrityVerified,
+                                   List<SchemaColumnDrift> differences, List<String> notes) { }
+    public record SchemaColumnDrift(String columnName, String status, String expectedType,
+                                    String actualType, Boolean expectedNullable,
+                                    Boolean actualNullable, Integer expectedLength,
+                                    Integer actualLength) { }
+    record ActualColumn(String name, String dataType, String udtName,
+                        boolean nullable, Integer length) { }
+    private record ExpectedColumn(String type, Integer length, boolean nullable) { }
     public record ModelDetail(ModelSummary model, List<FieldDefinition> fields) { }
     public record ModelSqlPreview(String tableName, String sql, List<String> notes) { }
     public record ModelRelease(int releaseNumber, int sourceModelVersion, String tableName,
