@@ -303,7 +303,8 @@ public class DataModelDraftService {
                     return value;
                 }, modelId);
         if (snapshot == null) {
-            return buildMigrationPlan(current.model(), 0, List.of(), current.fields());
+            return buildMigrationPlan(current.model(), 0, List.of(), current.fields(),
+                    List.of(), current.indexes());
         }
         try {
             var root = JSON.readTree(snapshot);
