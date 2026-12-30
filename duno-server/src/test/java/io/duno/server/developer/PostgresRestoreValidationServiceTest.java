@@ -24,6 +24,9 @@ class PostgresRestoreValidationServiceTest {
     @Test void requiresOperationalAlertAndNotificationTablesWithoutChangingSnapshotBaseline() {
         assertEquals(14, PostgresRestoreValidationService.REQUIRED_TABLES.size());
         assertEquals(4, PostgresRestoreValidationService.REQUIRED_OPERATIONAL_TABLES.size());
+        assertEquals(18, PostgresRestoreValidationService.SNAPSHOT_TABLES.size());
+        assertTrue(PostgresRestoreValidationService.SNAPSHOT_TABLES.containsAll(
+                PostgresRestoreValidationService.REQUIRED_OPERATIONAL_TABLES));
         assertTrue(PostgresRestoreValidationService.REQUIRED_OPERATIONAL_TABLES.containsAll(java.util.List.of(
                 "duno_backup_operational_alert", "duno_backup_operational_alert_action",
                 "duno_backup_operational_alert_escalation", "duno_user_notification")));
