@@ -210,7 +210,7 @@ class BackupOperationalAlertServiceTest {
         return new BackupOperationalAlertService.Alert(base.id(), base.eventType(), base.severity(),
                 base.status(), base.summary(), base.firstSeenAt(), base.lastSeenAt(), base.acknowledgedAt(),
                 base.acknowledgedBy(), base.acknowledgementNote(), base.resolvedAt(), base.resolvedBy(),
-                base.resolutionReason(), base.occurrenceCount(), assignee, Instant.now(), "分派说明");
+                base.resolutionReason(), base.occurrenceCount(), assignee, Instant.now(), "分派说明", 0, null);
     }
 
     private BackupOperationalAlertService.Alert alert(long id, String status, long occurrences) {
@@ -220,6 +220,6 @@ class BackupOperationalAlertServiceTest {
         return new BackupOperationalAlertService.Alert(id, "BACKUP_STORAGE_LOW_SPACE", "WARNING",
                 status, "low", now, now, acknowledged ? now : null, acknowledged ? 42L : null,
                 acknowledged ? "已确认" : null, resolved ? now : null, resolved ? 42L : null,
-                resolved ? "已处理" : null, occurrences, null, null, null);
+                resolved ? "已处理" : null, occurrences, null, null, null, 0, null);
     }
 }

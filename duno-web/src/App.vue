@@ -1484,7 +1484,7 @@ type RetentionCandidate = { artifactId: number; storageReference: string; sha256
 type RetentionPlan = { minimumAgeDays: number; retainLatestPerKind: number; totalArtifacts: number; returnedArtifacts: number; eligibleCandidateCount: number; evaluatedAt: string; candidates: RetentionCandidate[]; safetyNote: string }
 type RestoreVerificationCheck = { name: string; status: string; detail?: string; table?: string; baselineRowCount?: number; restoredRowCount?: number; rowCountMatches?: boolean; baselineSha256?: string | null; restoredSha256?: string | null; sha256Matches?: boolean | null }
 type RestoreReport = { artifact: { id: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<Omit<RestoreExecution, 'executionId' | 'backupArtifactId' | 'startedBy'> & { id: number; startedBy: number; verificationChecks: RestoreVerificationCheck[]; failureDiagnosis: { category: string; recommendedAction: string } | null }>; evidenceInterpretation: string }
-type OperationalAlert = { id: number; eventType: string; severity: string; status: string; summary: string; firstSeenAt: string; lastSeenAt: string; acknowledgedAt: string | null; acknowledgedBy: number | null; acknowledgementNote: string | null; resolvedAt: string | null; resolvedBy: number | null; resolutionReason: string | null; occurrenceCount: number; assigneeUserId: number | null; assignedAt: string | null; assignmentNote: string | null }
+type OperationalAlert = { id: number; eventType: string; severity: string; status: string; summary: string; firstSeenAt: string; lastSeenAt: string; acknowledgedAt: string | null; acknowledgedBy: number | null; acknowledgementNote: string | null; resolvedAt: string | null; resolvedBy: number | null; resolutionReason: string | null; occurrenceCount: number; assigneeUserId: number | null; assignedAt: string | null; assignmentNote: string | null; slaEscalationCount: number; lastSlaEscalatedAt: string | null }
 type OperationalAlertAction = { id: number; alertId: number; actorUserId: number; action: string; note: string; createdAt: string; targetUserId: number | null }
 type OperationalAlertMetrics = { openCount: number; acknowledgedCount: number; criticalCount: number; eventsLast30Days: number; averageAcknowledgementMs: number | null; averageResolutionMs: number | null }
 const operationalAlerts = ref<OperationalAlert[]>([])
@@ -2404,6 +2404,7 @@ watch(securityTab, (tab) => {
                   <small>首次：{{ formatDate(alert.firstSeenAt) }} · 最近：{{ formatDate(alert.lastSeenAt) }} · 发生 {{ alert.occurrenceCount }} 次</small>
                   <small v-if="alert.acknowledgedAt">确认人 #{{ alert.acknowledgedBy }} · {{ formatDate(alert.acknowledgedAt) }} · {{ alert.acknowledgementNote }}</small>
                   <small v-if="alert.assigneeUserId">负责人 #{{ alert.assigneeUserId }} · 分派于 {{ formatDate(alert.assignedAt) }} · {{ alert.assignmentNote }}</small>
+                  <small v-if="alert.slaEscalationCount > 0" class="alert-sla-escalation">SLA 已升级 {{ alert.slaEscalationCount }} 次 · 最近升级 {{ formatDate(alert.lastSlaEscalatedAt) }}</small>
                   <small v-if="alert.resolvedAt">关闭：{{ formatDate(alert.resolvedAt) }} · {{ alert.resolvedBy ? '操作人 #' + alert.resolvedBy : '自动巡检' }} · {{ alert.resolutionReason }}</small>
                 </div>
                 <div class="alert-actions">

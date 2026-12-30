@@ -11,6 +11,7 @@ import io.duno.server.developer.RestoreReportService;
 import io.duno.server.developer.BackupRetentionService;
 import io.duno.server.developer.BackupRetentionEvaluationService;
 import io.duno.server.developer.BackupOperationalAlertService;
+import io.duno.server.developer.BackupOperationalAlertSlaService;
 import io.duno.server.developer.BackupRetentionPolicyService;
 import io.duno.server.developer.BackupRetentionReservationService;
 import io.duno.server.developer.BackupQuarantineService;
@@ -50,6 +51,7 @@ public class BackupArtifactController {
     private final BackupStorageCapacityService storageCapacity;
     private final BackupRetentionEvaluationService retentionEvaluations;
     private final BackupOperationalAlertService operationalAlerts;
+    private final BackupOperationalAlertSlaService operationalAlertSla;
     private final BackupRetentionPolicyService retentionPolicies;
 
     public BackupArtifactController(BackupArtifactService backups, BackupArtifactVerificationService verification,
@@ -64,6 +66,7 @@ public class BackupArtifactController {
                                     BackupStorageCapacityService storageCapacity,
                                     BackupRetentionEvaluationService retentionEvaluations,
                                     BackupOperationalAlertService operationalAlerts,
+                                    BackupOperationalAlertSlaService operationalAlertSla,
                                     BackupRetentionPolicyService retentionPolicies) {
         this.backups = backups;
         this.verification = verification;
@@ -81,6 +84,7 @@ public class BackupArtifactController {
         this.storageCapacity = storageCapacity;
         this.retentionEvaluations = retentionEvaluations;
         this.operationalAlerts = operationalAlerts;
+        this.operationalAlertSla = operationalAlertSla;
         this.retentionPolicies = retentionPolicies;
     }
 
@@ -118,6 +122,13 @@ public class BackupArtifactController {
     public ApiResponse<BackupOperationalAlertService.AlertMetrics> operationalAlertMetrics(
             HttpServletRequest request) {
         return ApiResponse.ok(operationalAlerts.metrics(), traceId(request));
+    }
+
+    @GetMapping("/operational-alerts/{alertId}/escalations")
+    public ApiResponse<List<BackupOperationalAlertSlaService.Escalation>> operationalAlertEscalations(
+            @PathVariable long alertId, @RequestParam(defaultValue = "50") @Min(1) int limit,
+            HttpServletRequest request) {
+        return ApiResponse.ok(operationalAlertSla.history(alertId, limit), traceId(request));
     }
 
     @PostMapping("/operational-alerts/{alertId}/assign")

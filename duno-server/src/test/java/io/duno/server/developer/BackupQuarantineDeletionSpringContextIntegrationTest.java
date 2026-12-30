@@ -126,6 +126,37 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             assertEquals("自动巡检确认问题已恢复", historyJdbc.queryForObject("""
                     SELECT resolution_reason FROM duno_backup_operational_alert WHERE id = ?
                     """, String.class, operationalAlert.id()));
+            var slaAlert = alertService.observe("CI_ALERT_SLA_" + System.nanoTime(),
+                    "INFO", "SLA integration alert");
+            historyJdbc.update("""
+                UPDATE duno_backup_operational_alert
+                   SET first_seen_at = CURRENT_TIMESTAMP - INTERVAL '31 minutes'
+                 WHERE id = ?
+                """, slaAlert.id());
+            BackupOperationalAlertSlaService slaService = first.getBean(BackupOperationalAlertSlaService.class);
+            assertTrue(slaService.escalateOverdueAlerts() >= 1);
+            assertEquals("WARNING", historyJdbc.queryForObject("""
+                    SELECT severity FROM duno_backup_operational_alert WHERE id = ?
+                    """, String.class, slaAlert.id()));
+            assertEquals(1, historyJdbc.queryForObject("""
+                    SELECT COUNT(*) FROM duno_backup_operational_alert_escalation
+                     WHERE alert_id = ? AND stage = 'ACKNOWLEDGEMENT'
+                    """, Integer.class, slaAlert.id()));
+            assertEquals(0, slaService.escalateOverdueAlerts());
+            historyJdbc.update("""
+                UPDATE duno_backup_operational_alert
+                   SET status = 'ACKNOWLEDGED', acknowledged_at = CURRENT_TIMESTAMP - INTERVAL '5 hours',
+                       acknowledged_by = ?, acknowledgement_note = 'CI acknowledgement'
+                 WHERE id = ?
+                """, operatorId, slaAlert.id());
+            assertTrue(slaService.escalateOverdueAlerts() >= 1);
+            assertEquals("CRITICAL", historyJdbc.queryForObject("""
+                    SELECT severity FROM duno_backup_operational_alert WHERE id = ?
+                    """, String.class, slaAlert.id()));
+            assertEquals(2, historyJdbc.queryForObject("""
+                    SELECT COUNT(*) FROM duno_backup_operational_alert_escalation WHERE alert_id = ?
+                    """, Integer.class, slaAlert.id()));
+
             var alertMetrics = new BackupOperationalAlertService(historyJdbc,
                     mock(PermissionAuthorizationService.class)).metrics();
             assertTrue(alertMetrics.eventsLast30Days() >= 1);
@@ -617,6 +648,8 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                         "--spring.flyway.enabled=false",
                         "--duno.backup.local-storage-root=" + storageRoot,
                         "--duno.backup.quarantine-deletion-reconciliation-interval-ms=3600000",
-                        "--duno.backup.quarantine-deletion-reconciliation-initial-delay-ms=3600000");
+                        "--duno.backup.quarantine-deletion-reconciliation-initial-delay-ms=3600000",
+                        "--duno.backup.alert.sla.reconciliation-interval-ms=3600000",
+                        "--duno.backup.alert.sla.reconciliation-initial-delay-ms=3600000");
     }
 }

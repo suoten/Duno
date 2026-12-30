@@ -271,6 +271,42 @@ against the alert row and are recorded in the append-only
 The alert response includes acknowledgement and resolution actor IDs, timestamps,
 and notes.
 
+### Operational alert SLA and automatic escalation
+
+The alert SLA reconciler runs every 60 seconds (initial delay 45 seconds by
+default). It evaluates OPEN alerts against acknowledgement deadlines and
+ACKNOWLEDGED alerts against resolution deadlines. The defaults are severity
+specific:
+
+| Severity | Acknowledgement SLA | Resolution SLA |
+|---|---:|---:|
+| INFO | 30 minutes | 8 hours |
+| WARNING | 15 minutes | 4 hours |
+| CRITICAL | 5 minutes | 1 hour |
+
+All six thresholds can be overridden with
+`duno.backup.alert.sla.acknowledgement.info`,
+`duno.backup.alert.sla.acknowledgement.warning`,
+`duno.backup.alert.sla.acknowledgement.critical`,
+`duno.backup.alert.sla.resolution.info`,
+`duno.backup.alert.sla.resolution.warning`, and
+`duno.backup.alert.sla.resolution.critical`. Values use Spring duration syntax
+(for example `PT20M`) and must be positive and no longer than 30 days.
+The reconciliation cadence is configurable through
+`duno.backup.alert.sla.reconciliation-interval-ms` and
+`duno.backup.alert.sla.reconciliation-initial-delay-ms`.
+
+When a deadline expires, severity is raised one level (INFO to WARNING,
+WARNING to CRITICAL; CRITICAL remains CRITICAL). Each alert can have at most
+one acknowledgement-stage and one resolution-stage escalation. PostgreSQL row
+locks with `SKIP LOCKED`, a unique (alert, stage) key, and a single transaction
+prevent duplicate escalation across application instances. The escalation
+record preserves the previous and resulting severity, configured threshold,
+deadline, and escalation time. Escalation history is append-only and is exposed
+through `GET /api/v1/developer/backup-artifacts/operational-alerts/{alertId}/escalations`
+(requires developer model-read permission). The reconciler records escalation
+state; it does not claim to deliver email, SMS, or push notifications.
+
 The alert center also exposes rolling operational metrics at
 `GET /api/v1/developer/backup-artifacts/operational-alerts/metrics`.
 It reports current OPEN and ACKNOWLEDGED counts, unresolved CRITICAL count,

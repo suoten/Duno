@@ -41,7 +41,8 @@ public class BackupOperationalAlertService {
             RETURNING id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                       acknowledged_at, acknowledged_by, acknowledgement_note,
                       resolved_at, resolved_by, resolution_reason, occurrence_count,
-                      assignee_user_id, assigned_at, assignment_note
+                      assignee_user_id, assigned_at, assignment_note,
+                      sla_escalation_count, last_sla_escalated_at
             """, this::mapAlert, eventType, severity, summary);
     }
 
@@ -75,7 +76,8 @@ public class BackupOperationalAlertService {
             RETURNING id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                       acknowledged_at, acknowledged_by, acknowledgement_note,
                       resolved_at, resolved_by, resolution_reason, occurrence_count,
-                      assignee_user_id, assigned_at, assignment_note
+                      assignee_user_id, assigned_at, assignment_note,
+                      sla_escalation_count, last_sla_escalated_at
             """, this::mapAlert, actor, reason, alertId);
         recordAction(alertId, actor, "ACKNOWLEDGED", reason, null);
         return saved;
@@ -99,7 +101,8 @@ public class BackupOperationalAlertService {
             RETURNING id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                       acknowledged_at, acknowledged_by, acknowledgement_note,
                       resolved_at, resolved_by, resolution_reason, occurrence_count,
-                      assignee_user_id, assigned_at, assignment_note
+                      assignee_user_id, assigned_at, assignment_note,
+                      sla_escalation_count, last_sla_escalated_at
             """, this::mapAlert, actor, note, alertId);
         recordAction(alertId, actor, "RESOLVED", note, null);
         return saved;
@@ -128,7 +131,8 @@ public class BackupOperationalAlertService {
             RETURNING id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                       acknowledged_at, acknowledged_by, acknowledgement_note,
                       resolved_at, resolved_by, resolution_reason, occurrence_count,
-                      assignee_user_id, assigned_at, assignment_note
+                      assignee_user_id, assigned_at, assignment_note,
+                      sla_escalation_count, last_sla_escalated_at
             """, this::mapAlert, targetUserId, reason, alertId);
         recordAction(alertId, actor, action, reason, targetUserId);
         return saved;
@@ -142,7 +146,8 @@ public class BackupOperationalAlertService {
             SELECT id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                    acknowledged_at, acknowledged_by, acknowledgement_note,
                    resolved_at, resolved_by, resolution_reason, occurrence_count,
-                   assignee_user_id, assigned_at, assignment_note
+                   assignee_user_id, assigned_at, assignment_note,
+                      sla_escalation_count, last_sla_escalated_at
               FROM duno_backup_operational_alert
              ORDER BY last_seen_at DESC, id DESC LIMIT ?
             """, this::mapAlert, limit);
@@ -191,7 +196,8 @@ public class BackupOperationalAlertService {
                 SELECT id, event_type, severity, status, summary, first_seen_at, last_seen_at,
                        acknowledged_at, acknowledged_by, acknowledgement_note,
                        resolved_at, resolved_by, resolution_reason, occurrence_count,
-                       assignee_user_id, assigned_at, assignment_note
+                       assignee_user_id, assigned_at, assignment_note,
+                      sla_escalation_count, last_sla_escalated_at
                   FROM duno_backup_operational_alert WHERE id = ? FOR UPDATE
                 """, this::mapAlert, alertId);
         } catch (EmptyResultDataAccessException missing) {
@@ -231,7 +237,8 @@ public class BackupOperationalAlertService {
                 rs.getString("acknowledgement_note"), instant(rs.getTimestamp("resolved_at")),
                 nullableLong(rs, "resolved_by"), rs.getString("resolution_reason"),
                 rs.getLong("occurrence_count"), nullableLong(rs, "assignee_user_id"),
-                instant(rs.getTimestamp("assigned_at")), rs.getString("assignment_note"));
+                instant(rs.getTimestamp("assigned_at")), rs.getString("assignment_note"),
+                rs.getInt("sla_escalation_count"), instant(rs.getTimestamp("last_sla_escalated_at")));
     }
 
     private static Instant instant(Timestamp value) {
@@ -268,7 +275,8 @@ public class BackupOperationalAlertService {
     public record Alert(long id, String eventType, String severity, String status, String summary,
             Instant firstSeenAt, Instant lastSeenAt, Instant acknowledgedAt, Long acknowledgedBy,
             String acknowledgementNote, Instant resolvedAt, Long resolvedBy, String resolutionReason,
-            long occurrenceCount, Long assigneeUserId, Instant assignedAt, String assignmentNote) { }
+            long occurrenceCount, Long assigneeUserId, Instant assignedAt, String assignmentNote,
+            int slaEscalationCount, Instant lastSlaEscalatedAt) { }
 
     public record AlertAction(long id, long alertId, long actorUserId, String action,
             String note, Instant createdAt, Long targetUserId) { }
