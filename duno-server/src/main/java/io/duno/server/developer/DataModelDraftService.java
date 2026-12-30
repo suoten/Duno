@@ -939,7 +939,7 @@ public class DataModelDraftService {
 
     @Transactional
     public boolean update(long modelId, int expectedVersion, String name, String description, List<FieldDefinition> fields) {
-        return update(modelId, expectedVersion, name, description, fields, List.of());
+        return update(modelId, expectedVersion, name, description, fields, null);
     }
 
     @Transactional
@@ -950,7 +950,7 @@ public class DataModelDraftService {
         if (expectedVersion < 1) throw new IllegalArgumentException("模型版本必须大于0");
         validateModelName(name, description);
         validateFields(fields);
-        validateIndexes(fields, indexes);
+        if (indexes != null) validateIndexes(fields, indexes);
         long actor = actorId();
         String status = lockStatus(modelId);
         if (!"DRAFT".equals(status)) {
@@ -961,6 +961,9 @@ public class DataModelDraftService {
         if (currentVersion == null || currentVersion != expectedVersion) {
             throw new DataModelVersionConflictException();
         }
+        List<IndexDefinition> effectiveIndexes = indexes == null
+                ? findDetail(modelId).indexes() : indexes;
+        validateIndexes(fields, effectiveIndexes);
         int changed = jdbc.update("""
                 UPDATE duno_data_model
                    SET model_name = ?, description = ?, version = version + 1,
@@ -969,7 +972,7 @@ public class DataModelDraftService {
                 """, name, normalizeDescription(description), actor, modelId, expectedVersion);
         if (changed != 1) throw new IllegalArgumentException("数据模型不存在或状态已变化");
         replaceFields(modelId, fields);
-        replaceIndexes(modelId, indexes);
+        replaceIndexes(modelId, effectiveIndexes);
         audit(actor, modelId, "DATA_MODEL_DRAFT_UPDATED");
         return true;
     }
