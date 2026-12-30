@@ -60,6 +60,9 @@ class RestoreReportServiceTest {
         var tables = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
                 mapper.readTree("[{\"name\":\"required_tables\",\"status\":\"FAILED\"}]"));
         assertEquals("REQUIRED_TABLE_MISSING", tables.category());
+        var operationalTables = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
+                mapper.readTree("[{\"name\":\"required_operational_tables\",\"status\":\"FAILED\"}]"));
+        assertEquals("OPERATIONAL_TABLE_MISSING", operationalTables.category());
         var foreignKeys = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED",
                 mapper.readTree("[{\"name\":\"validated_foreign_keys\",\"status\":\"FAILED\"}]"));
         assertEquals("FOREIGN_KEY_VALIDATION_FAILED", foreignKeys.category());
@@ -79,6 +82,15 @@ class RestoreReportServiceTest {
                 com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode());
         assertNull(success);
     }
+    @Test
+    void failureDiagnosisRecognizesBackupOperationalIntegrityChecks() throws Exception {
+        var checks = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+                [{"name":"user_notification_references","status":"FAILED"}]
+                """);
+        var diagnosis = RestoreReportService.failureDiagnosis("FAILED", "VERIFYING", "FAILED", checks);
+        assertEquals("BUSINESS_INTEGRITY_FAILED", diagnosis.category());
+    }
+
     @Test
     void failureDiagnosisRecognizesNamedBusinessRelationshipChecks() throws Exception {
         var checks = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
