@@ -167,25 +167,21 @@ public class ModelReleaseDdlManifestService {
                 || !ACTIONS.contains(relation.onDelete()) || !ACTIONS.contains(relation.onUpdate())) {
             return "发布快照包含无效的外键关系定义";
         }
-        var source = field(sourceFields, relation.sourceFieldCode());
-        var target = field(targetFields, relation.targetFieldCode());
+        RelationField source = field(sourceFields, relation.sourceFieldCode());
+        RelationField target = field(targetFields, relation.targetFieldCode());
         if (source == null || target == null) return "外键关系引用了发布快照中不存在的字段：" + relation.relationCode();
-        if (!"id".equals(relation.targetFieldCode()) && !target.uniqueValue()) {
-            return "外键目标字段不再具备单列唯一性：" + relation.relationCode();
-        }
-        if (!source.fieldType().equals(target.fieldType())
-                || !java.util.Objects.equals(source.lengthLimit(), target.lengthLimit())) {
+        if (!target.unique()) return "外键目标字段不再具备单列唯一性：" + relation.relationCode();
+        if (!source.type().equals(target.type()) || !java.util.Objects.equals(source.length(), target.length())) {
             return "外键源/目标字段类型或长度不兼容：" + relation.relationCode();
         }
         return null;
     }
 
-    private static DataModelDraftService.FieldDefinition field(
-            List<DataModelDraftService.FieldDefinition> fields, String code) {
-        if ("id".equals(code)) {
-            return new DataModelDraftService.FieldDefinition("id", "ID", "INTEGER", true, true, null, 0);
-        }
-        return fields.stream().filter(item -> item.fieldCode().equals(code)).findFirst().orElse(null);
+    private static RelationField field(List<DataModelDraftService.FieldDefinition> fields, String code) {
+        if ("id".equals(code)) return new RelationField("BIGINT", null, true);
+        return fields.stream().filter(item -> item.fieldCode().equals(code))
+                .map(item -> new RelationField(item.fieldType(), item.lengthLimit(), item.uniqueValue()))
+                .findFirst().orElse(null);
     }
 
     static List<String> renderRelationStatements(String sourceModelCode,
@@ -225,6 +221,7 @@ public class ModelReleaseDdlManifestService {
         }
     }
 
+    private record RelationField(String type, Integer length, boolean unique) { }
     private record Release(int releaseNumber, int sourceModelVersion, String tableName,
                            String sqlSha256, String snapshot) { }
 
