@@ -1075,7 +1075,7 @@ jobs:
                   JOIN pg_index i ON i.indrelid = c.oid
                    WHERE n.nspname = current_schema() AND c.relname = 'target_probe'
                      AND a.attname = 'composite_code' AND a.attnum > 0 AND NOT a.attisdropped
-                     AND i.indisunique AND i.indisvalid AND i.indpred IS NULL
+                     AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive AND i.indpred IS NULL
                      AND i.indexprs IS NULL AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
               ) INTO single_unique;
               IF single_unique THEN RAISE EXCEPTION 'Composite unique index must not satisfy a single-column FK target'; END IF;
@@ -1087,7 +1087,7 @@ jobs:
                   JOIN pg_index i ON i.indrelid = c.oid
                    WHERE n.nspname = current_schema() AND c.relname = 'target_probe'
                      AND a.attname = 'partial_code' AND a.attnum > 0 AND NOT a.attisdropped
-                     AND i.indisunique AND i.indisvalid AND i.indpred IS NULL
+                     AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive AND i.indpred IS NULL
                      AND i.indexprs IS NULL AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
               ) INTO single_unique;
               IF single_unique THEN RAISE EXCEPTION 'Partial unique index must not satisfy a foreign key target'; END IF;
@@ -1099,7 +1099,7 @@ jobs:
                   JOIN pg_index i ON i.indrelid = c.oid
                    WHERE n.nspname = current_schema() AND c.relname = 'target_probe'
                      AND a.attname = 'expression_code' AND a.attnum > 0 AND NOT a.attisdropped
-                     AND i.indisunique AND i.indisvalid AND i.indpred IS NULL
+                     AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive AND i.indpred IS NULL
                      AND i.indexprs IS NULL AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
               ) INTO single_unique;
               IF single_unique THEN RAISE EXCEPTION 'Expression unique index must not satisfy a foreign key target'; END IF;
@@ -1111,7 +1111,7 @@ jobs:
                   JOIN pg_index i ON i.indrelid = c.oid
                    WHERE n.nspname = current_schema() AND c.relname = 'target_probe'
                      AND a.attname = 'plain_code' AND a.attnum > 0 AND NOT a.attisdropped
-                     AND i.indisunique AND i.indisvalid AND i.indpred IS NULL
+                     AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive AND i.indpred IS NULL
                      AND i.indexprs IS NULL AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
               ) INTO single_unique;
               IF single_unique THEN RAISE EXCEPTION 'Non-unique index must not satisfy a foreign key target'; END IF;
