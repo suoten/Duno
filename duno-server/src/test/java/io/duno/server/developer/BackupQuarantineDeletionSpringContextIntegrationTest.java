@@ -367,9 +367,9 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             long executionId = (java.util.UUID.randomUUID().getMostSignificantBits() & 0x3fffffffffffffffL) + 1;
             long quarantineId = executionId + 1;
             long requestId = executionId + 2;
-            long artifactId = executionId + 3;
+            long legacyArtifactId = executionId + 3;
             jdbc.update("INSERT INTO pg_temp.duno_backup_artifact(id, created_by) VALUES (?, ?)",
-                    artifactId, requester);
+                    legacyArtifactId, requester);
             jdbc.update("INSERT INTO pg_temp.duno_backup_quarantine VALUES (?, ?)",
                     quarantineId, ".duno-quarantine/legacy-" + suffix);
             jdbc.update("""
@@ -382,7 +382,7 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     (id, deletion_request_id, quarantine_id, executed_by, recovery_assessment,
                      error_code, status, verified_sha256, verified_size_bytes, backup_artifact_id)
                 VALUES (?, ?, ?, ?, NULL, 'FILESYSTEM_DELETE_FAILED', 'FAILED', ?, 128, ?)
-                """, executionId, requestId, quarantineId, executor, "a".repeat(64), artifactId);
+                """, executionId, requestId, quarantineId, executor, "a".repeat(64), legacyArtifactId);
 
             var previousAuthentication = SecurityContextHolder.getContext().getAuthentication();
             SecurityContextHolder.getContext().setAuthentication(
