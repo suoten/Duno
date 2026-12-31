@@ -113,6 +113,13 @@ public class ModelReleaseDdlManifestService {
                     SELECT to_regclass(format('%I.%I', current_schema(), ?)) IS NOT NULL
                     """, Boolean.class, release.tableName()));
             if (sourceTablePresent) blockers.add("目标物理表或同名数据库对象已存在，首次安装必须 fail closed");
+            for (DataModelDraftService.IndexDefinition index : indexes) {
+                String indexName = DataModelDraftService.physicalIndexName(modelCode, index.indexCode());
+                boolean indexNamePresent = Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT to_regclass(format('%I.%I', current_schema(), ?)) IS NOT NULL
+                        """, Boolean.class, indexName));
+                if (indexNamePresent) blockers.add("目标索引名称已被当前 schema 中的其他对象占用：" + indexName);
+            }
             Map<Long, List<DataModelDraftService.FieldDefinition>> targetFields = new LinkedHashMap<>();
             for (Map.Entry<Long, String> target : targetModelCodes.entrySet()) {
                 long targetId = target.getKey();
@@ -143,7 +150,18 @@ public class ModelReleaseDdlManifestService {
                 List<DataModelDraftService.FieldDefinition> target = relation.targetModelId() == modelId
                         ? fields : targetFields.get(relation.targetModelId());
                 String problem = validateRelation(fields, relation, target);
-                if (problem != null) blockers.add(problem);
+                if (problem != null) {
+                    blockers.add(problem);
+                } else if (relation.targetModelId() != modelId) {
+                    DataModelDraftService.FieldDefinition targetField = "id".equals(relation.targetFieldCode())
+                            ? null : target.stream().filter(field -> field.fieldCode()
+                                    .equals(relation.targetFieldCode())).findFirst().orElse(null);
+                    String expectedType = expectedPostgresType(relation.targetFieldCode(), targetField);
+                    String physicalProblem = inspectPhysicalTargetField(
+                            DataModelDraftService.physicalTableName(targetModelCodes.get(relation.targetModelId())),
+                            relation.targetFieldCode(), expectedType);
+                    if (physicalProblem != null) blockers.add(physicalProblem + "：" + relation.relationCode());
+                }
             }
             blockers.add("当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单");
             return new ReleaseDdlPlan(modelId, release.releaseNumber(), release.tableName(),
@@ -152,6 +170,48 @@ public class ModelReleaseDdlManifestService {
         } catch (java.io.IOException invalidSnapshot) {
             throw new IllegalStateException("发布快照中的 DDL 元数据无法读取", invalidSnapshot);
         }
+    }
+
+    static String expectedPostgresType(String fieldCode,
+                                        DataModelDraftService.FieldDefinition field) {
+        if ("id".equals(fieldCode)) return "BIGINT";
+        if (field == null) throw new IllegalArgumentException("外键目标字段不存在");
+        return switch (field.fieldType()) {
+            case "STRING" -> "VARCHAR(" + (field.lengthLimit() == null ? 255 : field.lengthLimit()) + ")";
+            case "TEXT" -> "TEXT";
+            case "INTEGER" -> "INTEGER";
+            case "DECIMAL" -> "NUMERIC(18,4)";
+            case "BOOLEAN" -> "BOOLEAN";
+            case "DATE" -> "DATE";
+            case "DATETIME" -> "TIMESTAMP WITH TIME ZONE";
+            default -> throw new IllegalArgumentException("不支持的外键目标字段类型");
+        };
+    }
+
+    private String inspectPhysicalTargetField(String tableName, String fieldCode, String expectedType) {
+        PhysicalTargetField actual = jdbc.query("""
+                SELECT format_type(a.atttypid, a.atttypmod) AS physical_type,
+                       EXISTS (
+                           SELECT 1
+                             FROM pg_index i
+                            WHERE i.indrelid = c.oid
+                              AND i.indisunique AND i.indisvalid
+                              AND i.indpred IS NULL AND i.indexprs IS NULL
+                              AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
+                       ) AS single_column_unique
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                  JOIN pg_attribute a ON a.attrelid = c.oid
+                 WHERE n.nspname = current_schema()
+                   AND c.relname = ? AND c.relkind IN ('r', 'p')
+                   AND a.attname = ? AND a.attnum > 0 AND NOT a.attisdropped
+                """, rs -> rs.next() ? new PhysicalTargetField(
+                        rs.getString("physical_type"), rs.getBoolean("single_column_unique")) : null,
+                tableName, fieldCode);
+        if (actual == null) return "外键目标物理字段不存在";
+        if (!expectedType.equals(actual.type())) return "外键目标物理字段类型与发布快照不一致";
+        if (!actual.singleColumnUnique()) return "外键目标物理字段缺少有效的单列唯一索引";
+        return null;
     }
 
     static boolean snapshotIdentityMatches(String modelCode, String snapshotTableName,
@@ -291,6 +351,7 @@ public class ModelReleaseDdlManifestService {
     }
 
     private record ModelState(String modelCode, String status, int version, int publishedVersion) { }
+    private record PhysicalTargetField(String type, boolean singleColumnUnique) { }
     private record RelationField(String type, Integer length, boolean unique, boolean required) { }
     private record Release(int releaseNumber, int sourceModelVersion, String tableName,
                            String sqlSha256, String snapshot) { }
