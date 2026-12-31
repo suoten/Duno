@@ -1005,7 +1005,9 @@ class DataModelDraftServiceTest {
                 new DataModelDraftService.FieldDefinition(
                         "is_active", "Active", "BOOLEAN", false, false, null, 1),
                 new DataModelDraftService.FieldDefinition(
-                        "registered_on", "Registered on", "DATE", false, false, null, 2));
+                        "registered_on", "Registered on", "DATE", false, false, null, 2),
+                new DataModelDraftService.FieldDefinition(
+                        "tax_identifier", "Tax identifier", "STRING", false, false, 80, 3, true));
         var contract = DataModelDraftService.buildCrudContract(
                 model, 2, "duno_biz_customer_profile_a1b2c3d4",
                 "a".repeat(64), fields, List.of());
@@ -1024,6 +1026,9 @@ class DataModelDraftServiceTest {
         assertTrue(first.files().get(1).content().contains("is_active?: boolean"));
         assertTrue(first.files().get(2).content().contains("props.api.list"));
         assertTrue(first.files().get(2).content().contains("row.display_name"));
+        assertFalse(first.files().get(2).content().contains("row.tax_identifier"));
+        assertTrue(first.files().get(1).content().contains("tax_identifier?: string"));
+        assertTrue(first.files().get(1).content().contains("redactedFields: string[]"));
         first.files().forEach(source ->
                 assertEquals(sha256ForTest(source.content()), source.sha256()));
         assertTrue(first.notes().stream().anyMatch(note -> note.contains("不会写入仓库")));
