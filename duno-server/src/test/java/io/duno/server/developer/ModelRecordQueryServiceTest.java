@@ -214,6 +214,42 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void sensitiveFieldsAreExcludedUntilExplicitReadGrantIsPresent() {
+        var ordinary = new DataModelDraftService.FieldDefinition(
+                "display_name", "Display name", "STRING", false, false, 120, 0);
+        var sensitive = new DataModelDraftService.FieldDefinition(
+                "tax_identifier", "Tax identifier", "STRING", false, false, 80, 1, true);
+
+        var denied = ModelRecordQueryService.filterReadableFields(List.of(ordinary, sensitive), Set.of());
+        assertEquals(List.of(ordinary), denied.fields());
+        assertEquals(List.of("tax_identifier"), denied.redactedFields());
+
+        var granted = ModelRecordQueryService.filterReadableFields(
+                List.of(ordinary, sensitive), Set.of("tax_identifier"));
+        assertEquals(List.of(ordinary, sensitive), granted.fields());
+        assertTrue(granted.redactedFields().isEmpty());
+    }
+
+    @Test
+    void sensitiveWritePermissionIsRequiredOnlyForSubmittedSensitiveFields() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition(
+                        "display_name", "Display name", "STRING", false, false, 120, 0),
+                new DataModelDraftService.FieldDefinition(
+                        "tax_identifier", "Tax identifier", "STRING", false, false, 80, 1, true),
+                new DataModelDraftService.FieldDefinition(
+                        "bank_account", "Bank account", "STRING", false, false, 80, 2, true));
+
+        var permissions = ModelRecordQueryService.sensitiveWritePermissionCodes(
+                "customer_profile", fields, Map.of("display_name", "Ada", "tax_identifier", "T-1"));
+
+        assertEquals(List.of(PermissionCodes.DataModel.fieldWritePermissionCode(
+                "customer_profile", "tax_identifier")), permissions);
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.sensitiveWritePermissionCodes("customer_profile", fields, null));
+    }
+
+    @Test
     void createValueValidationRequiresRequiredFieldsAndRejectsSystemColumns() {
         var fields = List.of(
                 new DataModelDraftService.FieldDefinition("display_name", "Display name", "STRING", true, false, 40, 0),
