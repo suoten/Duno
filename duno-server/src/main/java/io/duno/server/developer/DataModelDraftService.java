@@ -425,6 +425,169 @@ public class DataModelDraftService {
     }
 
     /**
+     * Exports an OpenAPI 3.1 document from the integrity-verified immutable release contract.
+     */
+    @Transactional(readOnly = true)
+    public OpenApiPreview openApiPreview(long modelId, int releaseNumber) {
+        return buildOpenApiPreview(crudContract(modelId, releaseNumber));
+    }
+
+    static OpenApiPreview buildOpenApiPreview(CrudContract contract) {
+        if (contract == null || contract.modelCode() == null
+                || !contract.modelCode().matches("[a-z][a-z0-9_]{1,62}")
+                || contract.operations() == null || contract.fields() == null) {
+            throw new IllegalArgumentException("OpenAPI 导出输入无效");
+        }
+        var root = JSON.createObjectNode();
+        root.put("openapi", "3.1.0");
+        var info = root.putObject("info");
+        info.put("title", contract.modelName() + " API");
+        info.put("version", "release-" + contract.releaseNumber());
+        info.put("description", "Generated from integrity-verified Duno model release "
+                + contract.releaseNumber() + ". Contract preview only; no runtime API is implied.");
+        var paths = root.putObject("paths");
+        for (CrudOperationContract operation : contract.operations()) {
+            var path = paths.has(operation.path()) ? paths.get(operation.path()).deepCopy()
+                    : JSON.createObjectNode();
+            var method = path.putObject(operation.method().toLowerCase(Locale.ROOT));
+            method.put("operationId", contract.modelCode() + operation.operation());
+            method.put("summary", operation.behavior());
+            method.put("x-duno-required-permission", operation.requiredPermission());
+            method.put("x-duno-row-data-scope", true);
+            method.put("x-duno-release", contract.releaseNumber());
+            if (operation.operation().equals("LIST")) {
+                var parameters = method.putArray("parameters");
+                addQueryParameter(parameters, "page", "zero-based page index", 0, 0, 0);
+                addQueryParameter(parameters, "size", "page size (maximum 200)", 20, 1, 200);
+                addJsonResponse(method, "200", "Page of records", "RecordPage");
+            } else {
+                var parameters = method.putArray("parameters");
+                var id = parameters.addObject();
+                id.put("name", "id").put("in", "path").put("required", true);
+                id.putObject("schema").put("type", "integer").put("format", "int64");
+                if (operation.operation().equals("READ")) {
+                    addJsonResponse(method, "200", "Record", "Record");
+                } else if (operation.operation().equals("CREATE")) {
+                    addRequestBody(method, "CreateRecord");
+                    addJsonResponse(method, "201", "Created record", "Record");
+                } else if (operation.operation().equals("UPDATE")) {
+                    addRequestBody(method, "UpdateRecord");
+                    addJsonResponse(method, "200", "Updated record", "Record");
+                }
+            }
+            addErrorResponses(method);
+            paths.set(operation.path(), path);
+        }
+        var schemas = root.putObject("components").putObject("schemas");
+        var record = schemas.putObject("Record");
+        record.put("type", "object");
+        var properties = record.putObject("properties");
+        properties.putObject("id").put("type", "integer").put("format", "int64");
+        properties.putObject("version").put("type", "integer").put("minimum", 0);
+        for (CrudFieldContract field : contract.fields()) {
+            var property = properties.putObject(field.fieldCode());
+            property.put("type", field.jsonType());
+            if (field.maxLength() != null && field.jsonType().equals("string")) {
+                property.put("maxLength", field.maxLength());
+            }
+            if (field.format() != null) property.put("format", field.format());
+            property.put("x-duno-unique", field.unique());
+            property.put("x-duno-source-type", field.sourceType());
+        }
+        record.putArray("required").add("id").add("version");
+        var create = schemas.putObject("CreateRecord");
+        create.put("type", "object");
+        var createProps = create.putObject("properties");
+        var required = create.putArray("required");
+        for (CrudFieldContract field : contract.fields()) {
+            var property = createProps.putObject(field.fieldCode());
+            property.put("type", field.jsonType());
+            if (field.maxLength() != null && field.jsonType().equals("string")) {
+                property.put("maxLength", field.maxLength());
+            }
+            if (field.format() != null) property.put("format", field.format());
+            property.put("x-duno-unique", field.unique());
+            if (field.requiredOnCreate()) required.add(field.fieldCode());
+        }
+        create.put("additionalProperties", false);
+        var update = schemas.putObject("UpdateRecord");
+        update.put("type", "object");
+        var updateProps = update.putObject("properties");
+        for (CrudFieldContract field : contract.fields()) {
+            var property = updateProps.putObject(field.fieldCode());
+            property.put("type", field.jsonType());
+            if (field.maxLength() != null && field.jsonType().equals("string")) {
+                property.put("maxLength", field.maxLength());
+            }
+            if (field.format() != null) property.put("format", field.format());
+            property.put("x-duno-unique", field.unique());
+        }
+        update.put("minProperties", 1).put("additionalProperties", false);
+        var page = schemas.putObject("RecordPage");
+        page.put("type", "object");
+        var pageProps = page.putObject("properties");
+        pageProps.putObject("items").put("type", "array")
+                .putObject("items").put("$ref", "#/components/schemas/Record");
+        pageProps.putObject("page").put("type", "integer").put("minimum", 0);
+        pageProps.putObject("size").put("type", "integer").put("minimum", 1).put("maximum", 200);
+        pageProps.putObject("total").put("type", "integer").put("minimum", 0);
+        page.putArray("required").add("items").add("page").add("size").add("total");
+        root.putObject("x-duno-release").put("modelId", contract.modelId())
+                .put("modelCode", contract.modelCode()).put("releaseNumber", contract.releaseNumber())
+                .put("releaseSha256", contract.releaseSha256());
+        try {
+            String document = JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root);
+            return new OpenApiPreview(contract.modelId(), contract.modelCode(), contract.releaseNumber(),
+                    contract.releaseSha256(), sha256(document), document,
+                    List.of("OpenAPI 3.1.0 文档由不可变发布快照生成；不代表运行时 API 已注册。",
+                            "扩展字段 x-duno-required-permission 与 x-duno-row-data-scope 描述预期授权要求；实际服务端仍须实现并验证。",
+                            "关联关系保留在 CRUD 契约中；此版本尚未生成关联对象展开/嵌套写入 schema。",
+                            "DELETE 未生成；未定义软删除和保留策略。"));
+        } catch (java.io.IOException impossible) {
+            throw new IllegalStateException("OpenAPI 文档序列化失败", impossible);
+        }
+    }
+
+    private static void addQueryParameter(com.fasterxml.jackson.databind.node.ArrayNode parameters,
+                                          String name, String description, int defaultValue,
+                                          int minimum, int maximum) {
+        var parameter = parameters.addObject();
+        parameter.put("name", name).put("in", "query").put("description", description);
+        parameter.put("required", false);
+        var schema = parameter.putObject("schema");
+        schema.put("type", "integer").put("default", defaultValue).put("minimum", minimum);
+        if (maximum > 0) schema.put("maximum", maximum);
+    }
+
+    private static void addRequestBody(com.fasterxml.jackson.databind.node.ObjectNode operation,
+                                       String schemaName) {
+        var body = operation.putObject("requestBody");
+        body.put("required", true);
+        body.putObject("content").putObject("application/json")
+                .putObject("schema").put("$ref", "#/components/schemas/" + schemaName);
+    }
+
+    private static void addJsonResponse(com.fasterxml.jackson.databind.node.ObjectNode operation,
+                                        String status, String description, String schemaName) {
+        operation.putObject("responses").putObject(status).put("description", description)
+                .putObject("content").putObject("application/json")
+                .putObject("schema").put("$ref", "#/components/schemas/" + schemaName);
+    }
+
+    private static void addErrorResponses(com.fasterxml.jackson.databind.node.ObjectNode operation) {
+        var responses = operation.with("responses");
+        for (String status : List.of("400", "401", "403", "404", "409")) {
+            responses.putObject(status).put("description", switch (status) {
+                case "400" -> "Invalid request";
+                case "401" -> "Authentication required";
+                case "403" -> "Permission or data-scope denied";
+                case "404" -> "Record not found or outside current data scope";
+                default -> "Version conflict";
+            });
+        }
+    }
+
+    /**
      * Generates deterministic source scaffolds from an integrity-verified immutable release.
      * Generated files are previews only; they are not written into the application classpath.
      */
@@ -2259,6 +2422,9 @@ public class DataModelDraftService {
                                   Integer precision, Integer scale, boolean unique,
                                   boolean primaryKey) { }
     private record ReleaseSnapshot(String tableName, String sqlSha256, String snapshot) { }
+    public record OpenApiPreview(long modelId, String modelCode, int releaseNumber,
+                                 String releaseSha256, String documentSha256, String document,
+                                 List<String> notes) { }
     public record GeneratedSourceFile(String fileName, String language, String sha256, String content) { }
     public record CrudSourcePreview(long modelId, String modelCode, int releaseNumber,
                                     String releaseSha256, List<GeneratedSourceFile> files,
