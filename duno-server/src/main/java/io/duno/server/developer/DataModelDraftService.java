@@ -88,14 +88,14 @@ public class DataModelDraftService {
         if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
         ModelSummary model = findSummary(modelId);
         List<FieldDefinition> fields = jdbc.query("""
-                SELECT field_code, field_name, field_type, required, unique_value, length_limit, sort_order
+                SELECT field_code, field_name, field_type, required, unique_value, length_limit, sort_order, sensitive
                   FROM duno_data_model_field
                  WHERE model_id = ?
                  ORDER BY sort_order, id
                 """, (rs, rowNum) -> new FieldDefinition(
                 rs.getString("field_code"), rs.getString("field_name"), rs.getString("field_type"),
                 rs.getBoolean("required"), rs.getBoolean("unique_value"),
-                (Integer) rs.getObject("length_limit"), rs.getInt("sort_order")), modelId);
+                (Integer) rs.getObject("length_limit"), rs.getInt("sort_order"), rs.getBoolean("sensitive")), modelId);
         List<IndexDefinition> indexes = jdbc.query("""
                 SELECT index_code, field_codes::text AS field_codes, unique_value, sort_order
                   FROM duno_data_model_index
@@ -744,7 +744,12 @@ public class DataModelDraftService {
             return new CrudFieldContract(field.fieldCode(), field.fieldName(), field.fieldType(),
                     type, field.required(), field.lengthLimit(), field.uniqueValue(),
                     field.fieldType().equals("DATE") ? "date" :
-                            field.fieldType().equals("DATETIME") ? "date-time" : null);
+                            field.fieldType().equals("DATETIME") ? "date-time" : null,
+                    field.sensitive(),
+                    field.sensitive() ? PermissionCodes.DataModel.fieldReadPermissionCode(
+                            model.modelCode(), field.fieldCode()) : null,
+                    field.sensitive() ? PermissionCodes.DataModel.fieldWritePermissionCode(
+                            model.modelCode(), field.fieldCode()) : null);
         }).toList();
         List<CrudRelationContract> relationContracts = relations.stream().map(relation ->
                 new CrudRelationContract(relation.relationCode(), relation.targetModelId(),
@@ -1011,6 +1016,7 @@ public class DataModelDraftService {
                 && java.util.Objects.equals(left.lengthLimit(), right.lengthLimit())
                 && left.required() == right.required()
                 && left.uniqueValue() == right.uniqueValue()
+                && left.sensitive() == right.sensitive()
                 && left.fieldName().equals(right.fieldName());
     }
 
@@ -1798,7 +1804,7 @@ public class DataModelDraftService {
                             'fieldCode', field_code, 'fieldName', field_name,
                             'fieldType', field_type, 'required', required,
                             'uniqueValue', unique_value, 'lengthLimit', length_limit,
-                            'sortOrder', sort_order
+                            'sortOrder', sort_order, 'sensitive', sensitive
                         ) ORDER BY sort_order, id)
                         FROM duno_data_model_field WHERE model_id = ?
                     ), '[]'::jsonb),
@@ -2180,11 +2186,11 @@ public class DataModelDraftService {
             FieldDefinition field = fields.get(index);
             jdbc.update("""
                     INSERT INTO duno_data_model_field
-                        (model_id, field_code, field_name, field_type, required, unique_value, length_limit, sort_order)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        (model_id, field_code, field_name, field_type, required, unique_value, length_limit, sort_order, sensitive)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, modelId, field.fieldCode(), field.fieldName(), field.fieldType(),
                     field.required(), field.uniqueValue(), field.lengthLimit(),
-                    field.sortOrder() < 0 ? index : field.sortOrder());
+                    field.sortOrder() < 0 ? index : field.sortOrder(), field.sensitive());
         }
     }
 
@@ -2453,7 +2459,8 @@ public class DataModelDraftService {
                                         String behavior, String requiredPermission) { }
     public record CrudFieldContract(String fieldCode, String fieldName, String sourceType,
                                     String jsonType, boolean requiredOnCreate, Integer maxLength,
-                                    boolean unique, String format) { }
+                                    boolean unique, String format, boolean sensitive,
+                                    String readPermission, String writePermission) { }
     public record CrudRelationContract(String relationCode, long targetModelId,
                                        String sourceFieldCode, String targetFieldCode,
                                        String onDelete, String onUpdate) { }
@@ -2532,5 +2539,11 @@ public class DataModelDraftService {
                                      boolean draftCurrent, boolean reviewReady,
                                      boolean executionEnabled, List<String> blockers) { }
     public record FieldDefinition(String fieldCode, String fieldName, String fieldType,
-                                  boolean required, boolean uniqueValue, Integer lengthLimit, int sortOrder) { }
+                                  boolean required, boolean uniqueValue, Integer lengthLimit,
+                                  int sortOrder, boolean sensitive) {
+        public FieldDefinition(String fieldCode, String fieldName, String fieldType,
+                               boolean required, boolean uniqueValue, Integer lengthLimit, int sortOrder) {
+            this(fieldCode, fieldName, fieldType, required, uniqueValue, lengthLimit, sortOrder, false);
+        }
+    }
 }
