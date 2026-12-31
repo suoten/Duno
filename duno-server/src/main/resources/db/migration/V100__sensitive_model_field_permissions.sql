@@ -26,10 +26,12 @@ BEGIN
     INSERT INTO duno_permission
         (permission_code, permission_name, resource_code, action_code, description)
     VALUES
-        ('data.' || parent_model_code || '.field.' || NEW.field_code || '.read',
+        ('data.' || parent_model_code || '.field.' || left(NEW.field_code, 24) || '_'
+             || left(md5(parent_model_code || ':' || NEW.field_code), 12) || '.read',
          '读取敏感字段', field_resource, 'read',
          '模型敏感字段读取权限：' || parent_model_code || '.' || NEW.field_code),
-        ('data.' || parent_model_code || '.field.' || NEW.field_code || '.write',
+        ('data.' || parent_model_code || '.field.' || left(NEW.field_code, 24) || '_'
+             || left(md5(parent_model_code || ':' || NEW.field_code), 12) || '.write',
          '写入敏感字段', field_resource, 'write',
          '模型敏感字段写入权限：' || parent_model_code || '.' || NEW.field_code)
     ON CONFLICT (permission_code) DO NOTHING;
@@ -37,8 +39,10 @@ BEGIN
     IF EXISTS (
         SELECT 1
           FROM (VALUES
-              ('data.' || parent_model_code || '.field.' || NEW.field_code || '.read', 'read'),
-              ('data.' || parent_model_code || '.field.' || NEW.field_code || '.write', 'write')
+              ('data.' || parent_model_code || '.field.' || left(NEW.field_code, 24) || '_'
+                  || left(md5(parent_model_code || ':' || NEW.field_code), 12) || '.read', 'read'),
+              ('data.' || parent_model_code || '.field.' || left(NEW.field_code, 24) || '_'
+                  || left(md5(parent_model_code || ':' || NEW.field_code), 12) || '.write', 'write')
           ) AS expected(permission_code, action_code)
           JOIN duno_permission p USING (permission_code)
          WHERE p.resource_code <> field_resource
@@ -55,7 +59,8 @@ $$ LANGUAGE plpgsql;
 -- Register permissions for existing fields. No role receives a grant implicitly.
 INSERT INTO duno_permission
     (permission_code, permission_name, resource_code, action_code, description)
-SELECT 'data.' || m.model_code || '.field.' || f.field_code || '.' || actions.action_code,
+SELECT 'data.' || m.model_code || '.field.' || left(f.field_code, 24) || '_'
+           || left(md5(m.model_code || ':' || f.field_code), 12) || '.' || actions.action_code,
        actions.permission_name,
        'duno_f_' || left(f.field_code, 16) || '_'
            || left(md5(m.model_code || ':' || f.field_code), 16),
@@ -76,8 +81,10 @@ BEGIN
           FROM duno_data_model_field f
           JOIN duno_data_model m ON m.id = f.model_id
           CROSS JOIN LATERAL (VALUES
-              ('read', 'data.' || m.model_code || '.field.' || f.field_code || '.read'),
-              ('write', 'data.' || m.model_code || '.field.' || f.field_code || '.write')
+              ('read', 'data.' || m.model_code || '.field.' || left(f.field_code, 24) || '_'
+                   || left(md5(m.model_code || ':' || f.field_code), 12) || '.read'),
+              ('write', 'data.' || m.model_code || '.field.' || left(f.field_code, 24) || '_'
+                   || left(md5(m.model_code || ':' || f.field_code), 12) || '.write')
           ) AS expected(action_code, permission_code)
           JOIN duno_permission p USING (permission_code)
          WHERE p.resource_code <> 'duno_f_' || left(f.field_code, 16) || '_'
