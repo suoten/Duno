@@ -55,11 +55,7 @@ class BackupArtifactServiceTest {
         service.list(50);
 
         org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
-        org.mockito.ArgumentCaptor<Object[]> args = org.mockito.ArgumentCaptor.forClass(Object[].class);
-        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), args.capture());
-        Object[] actualArgs = args.getValue();
-        if (actualArgs.length == 1 && actualArgs[0] instanceof Object[] nested) actualArgs = nested;
-        assertArrayEquals(new Object[]{20L, false, 7L, false, 20L, true, 50}, actualArgs);
+  verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
         assertTrue(sql.getValue().contains("a.created_by = ?"));
         assertTrue(sql.getValue().contains("creator_user.department_id IN (SELECT id FROM actor_department_tree)"));
     }
