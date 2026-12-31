@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,16 +32,18 @@ public class BackupQuarantineService {
     private static final String QUARANTINE_DIRECTORY = ".duno-quarantine";
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final String storageRoot;
     private final TransactionTemplate transactions;
     private final java.time.Duration integrityMaxAge;
 
     public BackupQuarantineService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
-            @Value("${duno.backup.local-storage-root:}") String storageRoot,
+            UserDataScopeService dataScopes, @Value("${duno.backup.local-storage-root:}") String storageRoot,
             @Value("${duno.backup.quarantine-integrity-max-age:PT24H}") java.time.Duration integrityMaxAge,
             PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.storageRoot = storageRoot;
         this.integrityMaxAge = integrityMaxAge;
         this.transactions = new TransactionTemplate(transactionManager);
@@ -83,13 +86,29 @@ public class BackupQuarantineService {
     public List<QuarantineRecord> list(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         return jdbc.query("""
-            SELECT id, backup_artifact_id, retention_reservation_id, evaluation_id, original_storage_reference,
-                   quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
-                   completed_at, restored_by, restored_at, last_error,
-                   integrity_status, last_integrity_check_at, integrity_error
-              FROM duno_backup_quarantine ORDER BY id DESC LIMIT ?
-            """, RECORD_MAPPER, limit);
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = ?
+                UNION
+                SELECT child.id FROM duno_department child
+                  JOIN actor_department_tree parent ON child.parent_id = parent.id
+                 WHERE child.status = 'ACTIVE'
+            )
+            SELECT q.id, q.backup_artifact_id, q.retention_reservation_id, q.evaluation_id,
+                   q.original_storage_reference, q.quarantine_relative_path, q.sha256, q.size_bytes,
+                   q.status, q.initiated_by, q.initiated_at, q.completed_at, q.restored_by,
+                   q.restored_at, q.last_error, q.integrity_status, q.last_integrity_check_at,
+                   q.integrity_error
+              FROM duno_backup_quarantine q
+              JOIN duno_backup_artifact a ON a.id = q.backup_artifact_id
+              JOIN duno_user owner ON owner.id = a.created_by
+             WHERE (? = TRUE OR owner.id = ?
+                    OR (? = TRUE AND owner.department_id = ?)
+                    OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
+             ORDER BY q.id DESC LIMIT ?
+            """, RECORD_MAPPER, scope.departmentId(), scope.all(), scope.actorId(),
+                scope.department(), scope.departmentId(), scope.departmentTree(), limit);
     }
 
 
@@ -167,6 +186,7 @@ public class BackupQuarantineService {
     }
 
     private QuarantineRecord prepareQuarantine(long artifactId, long evaluationId, long actor) {
+        requireArtifactWithinCurrentScope(artifactId);
         QuarantineRecord existing = jdbc.query("""
             SELECT id, backup_artifact_id, retention_reservation_id, evaluation_id, original_storage_reference,
                    quarantine_relative_path, sha256, size_bytes, status, initiated_by, initiated_at,
@@ -276,6 +296,7 @@ public class BackupQuarantineService {
 
     private QuarantineRecord prepareRestore(long id) {
         QuarantineRecord current = findRecordForUpdate(id);
+        requireArtifactWithinCurrentScope(current.artifactId());
         if ("RESTORED".equals(current.status())) return current;
         if (!"QUARANTINED".equals(current.status()) && !"RESTORING".equals(current.status())) {
             throw new IllegalStateException("只有已完成隔离的备份文件可以恢复");
@@ -373,6 +394,18 @@ public class BackupQuarantineService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("隔离记录不存在");
         }
+    }
+
+    private void requireArtifactWithinCurrentScope(long artifactId) {
+        Long creatorId;
+        try {
+            creatorId = jdbc.queryForObject(
+                    "SELECT created_by FROM duno_backup_artifact WHERE id = ?", Long.class, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("备份记录不存在");
+        }
+        if (creatorId == null) throw new IdentityAccessDeniedException("备份记录缺少有效创建者，已拒绝访问");
+        dataScopes.requireUserWithinCurrentScope(creatorId);
     }
 
     private Path storageRootPath() throws IOException {
