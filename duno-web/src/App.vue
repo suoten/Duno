@@ -1038,6 +1038,14 @@ type ModelMigrationPlan = {
   safeSqlSuggestions: string[]; manualReviewRequired: boolean; notes: string[]
 }
 type ModelRelease = { releaseNumber: number; sourceModelVersion: number; tableName: string; sqlSha256: string; snapshot: string; releasedAt: string; integrityVerified: boolean }
+type ModelReleaseDdlPlan = {
+  modelId: number; releaseNumber: number; tableName: string; sqlSha256: string
+  databaseName: string; targetSchema: string | null; schemaCreatePrivilege: boolean
+  releaseIntegrityVerified: boolean; canonicalSqlVerified: boolean; releaseCurrent: boolean
+  sourceTablePresent: boolean; statements: string[]
+  dependencies: { targetModelId: number; targetTable: string; targetReleaseNumber: number | null; releaseIntegrityVerified: boolean; physicalTablePresent: boolean; providedByThisPlan: boolean }[]
+  blockers: string[]; executionAvailable: boolean
+}
 const dataModels = ref<DataModelSummary[]>([])
 const dataModelLoading = ref(false)
 const dataModelLoaded = ref(false)
@@ -1070,6 +1078,8 @@ const modelMigrationTaskInspecting = ref<number | null>(null)
 const modelMigrationRecording = ref(false)
 const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
+const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
+const modelReleaseDdlPlanLoading = ref<number | null>(null)
 const fieldTypeOptions = [
   { value: 'STRING', label: '短文本' }, { value: 'TEXT', label: '长文本' },
   { value: 'INTEGER', label: '整数' }, { value: 'DECIMAL', label: '小数' },
@@ -1095,6 +1105,8 @@ function resetModelDraft() {
   modelMigrationTasks.value = []
   modelPreview.value = null
   modelReleases.value = []
+  modelReleaseDdlPlan.value = null
+  modelReleaseDdlPlanLoading.value = null
   modelDraftId.value = null
   modelDraftCode.value = ''
   modelDraftName.value = ''
@@ -1123,6 +1135,8 @@ async function loadDataModels() {
   }
 }
 async function openDataModel(modelId: number) {
+  modelReleaseDdlPlan.value = null
+  modelReleaseDdlPlanLoading.value = null
   modelMigrationPlan.value = null
   modelPreview.value = null
   dataModelError.value = ''
@@ -1170,6 +1184,25 @@ async function loadModelReleases(modelId: number) {
   } catch (cause) {
     modelReleases.value = []
     dataModelError.value = cause instanceof Error ? cause.message : '模型发布历史暂时不可用。'
+  }
+}
+async function loadModelReleaseDdlPlan(releaseNumber: number) {
+  if (modelDraftId.value === null || modelReleaseDdlPlanLoading.value !== null) return
+  const modelId = modelDraftId.value
+  modelReleaseDdlPlanLoading.value = releaseNumber
+  modelReleaseDdlPlan.value = null
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/releases/' + releaseNumber + '/ddl-plan', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelReleaseDdlPlan>
+    if (!response.ok || !body.success) throw new Error(body.message || 'DDL 安装预检读取失败。')
+    if (modelDraftId.value === modelId) modelReleaseDdlPlan.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : 'DDL 安装预检暂时不可用。'
+  } finally {
+    modelReleaseDdlPlanLoading.value = null
   }
 }
 async function publishModelDraft() {
@@ -2508,9 +2541,57 @@ watch(securityTab, (tab) => {
                 <div v-for="release in modelReleases" :key="release.releaseNumber" class="model-release-row">
                   <div><strong>版本 v{{ release.releaseNumber }}</strong><small>源草稿 v{{ release.sourceModelVersion }} · {{ new Date(release.releasedAt).toLocaleString() }}</small></div>
                   <div class="model-release-integrity"><span :class="release.integrityVerified ? 'integrity-valid' : 'integrity-invalid'">{{ release.integrityVerified ? '摘要校验通过' : '完整性异常' }}</span><code :title="release.sqlSha256">{{ release.sqlSha256.slice(0, 16) }}…</code></div>
+                  <button class="text-button" type="button"
+                    :disabled="modelReleaseDdlPlanLoading !== null || !release.integrityVerified"
+                    @click="loadModelReleaseDdlPlan(release.releaseNumber)">
+                    {{ modelReleaseDdlPlanLoading === release.releaseNumber ? '检查中…' : 'DDL 安装预检' }}
+                  </button>
                 </div>
                 <p class="security-note">发布记录保存完整字段定义与 SQL 摘要，可用于后续迁移审查；发布不会直接创建物理业务表。</p>
               </div>
+            </section>
+          </div>
+          <div v-if="modelReleaseDdlPlan" class="model-preview-backdrop" role="presentation" @click.self="modelReleaseDdlPlan = null">
+            <section class="model-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="model-release-ddl-title">
+              <div class="model-preview-heading">
+                <div><span class="detail-kicker">READ-ONLY DDL INSTALL PREFLIGHT</span>
+                  <h2 id="model-release-ddl-title">首次物理安装预检</h2>
+                  <p>{{ modelReleaseDdlPlan.tableName }} · 发布版本 v{{ modelReleaseDdlPlan.releaseNumber }}</p>
+                </div>
+                <button class="text-button" type="button" aria-label="关闭 DDL 安装预检" @click="modelReleaseDdlPlan = null">关闭</button>
+              </div>
+              <p class="security-note">此检查只读取发布快照和 PostgreSQL catalog，不会创建表、索引或外键。执行能力仍处于关闭状态。</p>
+              <div class="model-migration-changes">
+                <div class="model-migration-change">
+                  <strong>数据库目标</strong>
+                  <span>{{ modelReleaseDdlPlan.databaseName }} · {{ modelReleaseDdlPlan.targetSchema || '未解析 schema' }}</span>
+                  <small>Schema CREATE 权限：{{ modelReleaseDdlPlan.schemaCreatePrivilege ? '具备' : '不具备' }}</small>
+                </div>
+                <div class="model-migration-change">
+                  <strong>发布契约</strong>
+                  <span>快照摘要：{{ modelReleaseDdlPlan.releaseIntegrityVerified ? '通过' : '失败' }} · SQL 重建：{{ modelReleaseDdlPlan.canonicalSqlVerified ? '一致' : '不一致' }}</span>
+                  <small>当前版本：{{ modelReleaseDdlPlan.releaseCurrent ? '是' : '否' }} · 目标表已存在：{{ modelReleaseDdlPlan.sourceTablePresent ? '是' : '否' }}</small>
+                </div>
+              </div>
+              <h3 class="model-migration-subtitle">关系依赖</h3>
+              <div v-if="modelReleaseDdlPlan.dependencies.length" class="model-migration-changes">
+                <div v-for="dependency in modelReleaseDdlPlan.dependencies" :key="dependency.targetModelId" class="model-migration-change">
+                  <strong>模型 #{{ dependency.targetModelId }} · {{ dependency.targetTable }}</strong>
+                  <span>发布契约：{{ dependency.releaseIntegrityVerified ? '有效' : '无效' }} · 物理表：{{ dependency.physicalTablePresent ? '存在/由本次安装提供' : '不存在' }}</span>
+                  <small>{{ dependency.providedByThisPlan ? '当前安装目标' : '外部已安装依赖' }} · {{ dependency.targetReleaseNumber ? '发布版本 v' + dependency.targetReleaseNumber : '无发布版本' }}</small>
+                </div>
+              </div>
+              <p v-else class="security-note">该发布版本没有外部关系依赖。</p>
+              <h3 class="model-migration-subtitle">阻断原因</h3>
+              <div v-if="modelReleaseDdlPlan.blockers.length" class="model-migration-warning">
+                <p v-for="(blocker, index) in modelReleaseDdlPlan.blockers" :key="index">{{ blocker }}</p>
+              </div>
+              <p v-else class="model-migration-safe">未发现当前预检范围内的结构阻断项。</p>
+              <h3 class="model-migration-subtitle">服务端生成的 DDL 清单</h3>
+              <div class="model-migration-changes">
+                <pre v-for="(statement, index) in modelReleaseDdlPlan.statements" :key="index"><code>{{ statement }}</code></pre>
+              </div>
+              <p class="security-note">执行可用性：{{ modelReleaseDdlPlan.executionAvailable ? '开放' : '关闭' }}。即使预检条件满足，也不代表已创建物理表。</p>
             </section>
           </div>
           <div v-if="modelMigrationPlan" class="model-preview-backdrop" role="presentation" @click.self="modelMigrationPlan = null">
