@@ -521,6 +521,55 @@ jobs:
             DROP ROLE duno_ci_ddl_readonly;
           END $ddl_schema_privilege$;
           SQL
+      - name: Verify schema-qualified first-install DDL syntax
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          BEGIN;
+          CREATE SCHEMA duno_ci_install_target;
+          CREATE TABLE duno_ci_install_target.duno_biz_account_12345678 (
+            id BIGINT PRIMARY KEY
+          );
+          CREATE TABLE duno_ci_install_target.duno_biz_customer_12345678 (
+            id BIGINT PRIMARY KEY,
+            account_id BIGINT NOT NULL,
+            email VARCHAR(160) NOT NULL
+          );
+          CREATE UNIQUE INDEX duno_ix_123456789012345678901234
+            ON duno_ci_install_target.duno_biz_customer_12345678 (email);
+          ALTER TABLE duno_ci_install_target.duno_biz_customer_12345678
+            ADD CONSTRAINT duno_fk_123456789012345678901234
+            FOREIGN KEY (account_id)
+            REFERENCES duno_ci_install_target.duno_biz_account_12345678 (id)
+            ON DELETE RESTRICT ON UPDATE NO ACTION;
+
+          DO $ddl_catalog$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_class c
+              JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'duno_ci_install_target'
+                AND c.relname = 'duno_ix_123456789012345678901234'
+                AND c.relkind = 'i'
+            ) THEN
+              RAISE EXCEPTION 'Expected index in the target table schema';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint con
+              JOIN pg_class c ON c.oid = con.conrelid
+              JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'duno_ci_install_target'
+                AND c.relname = 'duno_biz_customer_12345678'
+                AND con.conname = 'duno_fk_123456789012345678901234'
+                AND con.confrelid = 'duno_ci_install_target.duno_biz_account_12345678'::regclass
+            ) THEN
+              RAISE EXCEPTION 'Expected foreign key within the explicit target schema';
+            END IF;
+          END $ddl_catalog$;
+          ROLLBACK;
+          SQL
       - name: Verify developer model creator data-scope query
         env:
           PGPASSWORD: duno_ci_only
