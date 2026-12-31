@@ -3,18 +3,39 @@ package io.duno.server.developer;
 import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PostgresRestoreExecutionServiceTest {
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+
+    @Test void restoreHistoryUsesActorDepartmentDataScope() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        PostgresRestoreExecutionService service = new PostgresRestoreExecutionService(
+                jdbc, authorization, dataScopes, mock(PostgresRestoreValidationService.class),
+                "", "pg_restore", "", "", "", "app", "app-secret", Duration.ofMinutes(10), 1024);
+        doReturn(java.util.List.of()).when(jdbc).query(anyString(),
+                any(org.springframework.jdbc.core.RowMapper.class), anyLong(), anyBoolean(),
+                anyLong(), anyBoolean(), any(), anyBoolean(), anyInt());
+        service.list(20);
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class),
+                eq(20L), eq(false), eq(7L), eq(false), eq(20L), eq(true), eq(20));
+        assertTrue(sql.getValue().contains("e.started_by = ?"));
+        assertTrue(sql.getValue().contains("actor_user.department_id IN (SELECT id FROM actor_department_tree)"));
+    }
 
     @Test void restoreHistoryCalculatesHeartbeatAgeOnlyForRunningRows() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
         PostgresRestoreExecutionService service = new PostgresRestoreExecutionService(
-                jdbc, authorization, mock(PostgresRestoreValidationService.class),
+                jdbc, authorization, dataScopes, mock(PostgresRestoreValidationService.class),
                 "", "pg_restore", "", "", "", "app", "app-secret", Duration.ofMinutes(10), 1024);
         doReturn(java.util.List.of()).when(jdbc).query(
                 anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(20));
