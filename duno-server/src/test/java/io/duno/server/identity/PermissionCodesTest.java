@@ -34,4 +34,21 @@ class PermissionCodesTest {
 
         assertEquals(13, codes.size(), "Permission constants must match the permission catalog");
     }
+    @Test
+    void fieldPermissionCodesAreStableAndFitCatalogColumn() {
+        String modelCode = "m".repeat(63);
+        String fieldCode = "f".repeat(63);
+        String read = PermissionCodes.DataModel.fieldReadPermissionCode(modelCode, fieldCode);
+        String write = PermissionCodes.DataModel.fieldWritePermissionCode(modelCode, fieldCode);
+
+        assertTrue(read.length() <= 128);
+        assertTrue(write.length() <= 128);
+        assertTrue(read.startsWith("data." + modelCode + ".field."));
+        assertTrue(read.endsWith(".read"));
+        assertTrue(write.endsWith(".write"));
+        assertTrue(read.substring(0, read.lastIndexOf('.')).equals(
+                write.substring(0, write.lastIndexOf('.'))));
+        assertEquals(read, PermissionCodes.DataModel.fieldReadPermissionCode(modelCode, fieldCode));
+    }
+
 }
