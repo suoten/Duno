@@ -1049,7 +1049,9 @@ class DataModelDraftServiceTest {
                 new DataModelDraftService.FieldDefinition(
                         "is_active", "Active", "BOOLEAN", false, false, null, 1),
                 new DataModelDraftService.FieldDefinition(
-                        "registered_on", "Registered on", "DATE", false, false, null, 2));
+                        "registered_on", "Registered on", "DATE", false, false, null, 2),
+                new DataModelDraftService.FieldDefinition(
+                        "tax_identifier", "Tax identifier", "STRING", false, false, 80, 3, true));
         var contract = DataModelDraftService.buildCrudContract(
                 model, 2, "duno_biz_customer_profile_a1b2c3d4",
                 "a".repeat(64), fields, List.of());
@@ -1080,6 +1082,11 @@ class DataModelDraftServiceTest {
                 .path("properties").path("display_name").path("maxLength").asInt());
         assertEquals("date", json.path("components").path("schemas").path("CreateRecord")
                 .path("properties").path("registered_on").path("format").asText());
+        assertTrue(json.path("components").path("schemas").path("Record")
+                .path("properties").path("tax_identifier").path("x-duno-sensitive").asBoolean());
+        assertTrue(json.path("components").path("schemas").path("CreateRecord")
+                .path("properties").path("tax_identifier").path("x-duno-read-permission").asText()
+                .startsWith("data.customer_profile.field."));
         assertFalse(first.document().contains("\"delete\""));
         assertEquals(first.document(), second.document());
         assertEquals(sha256ForTest(first.document()), first.documentSha256());
