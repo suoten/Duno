@@ -69,14 +69,16 @@ public class ModelRecordQueryService {
         if (total == null) total = 0L;
 
         long offset = Math.multiplyExact((long) page - 1L, pageSize);
+        FieldReadSelection fieldSelection = readableFields(context.contract());
         String select = buildSelectSql(context.contract().tableName(),
-                context.contract().fields(), predicate.sql());
+                fieldSelection.fields(), predicate.sql());
         List<Object> queryParameters = new ArrayList<>(predicate.parameters());
         queryParameters.add(pageSize);
         queryParameters.add(offset);
         List<Map<String, Object>> rows = immutableRows(jdbc.queryForList(select, queryParameters.toArray()));
         return new RecordPage(modelId, context.contract().modelCode(), context.contract().releaseNumber(),
-                context.contract().releaseSha256(), page, pageSize, total, rows);
+                context.contract().releaseSha256(), page, pageSize, total, rows,
+                fieldSelection.redactedFields());
     }
 
     @Transactional(readOnly = true)
@@ -85,7 +87,8 @@ public class ModelRecordQueryService {
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
         ModelRecordDataScopeSql.SqlPredicate predicate =
                 ModelRecordDataScopeSql.forAlias("record_row", context.scope());
-        String sql = "SELECT " + selectedColumns(context.contract().fields())
+        FieldReadSelection fieldSelection = readableFields(context.contract());
+        String sql = "SELECT " + selectedColumns(fieldSelection.fields())
                 + " FROM \"" + context.contract().tableName() + "\" record_row"
                 + " WHERE record_row.\"id\" = ? AND " + predicate.sql();
         List<Object> parameters = new ArrayList<>();
@@ -110,6 +113,10 @@ public class ModelRecordQueryService {
                 .filter(field -> relation.sourceFieldCode().equals(field.fieldCode()))
                 .findFirst().orElseThrow(() -> new IllegalStateException(
                         "关联源字段不在当前发布版本中，已阻止读取"));
+        if (sourceField.sensitive()) {
+            authorization.requireCurrentUserPermission(PermissionCodes.DataModel.fieldReadPermissionCode(
+                    source.contract().modelCode(), sourceField.fieldCode()));
+        }
 
         ModelRecordDataScopeSql.SqlPredicate sourceScope =
                 ModelRecordDataScopeSql.forAlias("source_row", source.scope());
@@ -131,7 +138,8 @@ public class ModelRecordQueryService {
         validateRelationFieldCompatibility(sourceField, target.contract().fields(), relation.targetFieldCode());
         ModelRecordDataScopeSql.SqlPredicate targetScope =
                 ModelRecordDataScopeSql.forAlias("target_row", target.scope());
-        String targetSql = "SELECT " + selectedColumns(target.contract().fields())
+        FieldReadSelection targetFieldSelection = readableFields(target.contract());
+        String targetSql = "SELECT " + selectedColumns(targetFieldSelection.fields())
                 + " FROM \"" + target.contract().tableName() + "\" target_row"
                 + " WHERE target_row.\"" + relation.targetFieldCode() + "\" = ? AND "
                 + targetScope.sql() + " LIMIT 1";
@@ -140,7 +148,8 @@ public class ModelRecordQueryService {
         targetParameters.addAll(targetScope.parameters());
         List<Map<String, Object>> targetRows = jdbc.queryForList(targetSql, targetParameters.toArray());
         if (targetRows.isEmpty()) throw new ModelRecordRelationTargetNotFoundException();
-        return new RelationRecord(relationCode, relation.targetModelId(), immutableRows(targetRows).get(0));
+        return new RelationRecord(relationCode, relation.targetModelId(), immutableRows(targetRows).get(0),
+                targetFieldSelection.redactedFields());
     }
 
     static void validateRelationFieldCompatibility(
@@ -167,6 +176,7 @@ public class ModelRecordQueryService {
     public CreatedRecord create(long modelId, Map<String, Object> values) {
         validateModelId(modelId);
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.CREATE);
+        requireSensitiveFieldWritePermissions(context.contract(), values, true);
         Map<String, Object> normalized = normalizeValues(context.contract().fields(), values, true);
         validateRelationTargets(context.contract(), normalized);
         long actorId = context.scope().actorId();
@@ -206,6 +216,7 @@ public class ModelRecordQueryService {
         validateRecordIds(modelId, recordId);
         if (expectedVersion < 1) throw new IllegalArgumentException("记录版本必须大于0");
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.UPDATE);
+        requireSensitiveFieldWritePermissions(context.contract(), values, false);
         Map<String, Object> normalized = normalizeValues(context.contract().fields(), values, false);
         validateRelationTargets(context.contract(), normalized);
         UserDataScopeService.UserScope scope = context.scope();
@@ -250,6 +261,39 @@ public class ModelRecordQueryService {
         auditRecordMutation(scope.actorId(), modelId, recordId,
                 "DATA_MODEL_RECORD_UPDATED", newVersion);
         return new UpdatedRecord(recordId, newVersion);
+    }
+
+    private FieldReadSelection readableFields(ReleaseContract contract) {
+        Set<String> granted = new LinkedHashSet<>();
+        for (DataModelDraftService.FieldDefinition field : contract.fields()) {
+            if (field.sensitive() && authorization.hasCurrentUserPermission(
+                    PermissionCodes.DataModel.fieldReadPermissionCode(contract.modelCode(), field.fieldCode()))) {
+                granted.add(field.fieldCode());
+            }
+        }
+        return filterReadableFields(contract.fields(), granted);
+    }
+
+    static FieldReadSelection filterReadableFields(
+            List<DataModelDraftService.FieldDefinition> fields, Set<String> grantedFieldCodes) {
+        List<DataModelDraftService.FieldDefinition> visible = new ArrayList<>();
+        List<String> redacted = new ArrayList<>();
+        for (DataModelDraftService.FieldDefinition field : fields) {
+            if (!field.sensitive() || grantedFieldCodes.contains(field.fieldCode())) visible.add(field);
+            else redacted.add(field.fieldCode());
+        }
+        return new FieldReadSelection(List.copyOf(visible), List.copyOf(redacted));
+    }
+
+    private void requireSensitiveFieldWritePermissions(
+            ReleaseContract contract, Map<String, Object> values, boolean create) {
+        if (values == null) throw new IllegalArgumentException("字段值不能为空");
+        for (DataModelDraftService.FieldDefinition field : contract.fields()) {
+            if (field.sensitive() && values.containsKey(field.fieldCode())) {
+                authorization.requireCurrentUserPermission(PermissionCodes.DataModel.fieldWritePermissionCode(
+                        contract.modelCode(), field.fieldCode()));
+            }
+        }
     }
 
     private ModelContext resolveContext(long modelId, PermissionCodes.DataModel.Action action) {
@@ -609,6 +653,7 @@ public class ModelRecordQueryService {
         return value == null ? null : value.toString();
     }
 
+    record FieldReadSelection(List<DataModelDraftService.FieldDefinition> fields, List<String> redactedFields) { }
     private record ModelContext(ReleaseContract contract, UserDataScopeService.UserScope scope) { }
     private record ReleaseContract(String modelCode, int releaseNumber, String tableName,
                                    String releaseSha256,
@@ -616,12 +661,19 @@ public class ModelRecordQueryService {
                                    List<DataModelRelationService.RelationDefinition> relations) { }
 
     public record RecordPage(long modelId, String modelCode, int releaseNumber, String releaseSha256,
-                             int page, int pageSize, long total, List<Map<String, Object>> records) {
+                             int page, int pageSize, long total, List<Map<String, Object>> records,
+                             List<String> redactedFields) {
         public RecordPage {
             records = List.copyOf(records);
+            redactedFields = List.copyOf(redactedFields);
         }
     }
     public record CreatedRecord(long recordId, long version) { }
-    public record RelationRecord(String relationCode, long targetModelId, Map<String, Object> targetRecord) { }
+    public record RelationRecord(String relationCode, long targetModelId, Map<String, Object> targetRecord,
+                                 List<String> redactedFields) {
+        public RelationRecord {
+            redactedFields = List.copyOf(redactedFields);
+        }
+    }
     public record UpdatedRecord(long recordId, long version) { }
 }
