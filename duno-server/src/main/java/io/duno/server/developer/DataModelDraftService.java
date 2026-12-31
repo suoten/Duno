@@ -799,7 +799,7 @@ public class DataModelDraftService {
                 SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256, t.status,
                        t.execution_enabled, t.created_by AS task_created_by,
                        r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
-                       r.recorded_by, r.target_draft_version, r.from_release,
+                       r.recorded_by, r.target_draft_version, r.from_release, r.table_name AS record_table_name,
                        t.install_release_number, t.install_release_sha256, t.install_table_name,
                        ir.sql_sha256 AS current_release_sha256,
                        ir.table_name AS current_release_table_name,
@@ -842,7 +842,9 @@ public class DataModelDraftService {
                             rs.getInt("from_release"), (Integer) rs.getObject("install_release_number"),
                             rs.getString("install_release_sha256"), rs.getString("install_table_name"),
                             rs.getString("current_release_sha256"), rs.getString("current_release_table_name"),
-                            rs.getString("install_release_snapshot"));
+                            rs.getString("install_release_snapshot"))
+                            && java.util.Objects.equals(rs.getString("record_table_name"),
+                                    rs.getString("install_table_name"));
                     boolean draftCurrent = "DRAFT".equals(rs.getString("model_status"))
                             && rs.getInt("model_version") == rs.getInt("target_draft_version")
                             && rs.getInt("published_version") == rs.getInt("from_release");
@@ -859,6 +861,7 @@ public class DataModelDraftService {
         MigrationTaskCandidate candidate = jdbc.query("""
                 SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release, r.recorded_by,
+                       r.table_name AS record_table_name,
                        a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
                        a.decided_by AS approval_decided_by,
                        rel.release_number AS install_release_number,
@@ -904,7 +907,8 @@ public class DataModelDraftService {
                     String releaseTable = rs.getString("install_table_name");
                     String releaseSnapshot = rs.getString("install_release_snapshot");
                     if (!isReleaseContractBindingValid(fromRelease, releaseNumber, releaseDigest,
-                            releaseTable, releaseDigest, releaseTable, releaseSnapshot)) {
+                            releaseTable, releaseDigest, releaseTable, releaseSnapshot)
+                            || !java.util.Objects.equals(rs.getString("record_table_name"), releaseTable)) {
                         throw new IllegalStateException("迁移任务无法绑定当前不可变发布契约");
                     }
                     return new MigrationTaskCandidate(rs.getLong("id"), rs.getLong("model_id"),
@@ -1055,7 +1059,9 @@ public class DataModelDraftService {
                             fromRelease, (Integer) rs.getObject("install_release_number"),
                             rs.getString("install_release_sha256"), rs.getString("install_table_name"),
                             rs.getString("current_release_sha256"), rs.getString("current_release_table_name"),
-                            rs.getString("install_release_snapshot"));
+                            rs.getString("install_release_snapshot"))
+                            && java.util.Objects.equals(rs.getString("record_table_name"),
+                                    rs.getString("install_table_name"));
                     String status = rs.getString("task_status");
                     boolean executionEnabled = rs.getBoolean("execution_enabled");
                     List<String> blockers = new ArrayList<>(migrationTaskInspectionBlockers(
