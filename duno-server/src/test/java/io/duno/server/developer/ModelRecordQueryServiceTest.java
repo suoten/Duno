@@ -164,6 +164,28 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void releaseRelationContractRejectsUnknownSourceFieldsDuplicateCodesAndUnsafeIdentifiers() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("customer_id", "Customer", "INTEGER", false, false, null, 0));
+        var valid = new DataModelRelationService.RelationDefinition(
+                "customer", 42L, "customer_id", "id", "RESTRICT", "NO ACTION", 0);
+
+        assertDoesNotThrow(() -> ModelRecordQueryService.validateRelationContracts(fields, List.of(valid)));
+        assertThrows(IllegalStateException.class,
+                () -> ModelRecordQueryService.validateRelationContracts(fields, List.of(
+                        new DataModelRelationService.RelationDefinition(
+                                "customer", 42L, "missing_field", "id", "RESTRICT", "NO ACTION", 0))));
+        assertThrows(IllegalStateException.class,
+                () -> ModelRecordQueryService.validateRelationContracts(fields, List.of(valid,
+                        new DataModelRelationService.RelationDefinition(
+                                "customer", 43L, "customer_id", "id", "RESTRICT", "NO ACTION", 1))));
+        assertThrows(IllegalStateException.class,
+                () -> ModelRecordQueryService.validateRelationContracts(fields, List.of(
+                        new DataModelRelationService.RelationDefinition(
+                                "customer", 42L, "customer_id", "id; DROP TABLE x", "RESTRICT", "NO ACTION", 0))));
+    }
+
+    @Test
     void createValueValidationRequiresRequiredFieldsAndRejectsSystemColumns() {
         var fields = List.of(
                 new DataModelDraftService.FieldDefinition("display_name", "Display name", "STRING", true, false, 40, 0),
