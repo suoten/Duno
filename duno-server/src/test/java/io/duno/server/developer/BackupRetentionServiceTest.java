@@ -57,7 +57,7 @@ class BackupRetentionServiceTest {
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
         when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(7L, 20L, false, false, true));
         doReturn(List.of()).when(jdbc).query(anyString(), any(RowMapper.class), any(Object[].class));
-        doReturn(List.of(candidate)).when(jdbc).query(contains("FROM duno_backup_artifact a"), any(RowMapper.class), any(Object[].class));
+        doReturn(List.of(candidate)).when(jdbc).query(contains("restore_execution_count"), any(RowMapper.class), any(Object[].class));
         when(jdbc.queryForObject(contains("SELECT COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(245L);
         when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of(new BackupRetentionService.RetentionReasonCount(
@@ -75,7 +75,7 @@ class BackupRetentionServiceTest {
         assertEquals("ELIGIBLE_PREVIEW_ONLY", plan.reasonBreakdown().get(0).reason());
         assertTrue(plan.candidates().get(0).eligible());
         verify(jdbc).queryForObject(contains("SELECT COUNT(*)"), eq(Long.class), any(Object[].class));
-        verify(jdbc).query(contains("duno_backup_verification"), any(RowMapper.class), any(Object[].class));
+        verify(jdbc, atLeastOnce()).query(contains("duno_backup_verification"), any(RowMapper.class), any(Object[].class));
     }
 
     @Test
@@ -104,8 +104,9 @@ class BackupRetentionServiceTest {
                 "a".repeat(64), 1024, "FULL", "ATTESTED", Instant.EPOCH, 4,
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
         when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(7L, 20L, false, false, true));
-        doReturn(List.of(candidate)).when(jdbc).query(anyString(), any(RowMapper.class), any(Object[].class));
+        doReturn(List.of(candidate)).when(jdbc).query(contains("restore_execution_count"), any(RowMapper.class), any(Object[].class));
         when(jdbc.queryForObject(contains("SELECT COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(1L);
+        when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(Object[].class))).thenReturn(List.of());
         var plan = service().preview(30, 3, 100);
         assertFalse(plan.candidates().get(0).eligible());
         assertEquals("FILE_UNAVAILABLE", plan.candidates().get(0).reason());
@@ -131,18 +132,20 @@ class BackupRetentionServiceTest {
         service().preview(45, 5, 50);
 
         var sql = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(jdbc).query(sql.capture(), any(RowMapper.class), any(Object[].class));
-        assertTrue(sql.getValue().contains("retention_rank <= ?"));
-        assertTrue(sql.getValue().contains("status <> 'ATTESTED'"));
-        assertTrue(sql.getValue().contains("latest_verification_status"));
-        assertTrue(sql.getValue().contains("latest_archive_status"));
-        assertTrue(sql.getValue().contains("restore_execution_count > 0"));
-        assertTrue(sql.getValue().contains("active_reservation"));
-        assertTrue(sql.getValue().contains("active_quarantine"));
-        assertTrue(sql.getValue().contains("ALREADY_RESERVED"));
-        assertTrue(sql.getValue().contains("QUARANTINE_ALREADY_EXISTS"));
-        assertTrue(sql.getValue().contains("storage_reference NOT LIKE 'local://%'"));
-        assertTrue(sql.getValue().contains("ORDER BY (retention_reason = 'ELIGIBLE_PREVIEW_ONLY') DESC"));
+        verify(jdbc, times(2)).query(sql.capture(), any(RowMapper.class), any(Object[].class));
+        assertTrue(sql.getAllValues().get(0).contains("retention_rank <= ?"));
+        assertTrue(sql.getAllValues().get(0).contains("JOIN duno_user owner"));
+        assertTrue(sql.getAllValues().get(0).contains("actor_department_tree"));
+        assertTrue(sql.getAllValues().get(0).contains("status <> 'ATTESTED'"));
+        assertTrue(sql.getAllValues().get(0).contains("latest_verification_status"));
+        assertTrue(sql.getAllValues().get(0).contains("latest_archive_status"));
+        assertTrue(sql.getAllValues().get(0).contains("restore_execution_count > 0"));
+        assertTrue(sql.getAllValues().get(0).contains("active_reservation"));
+        assertTrue(sql.getAllValues().get(0).contains("active_quarantine"));
+        assertTrue(sql.getAllValues().get(0).contains("ALREADY_RESERVED"));
+        assertTrue(sql.getAllValues().get(0).contains("QUARANTINE_ALREADY_EXISTS"));
+        assertTrue(sql.getAllValues().get(0).contains("storage_reference NOT LIKE 'local://%'"));
+        assertTrue(sql.getAllValues().get(0).contains("ORDER BY (retention_reason = 'ELIGIBLE_PREVIEW_ONLY') DESC"));
         assertFalse(sql.getValue().toUpperCase().contains("DELETE FROM"));
     }
 }
