@@ -2,6 +2,7 @@ package io.duno.server.audit;
 
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
@@ -18,7 +19,7 @@ public class AuditEventExportService {
     public static final int MAX_EXPORT_ROWS = 10_000;
 
     private static final String EXPORT_SQL = """
-            SELECT e.id, e.event_type, e.actor_user_id, e.subject_user_id,
+            WITH RECURSIVE actor_department_tree(id) AS (SELECT id FROM duno_department WHERE id = ? UNION SELECT child.id FROM duno_department child JOIN actor_department_tree parent ON child.parent_id = parent.id WHERE child.status = 'ACTIVE') SELECT e.id, e.event_type, e.actor_user_id, e.subject_user_id,
                    actor.username AS actor_username, actor.display_name AS actor_display_name,
                    subject.username AS subject_username, subject.display_name AS subject_display_name,
                    e.detail_json::text AS detail_json, e.occurred_at
@@ -30,16 +31,19 @@ public class AuditEventExportService {
                AND (? IS NULL OR LOWER(subject.username) = LOWER(?))
                AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at >= CAST(? AS timestamptz))
                AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at <= CAST(? AS timestamptz))
+               AND (? = TRUE OR (e.actor_user_id IS NOT NULL AND (e.actor_user_id = ? OR (? = TRUE AND actor.department_id = ?) OR (? = TRUE AND actor.department_id IN (SELECT id FROM actor_department_tree))) AND (e.subject_user_id IS NULL OR subject.id = ? OR (? = TRUE AND subject.department_id = ?) OR (? = TRUE AND subject.department_id IN (SELECT id FROM actor_department_tree)))))
              ORDER BY e.occurred_at DESC, e.id DESC
              LIMIT ?
             """;
 
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public AuditEventExportService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public AuditEventExportService(JdbcTemplate jdbc, PermissionAuthorizationService authorization, UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional(readOnly = true)
@@ -56,9 +60,12 @@ public class AuditEventExportService {
             throw new IllegalArgumentException("结束时间不能早于开始时间");
         }
 
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         Timestamp fromTimestamp = from == null ? null : Timestamp.from(from);
         Timestamp toTimestamp = to == null ? null : Timestamp.from(to);
         List<AuditRow> rows = jdbc.query(EXPORT_SQL, rowMapper(),
+                scope.departmentId(), scope.all(), scope.actorId(), scope.department(), scope.departmentId(),
+                scope.departmentTree(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(),
                 type, type, actor, actor, subject, subject,
                 fromTimestamp, fromTimestamp, toTimestamp, toTimestamp, MAX_EXPORT_ROWS + 1);
         if (rows.size() > MAX_EXPORT_ROWS) {
