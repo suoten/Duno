@@ -1023,6 +1023,7 @@ type DataModelSummary = {
 type DataModelField = {
   fieldCode: string; fieldName: string; fieldType: 'STRING' | 'TEXT' | 'INTEGER' | 'DECIMAL' | 'BOOLEAN' | 'DATE' | 'DATETIME'
   required: boolean; uniqueValue: boolean; lengthLimit: number | null; sortOrder: number
+  sensitive: boolean
 }
 type DataModelDetail = { model: DataModelSummary; fields: DataModelField[] }
 type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
@@ -1045,7 +1046,7 @@ type ModelCrudContract = {
   modelId: number; modelCode: string; modelName: string; releaseNumber: number
   tableName: string; releaseSha256: string; basePath: string
   operations: { operation: string; method: string; path: string; behavior: string; requiredPermission: string }[]
-  fields: { fieldCode: string; fieldName: string; sourceType: string; jsonType: string; requiredOnCreate: boolean; maxLength: number | null; unique: boolean; format: string | null }[]
+  fields: { fieldCode: string; fieldName: string; sourceType: string; jsonType: string; requiredOnCreate: boolean; maxLength: number | null; unique: boolean; format: string | null; sensitive: boolean; readPermission: string | null; writePermission: string | null }[]
   relations: { relationCode: string; targetModelId: number; sourceFieldCode: string; targetFieldCode: string; onDelete: string; onUpdate: string }[]
   notes: string[]
 }
@@ -1214,6 +1215,7 @@ function addModelField() {
   modelDraftFields.value.push({
     fieldCode: '', fieldName: '', fieldType: 'STRING', required: false,
     uniqueValue: false, lengthLimit: 255, sortOrder: modelDraftFields.value.length,
+    sensitive: false,
   })
 }
 function removeModelField(index: number) {
@@ -2758,6 +2760,7 @@ watch(securityTab, (tab) => {
                     <div class="model-field-options">
                       <label><input v-model="field.required" type="checkbox" :disabled="modelDraftStatus !== 'DRAFT'"> 必填</label>
                       <label><input v-model="field.uniqueValue" type="checkbox" :disabled="modelDraftStatus !== 'DRAFT'"> 唯一值</label>
+                      <label><input v-model="field.sensitive" type="checkbox" :disabled="modelDraftStatus !== 'DRAFT'"> 敏感字段（需单独授权）</label>
                       <button class="text-button danger-text" type="button" :disabled="modelDraftStatus !== 'DRAFT'" @click="removeModelField(index)">移除</button>
                     </div>
                   </div>
@@ -2828,7 +2831,8 @@ watch(securityTab, (tab) => {
                 <div v-for="field in modelCrudContract.fields" :key="field.fieldCode" class="model-migration-change">
                   <strong>{{ field.fieldName }} · {{ field.fieldCode }}</strong>
                   <span>{{ field.sourceType }} → {{ field.jsonType }} · {{ field.requiredOnCreate ? '创建必填' : '创建可选' }}</span>
-                  <small>最大长度：{{ field.maxLength ?? '不适用' }} · 唯一性：{{ field.unique ? '是' : '否' }} · 格式：{{ field.format || '无' }}</small>
+                  <small>最大长度：{{ field.maxLength ?? '不适用' }} · 唯一性：{{ field.unique ? '是' : '否' }} · 敏感字段：{{ field.sensitive ? '是' : '否' }} · 格式：{{ field.format || '无' }}</small>
+                  <small v-if="field.sensitive">读取权限：{{ field.readPermission }} · 写入权限：{{ field.writePermission }}</small>
                 </div>
               </div>
               <h3 class="model-migration-subtitle">关联定义</h3>
