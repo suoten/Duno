@@ -1,6 +1,7 @@
 package io.duno.server.security;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,9 +36,14 @@ public class UserSessionRegistryService {
     @Transactional
     public boolean touch(String username, String sessionId, int maxInactiveSeconds,
                          String remoteAddress, String userAgent) {
-        Integer userId = jdbc.queryForObject(
-                "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
-                Integer.class, username);
+        Integer userId;
+        try {
+            userId = jdbc.queryForObject(
+                    "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                    Integer.class, username);
+        } catch (EmptyResultDataAccessException missing) {
+            return false;
+        }
         if (userId == null) return false;
         String hash = digest(sessionId);
         int ttl = maxInactiveSeconds > 0 ? maxInactiveSeconds : 1800;
@@ -55,6 +61,23 @@ public class UserSessionRegistryService {
                    AND duno_user_session.revoked_at IS NULL
                 """, userId, hash, ttl, remoteAddress == null ? "" : remoteAddress, agent);
         return updated == 1;
+    }
+
+    public List<SessionView> list(String username, String currentSessionId) {
+        return list(userId(username), currentSessionId);
+    }
+
+    public boolean revoke(String username, String sessionHash) {
+        return revoke(userId(username), sessionHash);
+    }
+
+    private long userId(String username) {
+        try {
+            return jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                    Long.class, username);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new org.springframework.security.access.AccessDeniedException("账户不可用");
+        }
     }
 
     public List<SessionView> list(long userId, String currentSessionId) {
