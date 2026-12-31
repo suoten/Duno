@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,13 +29,15 @@ import java.util.Locale;
 public class BackupQuarantineDeletionReviewService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final String storageRoot;
 
     public BackupQuarantineDeletionReviewService(
-            JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+            JdbcTemplate jdbc, PermissionAuthorizationService authorization, UserDataScopeService dataScopes,
             @Value("${duno.backup.local-storage-root:}") String storageRoot) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.storageRoot = storageRoot;
     }
 
@@ -53,7 +56,7 @@ public class BackupQuarantineDeletionReviewService {
         ReviewTarget target;
         try {
             target = jdbc.queryForObject("""
-                SELECT e.id, e.deletion_request_id, e.quarantine_id, e.executed_by, e.recovery_assessment,
+                SELECT e.id, e.deletion_request_id, e.quarantine_id, e.backup_artifact_id, e.executed_by, e.recovery_assessment,
                        r.requested_by, r.approved_by, e.error_code, e.status,
                        q.quarantine_relative_path, e.verified_sha256, e.verified_size_bytes,
                        e.recovery_observed_sha256, e.recovery_observed_size_bytes
@@ -62,7 +65,7 @@ public class BackupQuarantineDeletionReviewService {
                   JOIN duno_backup_quarantine q ON q.id = e.quarantine_id
                  WHERE e.id = ?
                 """, (rs, row) -> new ReviewTarget(rs.getLong("id"), rs.getLong("deletion_request_id"), rs.getLong("quarantine_id"),
-                    rs.getLong("executed_by"), rs.getString("recovery_assessment"),
+                    rs.getLong("backup_artifact_id"), rs.getLong("executed_by"), rs.getString("recovery_assessment"),
                     rs.getLong("requested_by"), rs.getLong("approved_by"),
                     rs.getString("error_code"), rs.getString("status"),
                     rs.getString("quarantine_relative_path"), rs.getString("verified_sha256"),
@@ -71,6 +74,7 @@ public class BackupQuarantineDeletionReviewService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("删除执行记录不存在");
         }
+        requireArtifactWithinCurrentScope(target.artifactId());
         if (!"FAILED".equals(target.status()) || !isReviewableError(target.errorCode())) {
             throw new IllegalStateException("只有可核查的失败删除执行记录可以进入人工核查");
         }
@@ -142,11 +146,27 @@ public class BackupQuarantineDeletionReviewService {
     public List<Review> list(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        UserDataScopeService.UserScope scope = requireCurrentScope();
         return jdbc.query("""
-            SELECT id, deletion_execution_id, quarantine_id, disposition, reason, reviewed_by, reviewed_at
-              FROM duno_backup_quarantine_deletion_review
-             ORDER BY id DESC LIMIT ?
-            """, MAPPER, limit);
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = ?
+                UNION
+                SELECT child.id FROM duno_department child
+                  JOIN actor_department_tree parent ON child.parent_id = parent.id
+                 WHERE child.status = 'ACTIVE'
+            )
+            SELECT r.id, r.deletion_execution_id, r.quarantine_id, r.disposition, r.reason,
+                   r.reviewed_by, r.reviewed_at
+              FROM duno_backup_quarantine_deletion_review r
+              JOIN duno_backup_quarantine_deletion_execution e ON e.id = r.deletion_execution_id
+              JOIN duno_backup_artifact a ON a.id = e.backup_artifact_id
+              JOIN duno_user owner ON owner.id = a.created_by
+             WHERE (? = TRUE OR owner.id = ?
+                    OR (? = TRUE AND owner.department_id = ?)
+                    OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
+             ORDER BY r.id DESC LIMIT ?
+            """, MAPPER, scope.departmentId(), scope.all(), scope.actorId(),
+                scope.department(), scope.departmentId(), scope.departmentTree(), limit);
     }
 
 
@@ -155,14 +175,26 @@ public class BackupQuarantineDeletionReviewService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         String filter = validateAssessmentFilter(assessment);
+        UserDataScopeService.UserScope scope = requireCurrentScope();
         return jdbc.query("""
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = ?
+                UNION
+                SELECT child.id FROM duno_department child
+                  JOIN actor_department_tree parent ON child.parent_id = parent.id
+                 WHERE child.status = 'ACTIVE'
+            )
             SELECT e.id, e.deletion_request_id, e.quarantine_id, e.backup_artifact_id,
                    e.error_code, e.recovery_assessment, e.recovery_checked_at, e.verified_sha256,
                    e.verified_size_bytes, e.recovery_observed_sha256, e.recovery_observed_size_bytes
               FROM duno_backup_quarantine_deletion_execution e
-              LEFT JOIN duno_backup_quarantine_deletion_review r
-                ON r.deletion_execution_id = e.id
-             WHERE e.status = 'FAILED'
+              JOIN duno_backup_artifact a ON a.id = e.backup_artifact_id
+              JOIN duno_user owner ON owner.id = a.created_by
+              LEFT JOIN duno_backup_quarantine_deletion_review r ON r.deletion_execution_id = e.id
+             WHERE (? = TRUE OR owner.id = ?
+                    OR (? = TRUE AND owner.department_id = ?)
+                    OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
+               AND e.status = 'FAILED'
                AND e.error_code IN ('EXECUTION_INTERRUPTED', 'FILESYSTEM_DELETE_FAILED',
                    'DELETE_VALIDATION_FAILED', 'DIGEST_MISMATCH', 'SIZE_MISMATCH',
                    'FILE_MISSING_OR_UNSAFE', 'SHA256_UNAVAILABLE')
@@ -184,13 +216,22 @@ public class BackupQuarantineDeletionReviewService {
                     rs.getLong("verified_size_bytes"), rs.getString("recovery_observed_sha256"),
                     nullableLong(rs, "recovery_observed_size_bytes"), isRetryEligible(errorCode, evidence),
                     recommendedAction(errorCode, evidence));
-            }, filter, filter, filter, limit);
+            }, scope.departmentId(), scope.all(), scope.actorId(), scope.department(),
+                scope.departmentId(), scope.departmentTree(), filter, filter, filter, limit);
     }
 
     @Transactional(readOnly = true)
     public ReviewQueueSummary pendingSummary() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        UserDataScopeService.UserScope scope = requireCurrentScope();
         return jdbc.queryForObject("""
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = ?
+                UNION
+                SELECT child.id FROM duno_department child
+                  JOIN actor_department_tree parent ON child.parent_id = parent.id
+                 WHERE child.status = 'ACTIVE'
+            )
             SELECT COUNT(*) AS total_pending,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'PRESENT_MATCH') AS present_match,
                    COUNT(*) FILTER (WHERE e.recovery_assessment = 'PRESENT_MISMATCH') AS present_mismatch,
@@ -204,9 +245,13 @@ public class BackupQuarantineDeletionReviewService {
                        ('PRESENT_MATCH', 'PRESENT_MISMATCH', 'STAGED_MATCH', 'STAGED_MISMATCH',
                         'AMBIGUOUS_COPIES', 'MISSING', 'UNSAFE_PATH', 'UNAVAILABLE')) AS unclassified
               FROM duno_backup_quarantine_deletion_execution e
-              LEFT JOIN duno_backup_quarantine_deletion_review r
-                ON r.deletion_execution_id = e.id
-             WHERE e.status = 'FAILED'
+              JOIN duno_backup_artifact a ON a.id = e.backup_artifact_id
+              JOIN duno_user owner ON owner.id = a.created_by
+              LEFT JOIN duno_backup_quarantine_deletion_review r ON r.deletion_execution_id = e.id
+             WHERE (? = TRUE OR owner.id = ?
+                    OR (? = TRUE AND owner.department_id = ?)
+                    OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
+               AND e.status = 'FAILED'
                AND e.error_code IN ('EXECUTION_INTERRUPTED', 'FILESYSTEM_DELETE_FAILED',
                    'DELETE_VALIDATION_FAILED', 'DIGEST_MISMATCH', 'SIZE_MISMATCH',
                    'FILE_MISSING_OR_UNSAFE', 'SHA256_UNAVAILABLE')
@@ -214,7 +259,9 @@ public class BackupQuarantineDeletionReviewService {
             """, (rs, row) -> new ReviewQueueSummary(rs.getLong("total_pending"),
                 rs.getLong("present_match"), rs.getLong("present_mismatch"),
                 rs.getLong("staged_match"), rs.getLong("staged_mismatch"), rs.getLong("ambiguous_copies"), rs.getLong("missing"),
-                rs.getLong("unsafe_path"), rs.getLong("unavailable"), rs.getLong("unclassified")));
+                rs.getLong("unsafe_path"), rs.getLong("unavailable"), rs.getLong("unclassified")),
+                scope.departmentId(), scope.all(), scope.actorId(), scope.department(),
+                scope.departmentId(), scope.departmentTree());
     }
 
     static String validateAssessmentFilter(String assessment) {
@@ -310,12 +357,31 @@ public class BackupQuarantineDeletionReviewService {
         }
     }
 
+    private UserDataScopeService.UserScope requireCurrentScope() {
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null) throw new IdentityAccessDeniedException("无法解析当前账户数据范围，已拒绝访问");
+        return scope;
+    }
+
+    private void requireArtifactWithinCurrentScope(long artifactId) {
+        Long creatorId;
+        try {
+            creatorId = jdbc.queryForObject(
+                    "SELECT created_by FROM duno_backup_artifact WHERE id = ?", Long.class, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("备份记录不在当前账户的数据范围内");
+        }
+        if (creatorId == null) throw new IdentityAccessDeniedException("备份记录缺少有效创建者，已拒绝访问");
+        dataScopes.requireUserWithinCurrentScope(creatorId);
+    }
+
     private static final org.springframework.jdbc.core.RowMapper<Review> MAPPER = (rs, row) ->
         new Review(rs.getLong("id"), rs.getLong("deletion_execution_id"), rs.getLong("quarantine_id"),
             rs.getString("disposition"), rs.getString("reason"), rs.getLong("reviewed_by"),
             rs.getTimestamp("reviewed_at").toInstant());
 
-    private record ReviewTarget(long id, long deletionRequestId, long quarantineId, long executedBy, String assessment,
+    private record ReviewTarget(long id, long deletionRequestId, long quarantineId, long artifactId,
+            long executedBy, String assessment,
             long requestedBy, long approvedBy, String errorCode, String status, String relativePath,
             String expectedSha256, long expectedSizeBytes, String observedSha256, Long observedSizeBytes) { }
 
