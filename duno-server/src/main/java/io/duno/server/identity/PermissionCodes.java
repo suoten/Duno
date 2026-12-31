@@ -49,6 +49,22 @@ public final class PermissionCodes {
         private DataModel() {
         }
 
+        public static String fieldReadPermissionCode(String modelCode, String fieldCode) {
+            return fieldPermissionCode(modelCode, fieldCode, "read");
+        }
+
+        public static String fieldWritePermissionCode(String modelCode, String fieldCode) {
+            return fieldPermissionCode(modelCode, fieldCode, "write");
+        }
+
+        private static String fieldPermissionCode(String modelCode, String fieldCode, String action) {
+            if (modelCode == null || !modelCode.matches("[a-z][a-z0-9_]{1,62}")
+                    || fieldCode == null || !fieldCode.matches("[a-z][a-z0-9_]{0,62}")) {
+                throw new IllegalArgumentException("数据模型或字段编码无效");
+            }
+            return "data." + modelCode + ".field." + fieldCode + "." + action;
+        }
+
         public static String permissionCode(String modelCode, Action action) {
             if (modelCode == null || !modelCode.matches("[a-z][a-z0-9_]{1,62}")) {
                 throw new IllegalArgumentException("数据模型编码无效");
