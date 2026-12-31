@@ -18,7 +18,7 @@ class ModelReleaseDdlManifestServiceTest {
                 "customer_profile", List.of(relation), Map.of(7L, "account"));
 
         assertEquals(1, statements.size());
-        assertTrue(statements.getFirst().startsWith("ALTER TABLE \""
+        assertTrue(statements.get(0).startsWith("ALTER TABLE \""
                 + DataModelDraftService.physicalTableName("customer_profile") + "\""));
         assertTrue(statements.getFirst().contains("FOREIGN KEY (\"account_id\")"));
         assertTrue(statements.getFirst().contains("REFERENCES \""
