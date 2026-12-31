@@ -852,7 +852,7 @@ class DataModelDraftServiceTest {
     void persistedMigrationPreflightSnapshotMustMatchPlanDigestAndRemainFailClosed() {
         String planDigest = "a".repeat(64);
         String snapshot = """
-                {"planSha256":"%s","reviewReady":true,"executionEnabled":false}
+                {"planSha256":"%s","integrityVerified":true,"approvalValid":true,"draftCurrent":true,"reviewReady":true,"executionEnabled":false}
                 """.formatted(planDigest).strip();
         String digest = sha256ForTest(snapshot);
 
@@ -868,10 +868,10 @@ class DataModelDraftServiceTest {
     void persistedMigrationPreflightSnapshotRejectsExecutionEnabledOrBlockedEvidence() {
         String planDigest = "c".repeat(64);
         String executable = """
-                {"planSha256":"%s","reviewReady":true,"executionEnabled":true}
+                {"planSha256":"%s","integrityVerified":true,"approvalValid":true,"draftCurrent":true,"reviewReady":true,"executionEnabled":true}
                 """.formatted(planDigest).strip();
         String blocked = """
-                {"planSha256":"%s","reviewReady":false,"executionEnabled":false}
+                {"planSha256":"%s","integrityVerified":true,"approvalValid":true,"draftCurrent":true,"reviewReady":false,"executionEnabled":false}
                 """.formatted(planDigest).strip();
 
         assertFalse(DataModelDraftService.verifyMigrationPreflightSnapshot(
