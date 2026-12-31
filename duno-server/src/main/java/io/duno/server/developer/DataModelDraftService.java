@@ -645,13 +645,14 @@ public class DataModelDraftService {
                 .append("  id: number\n  version: number\n");
         for (CrudFieldContract field : contract.fields()) {
             typescript.append("  ").append(field.fieldCode())
-                    .append(field.requiredOnCreate() ? "" : "?")
+                    .append(field.requiredOnCreate() && !field.sensitive() ? "" : "?")
                     .append(": ").append(field.jsonType()).append("\n");
         }
         typescript.append("}\n\n")
                 .append("export interface ").append(pascal).append("Page {\n")
                 .append("  items: ").append(pascal).append("Record[]\n")
-                .append("  page: number\n  size: number\n  total: number\n}\n\n")
+                .append("  page: number\n  size: number\n  total: number\n")
+                .append("  redactedFields: string[]\n}\n\n")
                 .append("export interface ").append(pascal).append("Api {\n")
                 .append("  list(params: { page: number; size: number }): Promise<")
                 .append(pascal).append("Page>\n")
@@ -682,12 +683,12 @@ public class DataModelDraftService {
                 .append("    <p v-if=\"loading\">加载中…</p>\n")
                 .append("    <table v-else><thead><tr><th>ID</th>");
         for (CrudFieldContract field : contract.fields()) {
-            vue.append("<th>").append(field.fieldCode()).append("</th>");
+            if (!field.sensitive()) vue.append("<th>").append(field.fieldCode()).append("</th>");
         }
         vue.append("</tr></thead><tbody><tr v-for=\"row in rows\" :key=\"row.id\">")
                 .append("<td>{{ row.id }}</td>");
         for (CrudFieldContract field : contract.fields()) {
-            vue.append("<td>{{ row.").append(field.fieldCode()).append(" }}</td>");
+            if (!field.sensitive()) vue.append("<td>{{ row.").append(field.fieldCode()).append(" }}</td>");
         }
         vue.append("</tr></tbody></table>\n")
                 .append("    <button type=\"button\" :disabled=\"page === 0 || loading\" ")
@@ -704,7 +705,7 @@ public class DataModelDraftService {
                 contract.releaseSha256(), files,
                 List.of("源码由不可变发布快照确定性生成；每次预览都会重新校验发布摘要。",
                         "这些文件是可审阅的脚手架预览，不会写入仓库、编译进应用或注册运行时路由。",
-                        "Vue 页面通过注入的 API adapter 读取数据；真实 API、写入表单、服务端权限和行级数据范围仍需实现并验收。",
+                        "Vue 页面通过注入的 API adapter 读取数据；敏感字段默认不出现在生成的列表列中，且 TypeScript 中按可缺失字段处理；真实 API、写入表单、服务端权限和行级数据范围仍需实现并验收。",
                         "集成前必须审查包名、字段类型、校验、关联范围、并发控制及审计策略。"));
     }
 
