@@ -158,8 +158,52 @@ jobs:
               RAISE EXCEPTION 'A revoked session digest was unexpectedly reactivated';
             END IF;
 
+            -- Build old/young fixtures while respecting the table's created_at/expiry checks.
+            INSERT INTO duno_user_session (user_id, session_id_hash, expires_at)
+            VALUES
+              (v_user_id, repeat('b', 64), CURRENT_TIMESTAMP + INTERVAL '1 hour'),
+              (v_user_id, repeat('c', 64), CURRENT_TIMESTAMP + INTERVAL '1 hour'),
+              (v_user_id, repeat('d', 64), CURRENT_TIMESTAMP + INTERVAL '1 hour'),
+              (v_user_id, repeat('e', 64), CURRENT_TIMESTAMP + INTERVAL '30 days');
+
+            UPDATE duno_user_session
+               SET created_at = CURRENT_TIMESTAMP - INTERVAL '100 days',
+                   expires_at = CURRENT_TIMESTAMP - INTERVAL '10 days'
+             WHERE session_id_hash IN (repeat('b', 64), repeat('c', 64));
+            UPDATE duno_user_session
+               SET revoked_at = CURRENT_TIMESTAMP - INTERVAL '95 days'
+             WHERE session_id_hash = repeat('c', 64);
+            UPDATE duno_user_session
+               SET created_at = CURRENT_TIMESTAMP - INTERVAL '10 days'
+             WHERE session_id_hash = repeat('d', 64);
+
+            WITH expired AS (
+                SELECT id
+                  FROM duno_user_session
+                 WHERE expires_at < CURRENT_TIMESTAMP - (90 * INTERVAL '1 day')
+                    OR (revoked_at IS NOT NULL
+                        AND revoked_at < CURRENT_TIMESTAMP - (90 * INTERVAL '1 day'))
+                 ORDER BY id
+                 FOR UPDATE SKIP LOCKED
+                 LIMIT 10
+            )
+            DELETE FROM duno_user_session s
+             USING expired
+             WHERE s.id = expired.id;
+            GET DIAGNOSTICS v_rows = ROW_COUNT;
+            IF v_rows <> 2 THEN
+              RAISE EXCEPTION 'Session retention cleanup removed % rows, expected 2', v_rows;
+            END IF;
+            IF EXISTS (SELECT 1 FROM duno_user_session WHERE session_id_hash IN (repeat('b', 64), repeat('c', 64))) THEN
+              RAISE EXCEPTION 'Old expired/revoked session metadata was not purged';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM duno_user_session WHERE session_id_hash = repeat('d', 64))
+               OR NOT EXISTS (SELECT 1 FROM duno_user_session WHERE session_id_hash = repeat('e', 64)) THEN
+              RAISE EXCEPTION 'Session retention cleanup removed a recent or active session';
+            END IF;
+
             DELETE FROM duno_user WHERE id = v_user_id;
-            IF EXISTS (SELECT 1 FROM duno_user_session WHERE session_id_hash = v_hash) THEN
+            IF EXISTS (SELECT 1 FROM duno_user_session WHERE user_id = v_user_id) THEN
               RAISE EXCEPTION 'Deleting the user did not cascade session cleanup';
             END IF;
           END
