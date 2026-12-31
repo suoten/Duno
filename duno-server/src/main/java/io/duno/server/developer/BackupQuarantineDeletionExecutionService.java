@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.ConnectionCallback;
@@ -44,6 +45,7 @@ public class BackupQuarantineDeletionExecutionService {
     private static final int ADVISORY_LOCK_NAMESPACE = 1146441807;
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final String storageRoot;
     private final Duration integrityMaxAge;
     private final Duration executionTimeout;
@@ -51,13 +53,14 @@ public class BackupQuarantineDeletionExecutionService {
     private final BackupQuarantineStagedFileCleaner stagedFileCleaner;
 
     public BackupQuarantineDeletionExecutionService(JdbcTemplate jdbc,
-            PermissionAuthorizationService authorization,
+            PermissionAuthorizationService authorization, UserDataScopeService dataScopes,
             @Value("${duno.backup.local-storage-root:}") String storageRoot,
             @Value("${duno.backup.quarantine-integrity-max-age:PT24H}") Duration integrityMaxAge,
             @Value("${duno.backup.quarantine-deletion-timeout:PT2H}") Duration executionTimeout,
             PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.storageRoot = storageRoot;
         this.integrityMaxAge = integrityMaxAge;
         this.executionTimeout = executionTimeout;
@@ -81,17 +84,30 @@ public class BackupQuarantineDeletionExecutionService {
     public List<Execution> list(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        UserDataScopeService.UserScope scope = requireCurrentScope();
         return jdbc.query("""
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = ?
+                UNION
+                SELECT child.id FROM duno_department child
+                  JOIN actor_department_tree parent ON child.parent_id = parent.id
+                 WHERE child.status = 'ACTIVE'
+            )
             SELECT e.id, e.deletion_request_id, e.quarantine_id, e.backup_artifact_id, e.evaluation_id, e.status,
                    e.verified_sha256, e.verified_size_bytes, e.started_at, e.last_heartbeat_at, e.completed_at,
                    e.executed_by, e.error_code, e.recovery_assessment, e.recovery_checked_at,
                    e.recovery_observed_sha256, e.recovery_observed_size_bytes,
                    c.review_id AS retry_review_id, c.prior_execution_id AS retry_of_execution_id
               FROM duno_backup_quarantine_deletion_execution e
-              LEFT JOIN duno_backup_quarantine_deletion_retry_consumption c
-                ON c.retry_execution_id = e.id
+              JOIN duno_backup_artifact a ON a.id = e.backup_artifact_id
+              JOIN duno_user owner ON owner.id = a.created_by
+              LEFT JOIN duno_backup_quarantine_deletion_retry_consumption c ON c.retry_execution_id = e.id
+             WHERE (? = TRUE OR owner.id = ?
+                    OR (? = TRUE AND owner.department_id = ?)
+                    OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
              ORDER BY e.id DESC LIMIT ?
-            """, MAPPER, limit);
+            """, MAPPER, scope.departmentId(), scope.all(), scope.actorId(),
+                scope.department(), scope.departmentId(), scope.departmentTree(), limit);
     }
 
     private Execution executeUnderAdvisoryLock(Prepared prepared, long actor) {
@@ -262,6 +278,7 @@ public class BackupQuarantineDeletionExecutionService {
     public List<ReconciliationRun> listReconciliationRuns(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        requireAllScope();
         return jdbc.query("""
             SELECT id, outcome, started_at, completed_at, duration_ms, stale_candidates,
                    recovered_executions, skipped_executions, failed_executions,
@@ -291,6 +308,7 @@ public class BackupQuarantineDeletionExecutionService {
      */
     public ReconciliationStatus reconciliationStatus() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         long staleAfter = staleAfterMillis(executionTimeout);
         ReconciliationStatus databaseStatus = jdbc.queryForObject("""
             SELECT COUNT(*) FILTER (WHERE e.status = 'PREPARING') AS pending_executions,
@@ -625,6 +643,7 @@ public class BackupQuarantineDeletionExecutionService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("删除申请或对应隔离记录不存在");
         }
+        requireArtifactWithinCurrentScope(request.artifactId());
         if (!"APPROVED".equals(request.requestStatus())) {
             throw new IllegalStateException("只有双人审批通过的删除申请可以执行");
         }
@@ -806,6 +825,30 @@ public class BackupQuarantineDeletionExecutionService {
                 throw new IllegalStateException("删除失败安全审计写入失败，失败处置事务已回滚");
             }
         });
+    }
+
+    private UserDataScopeService.UserScope requireCurrentScope() {
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null) throw new IdentityAccessDeniedException("无法解析当前账户数据范围，已拒绝访问");
+        return scope;
+    }
+
+    private void requireAllScope() {
+        if (!requireCurrentScope().all()) {
+            throw new IdentityAccessDeniedException("全平台恢复对账数据仅允许 ALL 数据范围账户查看");
+        }
+    }
+
+    private void requireArtifactWithinCurrentScope(long artifactId) {
+        Long creatorId;
+        try {
+            creatorId = jdbc.queryForObject(
+                    "SELECT created_by FROM duno_backup_artifact WHERE id = ?", Long.class, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("备份记录不在当前账户的数据范围内");
+        }
+        if (creatorId == null) throw new IdentityAccessDeniedException("备份记录缺少有效创建者，已拒绝访问");
+        dataScopes.requireUserWithinCurrentScope(creatorId);
     }
 
     private void validateConfiguration() {
