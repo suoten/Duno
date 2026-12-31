@@ -396,6 +396,11 @@ jobs:
               RAISE EXCEPTION 'Expected task event mutation to be rejected';
             EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
             END;
+            BEGIN
+              TRUNCATE TABLE duno_data_model_migration_task_event;
+              RAISE EXCEPTION 'Expected task event truncation to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
 
             BEGIN
               DELETE FROM duno_data_model_migration_task WHERE id = v_task_id;
