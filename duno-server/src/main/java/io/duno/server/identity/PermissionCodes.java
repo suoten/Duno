@@ -62,7 +62,19 @@ public final class PermissionCodes {
                     || fieldCode == null || !fieldCode.matches("[a-z][a-z0-9_]{0,62}")) {
                 throw new IllegalArgumentException("数据模型或字段编码无效");
             }
-            return "data." + modelCode + ".field." + fieldCode + "." + action;
+            String fieldToken = fieldCode.substring(0, Math.min(24, fieldCode.length()))
+                    + "_" + sha256Prefix(modelCode + ":" + fieldCode);
+            return "data." + modelCode + ".field." + fieldToken + "." + action;
+        }
+
+        private static String sha256Prefix(String value) {
+            try {
+                byte[] digest = java.security.MessageDigest.getInstance("MD5")
+                        .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                return java.util.HexFormat.of().formatHex(digest).substring(0, 12);
+            } catch (java.security.NoSuchAlgorithmException impossible) {
+                throw new IllegalStateException("MD5 不可用", impossible);
+            }
         }
 
         public static String permissionCode(String modelCode, Action action) {
