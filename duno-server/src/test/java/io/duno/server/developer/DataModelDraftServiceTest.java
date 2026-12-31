@@ -31,12 +31,12 @@ class DataModelDraftServiceTest {
         var actual = List.of(
                 new DataModelDraftService.ActualIndex(
                         DataModelDraftService.physicalIndexName(modelCode, "by_tenant_name"),
-                        List.of("name", "tenant_id"), false, true, false, false, false),
+                        List.of("name", "tenant_id"), false, true, true, true, false, false, false),
                 new DataModelDraftService.ActualIndex(
                         DataModelDraftService.physicalIndexName(modelCode, "by_email"),
-                        List.of("email"), false, true, false, false, false),
+                        List.of("email"), false, true, true, true, false, false, false),
                 new DataModelDraftService.ActualIndex(
-                        "legacy_lookup", List.of("legacy_code"), false, true, false, false, false));
+                        "legacy_lookup", List.of("legacy_code"), false, true, true, true, false, false, false));
 
         var drift = DataModelDraftService.comparePhysicalIndexes(modelCode, expected, actual);
 
@@ -64,13 +64,13 @@ class DataModelDraftServiceTest {
         var actual = List.of(
                 new DataModelDraftService.ActualIndex(
                         DataModelDraftService.physicalIndexName(modelCode, "by_partial"),
-                        List.of("email"), false, true, true, false, false),
+                        List.of("email"), false, true, true, true, true, false, false),
                 new DataModelDraftService.ActualIndex(
                         DataModelDraftService.physicalIndexName(modelCode, "by_include"),
-                        List.of("tenant_id"), false, true, false, false, true),
+                        List.of("tenant_id"), false, true, true, true, false, false, true),
                 new DataModelDraftService.ActualIndex(
                         DataModelDraftService.physicalIndexName(modelCode, "by_invalid"),
-                        List.of("name"), false, false, false, false, false));
+                        List.of("name"), false, false, false, false, false, false, false));
 
         var drift = DataModelDraftService.comparePhysicalIndexes(modelCode, expected, actual);
 
@@ -78,6 +78,26 @@ class DataModelDraftServiceTest {
         assertTrue(drift.stream().anyMatch(item -> item.indexCode().equals("by_missing")
                 && item.status().equals("MISSING")));
         assertEquals(3, drift.stream().filter(item -> item.status().equals("MISMATCH")).count());
+    }
+
+    @Test
+    void physicalIndexDriftRejectsIndexesThatAreNotReadyOrLive() {
+        String modelCode = "customer_profile";
+        var expected = List.of(
+                new DataModelDraftService.IndexDefinition("by_not_ready", List.of("code"), false, 0),
+                new DataModelDraftService.IndexDefinition("by_not_live", List.of("email"), false, 1));
+        var actual = List.of(
+                new DataModelDraftService.ActualIndex(
+                        DataModelDraftService.physicalIndexName(modelCode, "by_not_ready"),
+                        List.of("code"), false, true, false, true, false, false, false),
+                new DataModelDraftService.ActualIndex(
+                        DataModelDraftService.physicalIndexName(modelCode, "by_not_live"),
+                        List.of("email"), false, true, true, false, false, false, false));
+
+        var drift = DataModelDraftService.comparePhysicalIndexes(modelCode, expected, actual);
+
+        assertEquals(2, drift.size());
+        assertTrue(drift.stream().allMatch(item -> item.status().equals("MISMATCH")));
     }
 
     @Test
