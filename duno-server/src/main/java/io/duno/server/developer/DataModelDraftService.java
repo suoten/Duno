@@ -540,7 +540,9 @@ public class DataModelDraftService {
         pageProps.putObject("page").put("type", "integer").put("minimum", 0);
         pageProps.putObject("size").put("type", "integer").put("minimum", 1).put("maximum", 200);
         pageProps.putObject("total").put("type", "integer").put("minimum", 0);
-        page.putArray("required").add("items").add("page").add("size").add("total");
+        pageProps.putObject("redactedFields").put("type", "array")
+                .putObject("items").put("type", "string");
+        page.putArray("required").add("items").add("page").add("size").add("total").add("redactedFields");
         root.putObject("x-duno-release").put("modelId", contract.modelId())
                 .put("modelCode", contract.modelCode()).put("releaseNumber", contract.releaseNumber())
                 .put("releaseSha256", contract.releaseSha256());
@@ -549,7 +551,7 @@ public class DataModelDraftService {
             return new OpenApiPreview(contract.modelId(), contract.modelCode(), contract.releaseNumber(),
                     contract.releaseSha256(), sha256(document), document,
                     List.of("OpenAPI 3.1.0 文档由不可变发布快照生成；不代表运行时 API 已注册。",
-                            "扩展字段 x-duno-required-permission 与 x-duno-row-data-scope 描述预期授权要求；实际服务端仍须实现并验证。",
+                            "扩展字段 x-duno-required-permission、x-duno-row-data-scope、x-duno-sensitive 和字段级 read/write permission 描述服务端授权要求；LIST 的 redactedFields 标识被隐藏的敏感字段。",
                             "关联关系保留在 CRUD 契约中；此版本尚未生成关联对象展开/嵌套写入 schema。",
                             "DELETE 未生成；未定义软删除和保留策略。"));
         } catch (java.io.IOException impossible) {
