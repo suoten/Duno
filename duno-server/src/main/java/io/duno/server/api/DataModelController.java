@@ -5,6 +5,7 @@ import io.duno.server.developer.DataModelDraftService;
 import io.duno.server.developer.DataModelDraftService.FieldDefinition;
 import io.duno.server.developer.DataModelRelationService;
 import io.duno.server.developer.ModelReleaseDdlManifestService;
+import io.duno.server.developer.ModelRecordQueryService;
 import io.duno.server.developer.DataModelRelationService.RelationDefinition;
 import io.duno.server.developer.DataModelRelationService.RelationSqlPreview;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,12 +28,15 @@ public class DataModelController {
     private final DataModelDraftService models;
     private final DataModelRelationService relations;
     private final ModelReleaseDdlManifestService releaseDdlManifests;
+    private final ModelRecordQueryService recordQueries;
 
     public DataModelController(DataModelDraftService models, DataModelRelationService relations,
-                               ModelReleaseDdlManifestService releaseDdlManifests) {
+                               ModelReleaseDdlManifestService releaseDdlManifests,
+                               ModelRecordQueryService recordQueries) {
         this.models = models;
         this.relations = relations;
         this.releaseDdlManifests = releaseDdlManifests;
+        this.recordQueries = recordQueries;
     }
 
     @GetMapping
@@ -84,6 +88,15 @@ public class DataModelController {
     public ApiResponse<DataModelDraftService.ModelSchemaDrift> schemaDrift(
             @PathVariable long modelId, HttpServletRequest request) {
         return ApiResponse.ok(models.schemaDrift(modelId), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/records")
+    public ApiResponse<ModelRecordQueryService.RecordPage> records(
+            @PathVariable @Min(1) long modelId,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.list(modelId, page, pageSize), traceId(request));
     }
 
     @GetMapping("/{modelId}/releases")
