@@ -224,6 +224,7 @@ public class ModelReleaseDdlManifestService {
                        t.plan_sha256 AS task_plan_sha256,
                        t.install_release_number, t.install_release_sha256, t.install_table_name,
                        t.install_manifest_sha256, t.install_database_name, t.install_schema_name,
+                       t.install_manifest_snapshot::text AS install_manifest_snapshot,
                        r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.recorded_by, r.target_draft_version, r.from_release,
                        r.table_name AS record_table_name,
@@ -286,7 +287,7 @@ public class ModelReleaseDdlManifestService {
                             rs.getString("status"), rs.getBoolean("execution_enabled"),
                             boundRelease, boundDigest, boundTable,
                             rs.getString("install_manifest_sha256"), rs.getString("install_database_name"),
-                            rs.getString("install_schema_name"));
+                            rs.getString("install_schema_name"), rs.getString("install_manifest_snapshot"));
                 }, taskId);
         if (target == null) throw new IllegalArgumentException("迁移任务不存在");
         requireModelWithinCurrentScope(target.modelId());
@@ -313,9 +314,13 @@ public class ModelReleaseDdlManifestService {
         }
 
         if (target.manifestSha256() != null) {
+            boolean persistedManifestValid = verifyInstallManifestSnapshot(
+                    target.databaseName(), target.schemaName(), target.releaseSha256(),
+                    target.manifestSnapshot(), target.manifestSha256());
             if (target.manifestSha256().equals(recomputedDigest)
                     && target.databaseName().equals(plan.databaseName())
-                    && java.util.Objects.equals(target.schemaName(), plan.targetSchema())) {
+                    && java.util.Objects.equals(target.schemaName(), plan.targetSchema())
+                    && persistedManifestValid) {
                 return new InstallManifestBinding(target.id(), target.modelId(), target.releaseNumber(),
                         target.manifestSha256(), target.databaseName(), target.schemaName(),
                         plan.statements().size(), true, true, false);
@@ -712,7 +717,8 @@ public class ModelReleaseDdlManifestService {
 
     private record TaskInstallTarget(long id, long modelId, String status, boolean executionEnabled,
                                      Integer releaseNumber, String releaseSha256, String tableName,
-                                     String manifestSha256, String databaseName, String schemaName) { }
+                                     String manifestSha256, String databaseName, String schemaName,
+                                     String manifestSnapshot) { }
     private record InstallManifestSnapshot(int formatVersion, List<String> statements) { }
     private record ModelState(String modelCode, String status, int version, int publishedVersion) { }
     private record DdlEnvironment(String databaseName, String schemaName,
