@@ -86,7 +86,7 @@ public class UserDataScopeService {
             Integer visible = jdbc.queryForObject("""
                     WITH RECURSIVE actor_department_tree(id) AS (
                         SELECT id FROM duno_department WHERE id = ?
-                        UNION ALL
+                        UNION
                         SELECT child.id FROM duno_department child
                         JOIN actor_department_tree parent ON child.parent_id = parent.id
                         WHERE child.status = 'ACTIVE'
