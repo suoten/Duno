@@ -91,7 +91,7 @@ public class ModelRecordQueryService {
         parameters.add(recordId);
         parameters.addAll(predicate.parameters());
         List<Map<String, Object>> rows = jdbc.queryForList(sql, parameters.toArray());
-        if (rows.isEmpty()) throw new IllegalArgumentException("业务记录不存在");
+        if (rows.isEmpty()) throw new ModelRecordNotFoundException();
         return immutableRows(rows).get(0);
     }
 
@@ -163,8 +163,8 @@ public class ModelRecordQueryService {
             visibleParameters.addAll(predicate.parameters());
             List<Long> current = jdbc.query(visibleSql,
                     (rs, rowNum) -> rs.getLong(1), visibleParameters.toArray());
-            if (current.isEmpty()) throw new IllegalArgumentException("业务记录不存在");
-            throw new IllegalStateException("业务记录已被其他操作修改，请刷新后重试");
+            if (current.isEmpty()) throw new ModelRecordNotFoundException();
+            throw new ModelRecordVersionConflictException();
         }
         long newVersion = versions.get(0);
         auditRecordMutation(scope.actorId(), modelId, recordId,
