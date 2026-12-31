@@ -1106,6 +1106,7 @@ function resetModelDraft() {
   modelMigrationApprovals.value = []
   modelMigrationPreflights.value = {}
   modelMigrationTasks.value = []
+  modelMigrationTaskManifestBindings.value = {}
   modelPreview.value = null
   modelReleases.value = []
   modelReleaseDdlPlan.value = null
@@ -1138,6 +1139,7 @@ async function loadDataModels() {
   }
 }
 async function openDataModel(modelId: number) {
+  modelMigrationTaskManifestBindings.value = {}
   modelReleaseDdlPlan.value = null
   modelReleaseDdlPlanLoading.value = null
   modelMigrationPlan.value = null
