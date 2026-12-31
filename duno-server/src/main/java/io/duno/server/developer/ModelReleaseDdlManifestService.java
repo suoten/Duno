@@ -220,18 +220,74 @@ public class ModelReleaseDdlManifestService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
         TaskInstallTarget target = jdbc.query("""
-                SELECT t.id, t.model_id, t.status, t.execution_enabled,
+                SELECT t.id, t.model_id, t.status, t.execution_enabled, t.created_by AS task_created_by,
+                       t.plan_sha256 AS task_plan_sha256,
                        t.install_release_number, t.install_release_sha256, t.install_table_name,
-                       t.install_manifest_sha256, t.install_database_name, t.install_schema_name
+                       t.install_manifest_sha256, t.install_database_name, t.install_schema_name,
+                       r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
+                       r.recorded_by, r.target_draft_version, r.from_release,
+                       r.table_name AS record_table_name,
+                       a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
+                       a.decided_by AS approval_decided_by,
+                       m.status AS model_status, m.version AS model_version,
+                       m.published_version,
+                       ir.sql_sha256 AS current_release_sha256,
+                       ir.table_name AS current_release_table_name,
+                       ir.snapshot::text AS install_release_snapshot
                   FROM duno_data_model_migration_task t
+                  JOIN duno_data_model_migration_record r ON r.id = t.migration_record_id
+                  JOIN duno_data_model_migration_approval a ON a.migration_record_id = r.id
+                  JOIN duno_data_model m ON m.id = t.model_id
+                  LEFT JOIN duno_data_model_release ir
+                    ON ir.model_id = t.model_id AND ir.release_number = t.install_release_number
                  WHERE t.id = ?
-                 FOR UPDATE
-                """, rs -> rs.next() ? new TaskInstallTarget(
-                rs.getLong("id"), rs.getLong("model_id"), rs.getString("status"),
-                rs.getBoolean("execution_enabled"), (Integer) rs.getObject("install_release_number"),
-                rs.getString("install_release_sha256"), rs.getString("install_table_name"),
-                rs.getString("install_manifest_sha256"), rs.getString("install_database_name"),
-                rs.getString("install_schema_name")) : null, taskId);
+                 FOR UPDATE OF t, r, a, m
+                """, rs -> {
+                    if (!rs.next()) return null;
+                    String taskDigest = rs.getString("task_plan_sha256");
+                    String recordDigest = rs.getString("record_plan_sha256");
+                    String planSnapshot = rs.getString("plan_snapshot");
+                    int fromRelease = rs.getInt("from_release");
+                    int modelVersion = rs.getInt("model_version");
+                    int targetDraftVersion = rs.getInt("target_draft_version");
+                    int publishedVersion = rs.getInt("published_version");
+                    java.sql.Timestamp expiry = rs.getTimestamp("expires_at");
+                    java.time.Instant expiresAt = expiry == null ? null : expiry.toInstant();
+                    Long approvalDecider = (Long) rs.getObject("approval_decided_by");
+                    boolean integrity = taskDigest != null && taskDigest.equals(recordDigest)
+                            && DataModelDraftService.verifyMigrationPlanSnapshot(planSnapshot, recordDigest);
+                    boolean approvalIndependent = DataModelDraftService.isMigrationApprovalIndependent(
+                            approvalDecider, rs.getLong("recorded_by"));
+                    boolean approvalValid = recordDigest != null
+                            && recordDigest.equals(rs.getString("approval_hash"))
+                            && approvalIndependent
+                            && DataModelDraftService.isMigrationApprovalUsable(
+                                    rs.getString("decision"), planSnapshot, recordDigest, expiresAt,
+                                    rs.getString("model_status"), modelVersion, targetDraftVersion,
+                                    publishedVersion, fromRelease, java.time.Instant.now());
+                    boolean taskCreatorIndependent = DataModelDraftService.isMigrationTaskCreatorIndependent(
+                            rs.getLong("task_created_by"), rs.getLong("recorded_by"),
+                            approvalDecider == null ? -1L : approvalDecider);
+                    boolean draftCurrent = "DRAFT".equals(rs.getString("model_status"))
+                            && modelVersion == targetDraftVersion && publishedVersion == fromRelease;
+                    Integer boundRelease = (Integer) rs.getObject("install_release_number");
+                    String boundDigest = rs.getString("install_release_sha256");
+                    String boundTable = rs.getString("install_table_name");
+                    boolean releaseContractValid = DataModelDraftService.isReleaseContractBindingValid(
+                            fromRelease, boundRelease, boundDigest, boundTable,
+                            rs.getString("current_release_sha256"), rs.getString("current_release_table_name"),
+                            rs.getString("install_release_snapshot"))
+                            && java.util.Objects.equals(rs.getString("record_table_name"), boundTable);
+                    if (!integrity || !approvalValid || !approvalIndependent || !taskCreatorIndependent
+                            || !draftCurrent || !releaseContractValid) {
+                        throw new IllegalStateException("迁移任务审批、职责分离、版本或发布契约复核失败，已阻止安装清单绑定");
+                    }
+                    return new TaskInstallTarget(rs.getLong("id"), rs.getLong("model_id"),
+                            rs.getString("status"), rs.getBoolean("execution_enabled"),
+                            boundRelease, boundDigest, boundTable,
+                            rs.getString("install_manifest_sha256"), rs.getString("install_database_name"),
+                            rs.getString("install_schema_name"));
+                }, taskId);
         if (target == null) throw new IllegalArgumentException("迁移任务不存在");
         requireModelWithinCurrentScope(target.modelId());
         if (!"PREPARED".equals(target.status()) || target.executionEnabled()
