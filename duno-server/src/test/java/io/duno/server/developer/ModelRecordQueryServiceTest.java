@@ -223,6 +223,9 @@ class ModelRecordQueryServiceTest {
         var denied = ModelRecordQueryService.filterReadableFields(List.of(ordinary, sensitive), Set.of());
         assertEquals(List.of(ordinary), denied.fields());
         assertEquals(List.of("tax_identifier"), denied.redactedFields());
+        String deniedSql = ModelRecordQueryService.buildSelectSql(
+                "duno_biz_customer_profile_12345678", denied.fields(), "TRUE");
+        assertFalse(deniedSql.contains("tax_identifier"));
 
         var granted = ModelRecordQueryService.filterReadableFields(
                 List.of(ordinary, sensitive), Set.of("tax_identifier"));
