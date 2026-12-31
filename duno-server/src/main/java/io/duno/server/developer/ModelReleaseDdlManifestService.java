@@ -232,6 +232,16 @@ public class ModelReleaseDdlManifestService {
         if (release == null || !expectedTable.equals(release.tableName())
                 || !DataModelDraftService.verifyReleaseSnapshot(
                         release.tableName(), release.sqlSha256(), release.snapshot())) return false;
+        ModelState targetState = jdbc.query("""
+                SELECT model_code, status, version, published_version
+                  FROM duno_data_model WHERE id = ?
+                """, rs -> rs.next() ? new ModelState(rs.getString("model_code"),
+                rs.getString("status"), rs.getInt("version"), rs.getInt("published_version")) : null,
+                modelId);
+        if (targetState == null || !modelCode.equals(targetState.modelCode())
+                || !isReleaseCurrent(targetState.status(), targetState.version(),
+                        targetState.publishedVersion(), release.releaseNumber(),
+                        release.sourceModelVersion())) return false;
         try {
             var root = JSON.readTree(release.snapshot());
             if (!modelCode.equals(root.path("modelCode").asText(null))
