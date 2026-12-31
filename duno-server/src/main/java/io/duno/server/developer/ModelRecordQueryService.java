@@ -128,7 +128,7 @@ public class ModelRecordQueryService {
         }
 
         ModelContext target = resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
-        validateRelationFieldCompatibility(sourceField, target.contract(), relation.targetFieldCode());
+        validateRelationFieldCompatibility(sourceField, target.contract().fields(), relation.targetFieldCode());
         ModelRecordDataScopeSql.SqlPredicate targetScope =
                 ModelRecordDataScopeSql.forAlias("target_row", target.scope());
         String targetSql = "SELECT " + selectedColumns(target.contract().fields())
@@ -144,15 +144,15 @@ public class ModelRecordQueryService {
     }
 
     static void validateRelationFieldCompatibility(
-            DataModelDraftService.FieldDefinition sourceField, ReleaseContract targetContract,
-            String targetFieldCode) {
+            DataModelDraftService.FieldDefinition sourceField,
+            List<DataModelDraftService.FieldDefinition> targetFields, String targetFieldCode) {
         if ("id".equals(targetFieldCode)) {
             if (!Set.of("INTEGER", "LONG").contains(sourceField.fieldType())) {
                 throw new IllegalStateException("关联源字段与目标 ID 类型不兼容，已阻止读取");
             }
             return;
         }
-        DataModelDraftService.FieldDefinition targetField = targetContract.fields().stream()
+        DataModelDraftService.FieldDefinition targetField = targetFields.stream()
                 .filter(field -> targetFieldCode.equals(field.fieldCode()))
                 .findFirst().orElseThrow(() -> new IllegalStateException(
                         "关联目标字段已不在目标模型最新发布版本中，已阻止读取"));
