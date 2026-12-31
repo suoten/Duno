@@ -1153,7 +1153,7 @@ public class DataModelDraftService {
         PreflightEvidenceSnapshot evidence = new PreflightEvidenceSnapshot(
                 recordId, modelId, preflight.planSha256(), preflight.integrityVerified(),
                 preflight.approvalValid(), preflight.draftCurrent(), preflight.reviewReady(),
-                false, recordedAt, expiresAt, preflight.blockers());
+                false, recordedAt.toString(), expiresAt.toString(), preflight.blockers());
         try {
             String snapshot = JSON.writeValueAsString(evidence);
             snapshot = jdbc.queryForObject("SELECT ?::jsonb::text", String.class, snapshot);
@@ -1881,8 +1881,8 @@ public class DataModelDraftService {
     public record PreflightEvidenceSnapshot(long recordId, long modelId, String planSha256,
                                             boolean integrityVerified, boolean approvalValid,
                                             boolean draftCurrent, boolean reviewReady,
-                                            boolean executionEnabled, Instant recordedAt,
-                                            Instant expiresAt, List<String> blockers) { }
+                                            boolean executionEnabled, String recordedAt,
+                                            String expiresAt, List<String> blockers) { }
     public record MigrationPreflight(long recordId, long modelId, String planSha256,
                                      boolean integrityVerified, boolean approvalValid,
                                      boolean draftCurrent, boolean reviewReady,
