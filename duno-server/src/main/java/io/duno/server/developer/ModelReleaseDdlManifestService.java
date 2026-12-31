@@ -100,6 +100,10 @@ public class ModelReleaseDdlManifestService {
 
             List<Dependency> dependencies = new ArrayList<>();
             List<String> blockers = new ArrayList<>();
+            boolean sourceTablePresent = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT to_regclass(format('%I.%I', current_schema(), ?)) IS NOT NULL
+                    """, Boolean.class, release.tableName()));
+            if (sourceTablePresent) blockers.add("目标物理表或同名数据库对象已存在，首次安装必须 fail closed");
             Map<Long, List<DataModelDraftService.FieldDefinition>> targetFields = new LinkedHashMap<>();
             for (Map.Entry<Long, String> target : targetModelCodes.entrySet()) {
                 long targetId = target.getKey();
@@ -137,7 +141,7 @@ public class ModelReleaseDdlManifestService {
             }
             blockers.add("当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单");
             return new ReleaseDdlPlan(modelId, release.releaseNumber(), release.tableName(),
-                    release.sqlSha256(), true, true, List.copyOf(statements),
+                    release.sqlSha256(), true, true, sourceTablePresent, List.copyOf(statements),
                     List.copyOf(dependencies), List.copyOf(blockers), false);
         } catch (java.io.IOException invalidSnapshot) {
             throw new IllegalStateException("发布快照中的 DDL 元数据无法读取", invalidSnapshot);
@@ -147,8 +151,11 @@ public class ModelReleaseDdlManifestService {
     private static List<DataModelDraftService.FieldDefinition> readFields(String snapshot) {
         try {
             var root = JSON.readTree(snapshot);
-            return root.has("fields") ? JSON.readValue(root.path("fields").toString(),
-                    new TypeReference<List<DataModelDraftService.FieldDefinition>>() { }) : List.of();
+            List<DataModelDraftService.FieldDefinition> fields = root.has("fields")
+                    ? JSON.readValue(root.path("fields").toString(),
+                            new TypeReference<List<DataModelDraftService.FieldDefinition>>() { }) : List.of();
+            DataModelDraftService.validateFields(fields);
+            return fields;
         } catch (java.io.IOException invalidSnapshot) {
             throw new IllegalStateException("关系目标发布字段无法读取", invalidSnapshot);
         }
@@ -233,6 +240,7 @@ public class ModelReleaseDdlManifestService {
 
     public record ReleaseDdlPlan(long modelId, int releaseNumber, String tableName, String sqlSha256,
                                  boolean releaseIntegrityVerified, boolean canonicalSqlVerified,
-                                 List<String> statements, List<Dependency> dependencies,
-                                 List<String> blockers, boolean executionAvailable) { }
+                                 boolean sourceTablePresent, List<String> statements,
+                                 List<Dependency> dependencies, List<String> blockers,
+                                 boolean executionAvailable) { }
 }
