@@ -99,6 +99,13 @@ public class DataModelController {
         return ApiResponse.ok(models.crudContract(modelId, releaseNumber), traceId(request));
     }
 
+    @GetMapping("/{modelId}/releases/{releaseNumber}/source-preview")
+    public ApiResponse<DataModelDraftService.CrudSourcePreview> crudSourcePreview(
+            @PathVariable long modelId, @PathVariable @Min(1) int releaseNumber,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.crudSourcePreview(modelId, releaseNumber), traceId(request));
+    }
+
     @PostMapping("/{modelId}/releases")
     public ApiResponse<DataModelDraftService.ModelRelease> publish(
             @PathVariable long modelId, @Valid @RequestBody PublishRequest body,
