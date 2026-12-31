@@ -129,6 +129,12 @@ public class DataModelController {
         return ApiResponse.ok(models.prepareMigrationTask(recordId), traceId(request));
     }
 
+    @PostMapping("/migration-tasks/{taskId}/install-manifest")
+    public ApiResponse<ModelReleaseDdlManifestService.InstallManifestBinding> bindMigrationTaskInstallManifest(
+            @PathVariable long taskId, HttpServletRequest request) {
+        return ApiResponse.ok(releaseDdlManifests.bindToMigrationTask(taskId), traceId(request));
+    }
+
     @GetMapping("/migration-tasks/{taskId}/inspection")
     public ApiResponse<DataModelDraftService.MigrationTaskInspection> inspectMigrationTask(
             @PathVariable long taskId, HttpServletRequest request) {
