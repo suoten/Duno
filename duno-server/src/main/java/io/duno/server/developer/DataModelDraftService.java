@@ -386,6 +386,93 @@ public class DataModelDraftService {
                         rs.getString("snapshot"))), modelId);
     }
 
+    /**
+     * Builds a read-only CRUD API contract from an integrity-verified immutable release.
+     * This describes future generated endpoints; it does not register routes or execute SQL.
+     */
+    @Transactional(readOnly = true)
+    public CrudContract crudContract(long modelId, int releaseNumber) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (releaseNumber < 1) throw new IllegalArgumentException("发布版本必须大于0");
+        ModelSummary model = findSummary(modelId);
+        String snapshot = jdbc.query("""
+                SELECT snapshot::text
+                  FROM duno_data_model_release
+                 WHERE model_id = ? AND release_number = ?
+                """, rs -> rs.next() ? rs.getString(1) : null, modelId, releaseNumber);
+        if (snapshot == null) throw new IllegalArgumentException("指定模型发布版本不存在");
+        try {
+            var root = JSON.readTree(snapshot);
+            String tableName = root.path("tableName").asText("");
+            String sqlSha256 = root.path("sqlSha256").asText("");
+            if (tableName.isBlank() || sqlSha256.isBlank()
+                    || !verifyReleaseSnapshot(tableName, sqlSha256, snapshot)) {
+                throw new IllegalStateException("发布快照完整性校验失败，已阻止生成 CRUD 契约");
+            }
+            List<FieldDefinition> fields = JSON.readValue(root.path("fields").toString(),
+                    new TypeReference<List<FieldDefinition>>() { });
+            List<ModelRelationDefinition> relations = root.has("relations")
+                    ? JSON.readValue(root.path("relations").toString(),
+                            new TypeReference<List<ModelRelationDefinition>>() { })
+                    : List.of();
+            return buildCrudContract(model, releaseNumber, tableName, sqlSha256, fields, relations);
+        } catch (java.io.IOException invalidSnapshot) {
+            throw new IllegalStateException("发布快照无法解析，已阻止生成 CRUD 契约", invalidSnapshot);
+        }
+    }
+
+    static CrudContract buildCrudContract(ModelSummary model, int releaseNumber, String tableName,
+                                          String sqlSha256, List<FieldDefinition> fields,
+                                          List<ModelRelationDefinition> relations) {
+        if (model == null || releaseNumber < 1 || tableName == null || tableName.isBlank()
+                || sqlSha256 == null || !sqlSha256.matches("[a-f0-9]{64}")
+                || fields == null || relations == null) {
+            throw new IllegalArgumentException("CRUD 契约输入无效");
+        }
+        List<CrudFieldContract> fieldContracts = fields.stream().map(field -> {
+            if (field == null || field.fieldCode() == null
+                    || !field.fieldCode().matches("[a-z][a-z0-9_]{0,62}")) {
+                throw new IllegalArgumentException("发布字段编码无效");
+            }
+            String type = switch (field.fieldType()) {
+                case "STRING" -> "string";
+                case "INTEGER", "LONG" -> "integer";
+                case "DECIMAL" -> "number";
+                case "BOOLEAN" -> "boolean";
+                case "DATE", "DATETIME" -> "string";
+                default -> throw new IllegalArgumentException("发布字段类型不受支持：" + field.fieldType());
+            };
+            return new CrudFieldContract(field.fieldCode(), field.fieldName(), field.fieldType(),
+                    type, field.required(), field.lengthLimit(), field.uniqueValue(),
+                    field.fieldType().equals("DATE") ? "date" :
+                            field.fieldType().equals("DATETIME") ? "date-time" : null);
+        }).toList();
+        List<CrudRelationContract> relationContracts = relations.stream().map(relation ->
+                new CrudRelationContract(relation.relationCode(), relation.targetModelId(),
+                        relation.sourceFieldCode(), relation.targetFieldCode(),
+                        relation.onDelete(), relation.onUpdate())).toList();
+        String base = "/api/v1/data/" + model.modelCode();
+        List<CrudOperationContract> operations = List.of(
+                new CrudOperationContract("LIST", "GET", base,
+                        "分页查询记录；默认 page=0、size=20，size 最大 200",
+                        "data." + model.modelCode() + ".read"),
+                new CrudOperationContract("READ", "GET", base + "/{id}",
+                        "读取单条记录；必须应用当前用户数据范围",
+                        "data." + model.modelCode() + ".read"),
+                new CrudOperationContract("CREATE", "POST", base,
+                        "创建记录；服务端校验必填、长度、唯一性和关联目标",
+                        "data." + model.modelCode() + ".create"),
+                new CrudOperationContract("UPDATE", "PATCH", base + "/{id}",
+                        "局部更新记录；服务端校验字段白名单、版本冲突和数据范围",
+                        "data." + model.modelCode() + ".update"));
+        return new CrudContract(model.id(), model.modelCode(), model.modelName(), releaseNumber,
+                tableName, sqlSha256, base, operations, fieldContracts, relationContracts,
+                List.of("契约来自不可变发布快照；生成前必须再次验证摘要。",
+                        "此接口仅预览契约，不注册运行时路由、不读写业务表、不执行 DDL。",
+                        "DELETE 未生成：模型尚无明确的软删除/保留策略元数据。",
+                        "运行时实现必须执行服务端操作权限、行级数据范围和关联目标范围检查。"));
+    }
+
     @Transactional(readOnly = true)
     public ModelMigrationPlan migrationPlan(long modelId) {
         ModelDetail current = get(modelId);
@@ -2041,6 +2128,18 @@ public class DataModelDraftService {
     private record ExpectedColumn(String type, Integer length, boolean nullable,
                                   Integer precision, Integer scale, boolean unique,
                                   boolean primaryKey) { }
+    public record CrudContract(long modelId, String modelCode, String modelName, int releaseNumber,
+                               String tableName, String releaseSha256, String basePath,
+                               List<CrudOperationContract> operations, List<CrudFieldContract> fields,
+                               List<CrudRelationContract> relations, List<String> notes) { }
+    public record CrudOperationContract(String operation, String method, String path,
+                                        String behavior, String requiredPermission) { }
+    public record CrudFieldContract(String fieldCode, String fieldName, String sourceType,
+                                    String jsonType, boolean requiredOnCreate, Integer maxLength,
+                                    boolean unique, String format) { }
+    public record CrudRelationContract(String relationCode, long targetModelId,
+                                       String sourceFieldCode, String targetFieldCode,
+                                       String onDelete, String onUpdate) { }
     public record ModelDetail(ModelSummary model, List<FieldDefinition> fields,
                               List<IndexDefinition> indexes) { }
     public record IndexDefinition(String indexCode, List<String> fieldCodes,
