@@ -11,9 +11,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HexFormat;
@@ -24,19 +27,22 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Read-only business-record query service. Dynamic identifiers are derived only
- * from an integrity-verified immutable model release; all values remain bind parameters.
+ * Business-record runtime operations. Identifiers come only from an integrity-verified
+ * immutable release; values are validated and always bound as SQL parameters.
  */
 @Service
 public class ModelRecordQueryService {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_PAGE = 1_000_000;
+    private static final int MAX_TEXT_LENGTH = 10_000;
     private static final List<String> SYSTEM_COLUMNS = List.of(
             "id", "created_by", "updated_by", "version", "created_at", "updated_at");
     private static final Set<String> RESERVED_FIELDS = Set.of(
             "id", "created_at", "updated_at", "created_by", "updated_by",
             "deleted_at", "tenant_id", "version");
+    private static final Set<String> FIELD_TYPES = Set.of(
+            "STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "DATETIME");
 
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
@@ -52,6 +58,122 @@ public class ModelRecordQueryService {
     @Transactional(readOnly = true)
     public RecordPage list(long modelId, int page, int pageSize) {
         validatePage(modelId, page, pageSize);
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
+        ModelRecordDataScopeSql.SqlPredicate predicate =
+                ModelRecordDataScopeSql.forAlias("record_row", context.scope());
+        String from = " FROM \"" + context.contract().tableName()
+                + "\" record_row WHERE " + predicate.sql();
+        List<Object> countParameters = new ArrayList<>(predicate.parameters());
+        Long total = jdbc.queryForObject("SELECT COUNT(*)" + from, Long.class, countParameters.toArray());
+        if (total == null) total = 0L;
+
+        long offset = Math.multiplyExact((long) page - 1L, pageSize);
+        String select = buildSelectSql(context.contract().tableName(),
+                context.contract().fields(), predicate.sql());
+        List<Object> queryParameters = new ArrayList<>(predicate.parameters());
+        queryParameters.add(pageSize);
+        queryParameters.add(offset);
+        List<Map<String, Object>> rows = immutableRows(jdbc.queryForList(select, queryParameters.toArray()));
+        return new RecordPage(modelId, context.contract().modelCode(), context.contract().releaseNumber(),
+                context.contract().releaseSha256(), page, pageSize, total, rows);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> get(long modelId, long recordId) {
+        validateRecordIds(modelId, recordId);
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
+        ModelRecordDataScopeSql.SqlPredicate predicate =
+                ModelRecordDataScopeSql.forAlias("record_row", context.scope());
+        String sql = "SELECT " + selectedColumns(context.contract().fields())
+                + " FROM \"" + context.contract().tableName() + "\" record_row"
+                + " WHERE record_row.\"id\" = ? AND " + predicate.sql();
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(recordId);
+        parameters.addAll(predicate.parameters());
+        List<Map<String, Object>> rows = jdbc.queryForList(sql, parameters.toArray());
+        if (rows.isEmpty()) throw new IllegalArgumentException("业务记录不存在");
+        return immutableRows(rows).get(0);
+    }
+
+    @Transactional
+    public CreatedRecord create(long modelId, Map<String, Object> values) {
+        validateModelId(modelId);
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.CREATE);
+        Map<String, Object> normalized = normalizeValues(context.contract().fields(), values, true);
+        long actorId = context.scope().actorId();
+        List<String> columns = new ArrayList<>();
+        List<String> placeholders = new ArrayList<>();
+        List<Object> parameters = new ArrayList<>();
+        normalized.forEach((field, value) -> {
+            columns.add("\"" + field + "\"");
+            placeholders.add("?");
+            parameters.add(value);
+        });
+        columns.add("\"created_by\"");
+        columns.add("\"updated_by\"");
+        columns.add("\"version\"");
+        placeholders.add("?");
+        placeholders.add("?");
+        placeholders.add("1");
+        parameters.add(actorId);
+        parameters.add(actorId);
+        String sql = "INSERT INTO \"" + context.contract().tableName() + "\" ("
+                + String.join(", ", columns) + ") VALUES ("
+                + String.join(", ", placeholders) + ") RETURNING \"id\"";
+        Long recordId = jdbc.queryForObject(sql, Long.class, parameters.toArray());
+        if (recordId == null || recordId < 1) throw new IllegalStateException("业务记录创建未返回有效ID");
+        auditRecordMutation(actorId, modelId, recordId, "DATA_MODEL_RECORD_CREATED", 1L);
+        return new CreatedRecord(recordId, 1L);
+    }
+
+    @Transactional
+    public UpdatedRecord update(long modelId, long recordId, long expectedVersion,
+                                Map<String, Object> values) {
+        validateRecordIds(modelId, recordId);
+        if (expectedVersion < 1) throw new IllegalArgumentException("记录版本必须大于0");
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.UPDATE);
+        Map<String, Object> normalized = normalizeValues(context.contract().fields(), values, false);
+        UserDataScopeService.UserScope scope = context.scope();
+        ModelRecordDataScopeSql.SqlPredicate predicate =
+                ModelRecordDataScopeSql.forAlias("record_row", scope);
+        List<String> assignments = new ArrayList<>();
+        List<Object> parameters = new ArrayList<>();
+        normalized.forEach((field, value) -> {
+            assignments.add("\"" + field + "\" = ?");
+            parameters.add(value);
+        });
+        assignments.add("\"updated_by\" = ?");
+        parameters.add(scope.actorId());
+        assignments.add("\"updated_at\" = CURRENT_TIMESTAMP");
+        assignments.add("\"version\" = \"version\" + 1");
+        parameters.add(recordId);
+        parameters.add(expectedVersion);
+        parameters.addAll(predicate.parameters());
+        String sql = "UPDATE \"" + context.contract().tableName() + "\" record_row SET "
+                + String.join(", ", assignments)
+                + " WHERE record_row.\"id\" = ? AND record_row.\"version\" = ? AND "
+                + predicate.sql() + " RETURNING record_row.\"version\"";
+        List<Long> versions = jdbc.query(sql, (rs, rowNum) -> rs.getLong(1), parameters.toArray());
+        if (versions.isEmpty()) {
+            // Do not disclose records outside the actor's row scope.
+            String visibleSql = "SELECT record_row.\"version\" FROM \"" + context.contract().tableName()
+                    + "\" record_row WHERE record_row.\"id\" = ? AND " + predicate.sql();
+            List<Object> visibleParameters = new ArrayList<>();
+            visibleParameters.add(recordId);
+            visibleParameters.addAll(predicate.parameters());
+            List<Long> current = jdbc.query(visibleSql,
+                    (rs, rowNum) -> rs.getLong(1), visibleParameters.toArray());
+            if (current.isEmpty()) throw new IllegalArgumentException("业务记录不存在");
+            throw new IllegalStateException("业务记录已被其他操作修改，请刷新后重试");
+        }
+        long newVersion = versions.get(0);
+        auditRecordMutation(scope.actorId(), modelId, recordId,
+                "DATA_MODEL_RECORD_UPDATED", newVersion);
+        return new UpdatedRecord(recordId, newVersion);
+    }
+
+    private ModelContext resolveContext(long modelId, PermissionCodes.DataModel.Action action) {
+        validateModelId(modelId);
         Map<String, Object> model;
         try {
             model = jdbc.queryForMap("""
@@ -62,49 +184,26 @@ public class ModelRecordQueryService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("数据模型不存在");
         }
-
         String modelCode = stringValue(model.get("model_code"));
         if (modelCode == null || !modelCode.matches("[a-z][a-z0-9_]{1,62}")) {
             throw new IllegalStateException("模型编码无效，已拒绝访问业务数据");
         }
-        authorization.requireDataModelPermission(modelCode, PermissionCodes.DataModel.Action.READ);
-
+        authorization.requireDataModelPermission(modelCode, action);
         Object creatorValue = model.get("created_by");
         if (!(creatorValue instanceof Number creator) || creator.longValue() < 1) {
             throw new IdentityAccessDeniedException("数据模型缺少有效创建者，已拒绝访问");
         }
         dataScopes.requireUserWithinCurrentScope(creator.longValue());
-
         if ("ARCHIVED".equals(stringValue(model.get("status")))) {
-            throw new IllegalStateException("模型当前状态不允许查询业务记录");
+            throw new IllegalStateException("模型当前状态不允许访问业务记录");
         }
         Object releaseValue = model.get("published_version");
         if (!(releaseValue instanceof Number releaseNumber) || releaseNumber.intValue() < 1) {
-            throw new IllegalStateException("模型尚无已发布版本，无法查询业务记录");
+            throw new IllegalStateException("模型尚无已发布版本，无法访问业务记录");
         }
-
         ReleaseContract contract = loadLatestRelease(modelId, modelCode, releaseNumber.intValue());
         verifyPhysicalTable(contract);
-        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
-        ModelRecordDataScopeSql.SqlPredicate predicate =
-                ModelRecordDataScopeSql.forAlias("record_row", scope);
-
-        String from = " FROM \"" + contract.tableName() + "\" record_row WHERE " + predicate.sql();
-        List<Object> countParameters = new ArrayList<>(predicate.parameters());
-        Long total = jdbc.queryForObject("SELECT COUNT(*)" + from, Long.class, countParameters.toArray());
-        if (total == null) total = 0L;
-
-        long offset = Math.multiplyExact((long) page - 1L, pageSize);
-        String select = buildSelectSql(contract.tableName(), contract.fields(), predicate.sql());
-        List<Object> queryParameters = new ArrayList<>(predicate.parameters());
-        queryParameters.add(pageSize);
-        queryParameters.add(offset);
-        List<Map<String, Object>> rawRows = jdbc.queryForList(select, queryParameters.toArray());
-        List<Map<String, Object>> rows = rawRows.stream()
-                .map(row -> Collections.unmodifiableMap(new LinkedHashMap<>(row)))
-                .toList();
-        return new RecordPage(modelId, contract.modelCode(), contract.releaseNumber(),
-                contract.releaseSha256(), page, pageSize, total, rows);
+        return new ModelContext(contract, dataScopes.currentUserScope());
     }
 
     private ReleaseContract loadLatestRelease(long modelId, String modelCode, int releaseNumber) {
@@ -116,20 +215,20 @@ public class ModelRecordQueryService {
                      WHERE model_id = ? AND release_number = ?
                     """, modelId, releaseNumber);
         } catch (EmptyResultDataAccessException missing) {
-            throw new IllegalStateException("模型发布版本记录不存在，已阻止业务数据查询");
+            throw new IllegalStateException("模型发布版本记录不存在，已阻止业务数据访问");
         }
         String tableName = stringValue(release.get("table_name"));
         String digest = stringValue(release.get("sql_sha256"));
         String snapshot = stringValue(release.get("snapshot"));
         if (!verifyReleaseSnapshot(tableName, digest, snapshot)) {
-            throw new IllegalStateException("模型发布快照完整性校验失败，已阻止业务数据查询");
+            throw new IllegalStateException("模型发布快照完整性校验失败，已阻止业务数据访问");
         }
         try {
             var root = JSON.readTree(snapshot);
             if (!modelCode.equals(root.path("modelCode").asText(null))
                     || !tableName.equals(root.path("tableName").asText(null))
                     || !DataModelDraftService.physicalTableName(modelCode).equals(tableName)) {
-                throw new IllegalStateException("发布快照与模型身份不一致，已阻止业务数据查询");
+                throw new IllegalStateException("发布快照与模型身份不一致，已阻止业务数据访问");
             }
             List<DataModelDraftService.FieldDefinition> fields = JSON.readValue(
                     root.path("fields").toString(),
@@ -137,7 +236,7 @@ public class ModelRecordQueryService {
             validateFields(fields);
             return new ReleaseContract(modelCode, releaseNumber, tableName, digest, fields);
         } catch (java.io.IOException invalidSnapshot) {
-            throw new IllegalStateException("模型发布字段快照无法读取，已阻止业务数据查询", invalidSnapshot);
+            throw new IllegalStateException("模型发布字段快照无法读取，已阻止业务数据访问", invalidSnapshot);
         }
     }
 
@@ -148,7 +247,7 @@ public class ModelRecordQueryService {
                    AND table_name = ? AND table_type = 'BASE TABLE'
                 """, Integer.class, contract.tableName());
         if (tableCount == null || tableCount != 1) {
-            throw new IllegalStateException("已发布业务表不存在，已阻止查询");
+            throw new IllegalStateException("已发布业务表不存在，已阻止访问");
         }
         Set<String> actualColumns = new LinkedHashSet<>(jdbc.queryForList("""
                 SELECT column_name FROM information_schema.columns
@@ -157,7 +256,83 @@ public class ModelRecordQueryService {
         Set<String> expectedColumns = new LinkedHashSet<>(SYSTEM_COLUMNS);
         contract.fields().forEach(field -> expectedColumns.add(field.fieldCode()));
         if (!actualColumns.containsAll(expectedColumns)) {
-            throw new IllegalStateException("业务表缺少发布契约字段，已阻止查询");
+            throw new IllegalStateException("业务表缺少发布契约字段，已阻止访问");
+        }
+    }
+
+    private void auditRecordMutation(long actorId, long modelId, long recordId,
+                                     String eventType, long version) {
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES (?, ?, ?, jsonb_build_object(
+                    'modelId', ?, 'recordId', ?, 'recordVersion', ?))
+                """, eventType, actorId, actorId, modelId, recordId, version);
+    }
+
+    private static Map<String, Object> normalizeValues(
+            List<DataModelDraftService.FieldDefinition> fields, Map<String, Object> values,
+            boolean creating) {
+        if (values == null || values.isEmpty() || values.size() > 100) {
+            throw new IllegalArgumentException("业务字段值不能为空，且最多支持100个字段");
+        }
+        Map<String, DataModelDraftService.FieldDefinition> allowed = new LinkedHashMap<>();
+        fields.forEach(field -> allowed.put(field.fieldCode(), field));
+        for (String supplied : values.keySet()) {
+            if (supplied == null || !allowed.containsKey(supplied) || RESERVED_FIELDS.contains(supplied)) {
+                throw new IllegalArgumentException("请求包含未发布或系统管理字段：" + supplied);
+            }
+        }
+        Map<String, Object> normalized = new LinkedHashMap<>();
+        fields.stream().filter(field -> values.containsKey(field.fieldCode()))
+                .sorted(java.util.Comparator.comparingInt(DataModelDraftService.FieldDefinition::sortOrder))
+                .forEach(field -> normalized.put(field.fieldCode(),
+                        normalizeValue(field, values.get(field.fieldCode()))));
+        if (creating) {
+            for (DataModelDraftService.FieldDefinition field : fields) {
+                if (field.required() && (!normalized.containsKey(field.fieldCode())
+                        || normalized.get(field.fieldCode()) == null)) {
+                    throw new IllegalArgumentException("缺少必填字段：" + field.fieldCode());
+                }
+            }
+        }
+        return normalized;
+    }
+
+    private static Object normalizeValue(DataModelDraftService.FieldDefinition field, Object value) {
+        if (value == null) {
+            if (field.required()) throw new IllegalArgumentException("字段不能为空：" + field.fieldCode());
+            return null;
+        }
+        try {
+            return switch (field.fieldType()) {
+                case "STRING", "TEXT" -> {
+                    if (!(value instanceof String text)) throw new IllegalArgumentException("必须为字符串");
+                    int limit = "STRING".equals(field.fieldType())
+                            ? (field.lengthLimit() == null ? 255 : field.lengthLimit()) : MAX_TEXT_LENGTH;
+                    if (text.length() > limit) throw new IllegalArgumentException("字段长度超出限制");
+                    yield text;
+                }
+                case "INTEGER" -> {
+                    BigDecimal number = new BigDecimal(value.toString());
+                    yield number.intValueExact();
+                }
+                case "DECIMAL" -> {
+                    BigDecimal number = new BigDecimal(value.toString());
+                    if (number.precision() > 18 || Math.max(0, number.scale()) > 4) {
+                        throw new IllegalArgumentException("数值精度超出 NUMERIC(18,4) 限制");
+                    }
+                    yield number;
+                }
+                case "BOOLEAN" -> {
+                    if (!(value instanceof Boolean flag)) throw new IllegalArgumentException("必须为布尔值");
+                    yield flag;
+                }
+                case "DATE" -> LocalDate.parse(value.toString());
+                case "DATETIME" -> OffsetDateTime.parse(value.toString());
+                default -> throw new IllegalArgumentException("不支持的字段类型");
+            };
+        } catch (NumberFormatException | ArithmeticException | java.time.DateTimeException invalid) {
+            throw new IllegalArgumentException("字段值格式无效：" + field.fieldCode(), invalid);
         }
     }
 
@@ -168,26 +343,39 @@ public class ModelRecordQueryService {
             throw new IllegalArgumentException("业务记录查询契约无效");
         }
         validateFields(fields);
-        List<String> columns = new ArrayList<>();
-        SYSTEM_COLUMNS.forEach(column -> columns.add("record_row.\"" + column + "\""));
-        fields.stream().map(DataModelDraftService.FieldDefinition::fieldCode).sorted()
-                .forEach(column -> columns.add("record_row.\"" + column + "\""));
-        return "SELECT " + String.join(", ", columns)
+        return "SELECT " + selectedColumns(fields)
                 + " FROM \"" + tableName + "\" record_row WHERE " + scopePredicate
                 + " ORDER BY record_row.\"id\" DESC LIMIT ? OFFSET ?";
     }
 
+    private static String selectedColumns(List<DataModelDraftService.FieldDefinition> fields) {
+        List<String> columns = new ArrayList<>();
+        SYSTEM_COLUMNS.forEach(column -> columns.add("record_row.\"" + column + "\""));
+        fields.stream().map(DataModelDraftService.FieldDefinition::fieldCode).sorted()
+                .forEach(column -> columns.add("record_row.\"" + column + "\""));
+        return String.join(", ", columns);
+    }
+
     static void validatePage(long modelId, int page, int pageSize) {
-        if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
+        validateModelId(modelId);
         if (page < 1 || page > MAX_PAGE) throw new IllegalArgumentException("页码超出允许范围");
         if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
             throw new IllegalArgumentException("每页数量必须在1到100之间");
         }
     }
 
+    private static void validateModelId(long modelId) {
+        if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
+    }
+
+    private static void validateRecordIds(long modelId, long recordId) {
+        validateModelId(modelId);
+        if (recordId < 1) throw new IllegalArgumentException("记录ID必须大于0");
+    }
+
     private static void validateFields(List<DataModelDraftService.FieldDefinition> fields) {
         if (fields == null || fields.size() > 100) {
-            throw new IllegalStateException("发布字段数量无效，已阻止业务数据查询");
+            throw new IllegalStateException("发布字段数量无效，已阻止业务数据访问");
         }
         Set<String> seen = new LinkedHashSet<>();
         for (DataModelDraftService.FieldDefinition field : fields) {
@@ -195,10 +383,10 @@ public class ModelRecordQueryService {
                     || !field.fieldCode().matches("[a-z][a-z0-9_]{0,62}")
                     || RESERVED_FIELDS.contains(field.fieldCode())
                     || !seen.add(field.fieldCode())
-                    || field.fieldType() == null
-                    || !Set.of("STRING", "TEXT", "INTEGER", "LONG", "DECIMAL",
-                            "BOOLEAN", "DATE", "DATETIME").contains(field.fieldType())) {
-                throw new IllegalStateException("发布字段定义无效，已阻止业务数据查询");
+                    || field.fieldType() == null || !FIELD_TYPES.contains(field.fieldType())
+                    || ("STRING".equals(field.fieldType()) && field.lengthLimit() != null
+                        && (field.lengthLimit() < 1 || field.lengthLimit() > 10_000))) {
+                throw new IllegalStateException("发布字段定义无效，已阻止业务数据访问");
             }
         }
     }
@@ -228,10 +416,15 @@ public class ModelRecordQueryService {
         }
     }
 
+    private static List<Map<String, Object>> immutableRows(List<Map<String, Object>> rows) {
+        return rows.stream().map(row -> Collections.unmodifiableMap(new LinkedHashMap<>(row))).toList();
+    }
+
     private static String stringValue(Object value) {
         return value == null ? null : value.toString();
     }
 
+    private record ModelContext(ReleaseContract contract, UserDataScopeService.UserScope scope) { }
     private record ReleaseContract(String modelCode, int releaseNumber, String tableName,
                                    String releaseSha256,
                                    List<DataModelDraftService.FieldDefinition> fields) { }
@@ -242,4 +435,6 @@ public class ModelRecordQueryService {
             records = List.copyOf(records);
         }
     }
+    public record CreatedRecord(long recordId, long version) { }
+    public record UpdatedRecord(long recordId, long version) { }
 }
