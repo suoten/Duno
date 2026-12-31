@@ -2589,7 +2589,7 @@ watch(securityTab, (tab) => {
               <p v-else class="model-migration-safe">未发现当前预检范围内的结构阻断项。</p>
               <h3 class="model-migration-subtitle">服务端生成的 DDL 清单</h3>
               <div class="model-migration-changes">
-                <pre v-for="(statement, index) in modelReleaseDdlPlan.statements" :key="index"><code>{{ statement }}</code></pre>
+                <pre v-for="(statement, index) in modelReleaseDdlPlan.statements" :key="index" class="model-preview-code"><code>{{ statement }}</code></pre>
               </div>
               <p class="security-note">执行可用性：{{ modelReleaseDdlPlan.executionAvailable ? '开放' : '关闭' }}。即使预检条件满足，也不代表已创建物理表。</p>
             </section>
