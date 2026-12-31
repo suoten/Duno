@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,26 +39,43 @@ public class DataModelDraftService {
 
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public DataModelDraftService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public DataModelDraftService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                 UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional(readOnly = true)
     public List<ModelSummary> list() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         return jdbc.query("""
+                WITH RECURSIVE actor_department_tree(id) AS (
+                    SELECT id FROM duno_department WHERE id = ?
+                    UNION
+                    SELECT child.id FROM duno_department child
+                    JOIN actor_department_tree parent ON child.parent_id = parent.id
+                    WHERE child.status = 'ACTIVE'
+                )
                 SELECT m.id, m.model_code, m.model_name, m.description, m.status,
                        m.version, COUNT(f.id) AS field_count, m.updated_at
                   FROM duno_data_model m
+                  LEFT JOIN duno_user owner ON owner.id = m.created_by
                   LEFT JOIN duno_data_model_field f ON f.model_id = m.id
+                 WHERE (? = TRUE OR m.created_by = ?
+                        OR (? = TRUE AND owner.department_id = ?)
+                        OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
                  GROUP BY m.id
                  ORDER BY m.updated_at DESC, m.id DESC
                 """, (rs, rowNum) -> new ModelSummary(
                 rs.getLong("id"), rs.getString("model_code"), rs.getString("model_name"),
                 rs.getString("description"), rs.getString("status"), rs.getInt("version"),
-                rs.getInt("field_count"), rs.getTimestamp("updated_at").toInstant()));
+                rs.getInt("field_count"), rs.getTimestamp("updated_at").toInstant()),
+                scope.departmentId(), scope.all(), scope.actorId(), scope.department(),
+                scope.departmentId(), scope.departmentTree());
     }
 
     @Transactional(readOnly = true)
@@ -689,6 +707,7 @@ public class DataModelDraftService {
         if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
         String normalizedNote = note == null ? "" : note.strip();
         if (normalizedNote.length() > 1000) throw new IllegalArgumentException("审批说明不能超过1000字");
+        requireMigrationRecordWithinCurrentScope(recordId);
         long actor = actorId();
         MigrationApproval candidate = jdbc.query("""
                 SELECT r.id, r.model_id, r.from_release, r.target_draft_version,
@@ -772,6 +791,7 @@ public class DataModelDraftService {
     public MigrationTask prepareMigrationTask(long recordId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
+        requireMigrationRecordWithinCurrentScope(recordId);
         long actor = actorId();
         MigrationTask existing = jdbc.query("""
                 SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256, t.status,
@@ -900,6 +920,7 @@ public class DataModelDraftService {
     public MigrationTask cancelMigrationTask(long taskId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        requireMigrationTaskWithinCurrentScope(taskId);
         long actor = actorId();
         MigrationTask current = jdbc.query("""
                 SELECT id, migration_record_id, model_id, plan_sha256, status, execution_enabled
@@ -951,7 +972,7 @@ public class DataModelDraftService {
     @Transactional(readOnly = true)
     public MigrationTaskInspection inspectMigrationTask(long taskId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
-        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        requireMigrationTaskWithinCurrentScope(taskId);
         return jdbc.query("""
                 SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256 AS task_plan_sha256,
                        t.status AS task_status, t.execution_enabled, t.created_by AS task_created_by,
@@ -1014,6 +1035,7 @@ public class DataModelDraftService {
         if (!isMigrationTaskEventPageValid(afterId, limit)) {
             throw new IllegalArgumentException("事件游标不能小于0，分页大小必须在1到200之间");
         }
+        requireMigrationTaskWithinCurrentScope(taskId);
         Integer exists = jdbc.query("""
                 SELECT 1 FROM duno_data_model_migration_task WHERE id = ?
                 """, rs -> rs.next() ? rs.getInt(1) : null, taskId);
@@ -1035,7 +1057,7 @@ public class DataModelDraftService {
     @Transactional(readOnly = true)
     public MigrationPreflight migrationPreflight(long recordId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
-        if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
+        requireMigrationRecordWithinCurrentScope(recordId);
         return jdbc.query("""
                 SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release, r.recorded_by,
@@ -1356,6 +1378,7 @@ public class DataModelDraftService {
     }
 
     private ModelSummary findSummary(long id) {
+        requireModelWithinCurrentScope(id);
         try {
             return jdbc.queryForObject("""
                     SELECT m.id, m.model_code, m.model_name, m.description, m.status,
@@ -1373,7 +1396,47 @@ public class DataModelDraftService {
         }
     }
 
+    private void requireModelWithinCurrentScope(long modelId) {
+        if (modelId < 1) throw new IllegalArgumentException("模型ID必须大于0");
+        Long creatorId;
+        try {
+            creatorId = jdbc.queryForObject(
+                    "SELECT created_by FROM duno_data_model WHERE id = ?", Long.class, modelId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("数据模型不存在");
+        }
+        if (creatorId == null) {
+            throw new IdentityAccessDeniedException("数据模型缺少有效创建者，已拒绝访问");
+        }
+        dataScopes.requireUserWithinCurrentScope(creatorId);
+    }
+
+    private void requireMigrationRecordWithinCurrentScope(long recordId) {
+        if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
+        Long modelId;
+        try {
+            modelId = jdbc.queryForObject(
+                    "SELECT model_id FROM duno_data_model_migration_record WHERE id = ?", Long.class, recordId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("迁移记录不存在");
+        }
+        requireModelWithinCurrentScope(modelId);
+    }
+
+    private void requireMigrationTaskWithinCurrentScope(long taskId) {
+        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        Long modelId;
+        try {
+            modelId = jdbc.queryForObject(
+                    "SELECT model_id FROM duno_data_model_migration_task WHERE id = ?", Long.class, taskId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("迁移任务不存在");
+        }
+        requireModelWithinCurrentScope(modelId);
+    }
+
     private String lockStatus(long id) {
+        requireModelWithinCurrentScope(id);
         try {
             return jdbc.queryForObject("SELECT status FROM duno_data_model WHERE id = ? FOR UPDATE",
                     String.class, id);
