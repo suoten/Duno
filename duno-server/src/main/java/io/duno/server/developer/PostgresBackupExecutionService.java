@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -34,6 +35,7 @@ public class PostgresBackupExecutionService {
     private final BackupArtifactService artifacts;
     private final PostgresBackupSnapshotService snapshots;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final String storageRoot;
     private final String pgDumpPath;
     private final String databaseUrl;
@@ -46,6 +48,7 @@ public class PostgresBackupExecutionService {
 
     public PostgresBackupExecutionService(JdbcTemplate jdbc, BackupArtifactService artifacts,
             PostgresBackupSnapshotService snapshots, PermissionAuthorizationService authorization,
+            UserDataScopeService dataScopes,
             @Value("${duno.backup.local-storage-root:}") String storageRoot,
             @Value("${duno.backup.pg-dump-path:pg_dump}") String pgDumpPath,
             @Value("${spring.datasource.url}") String databaseUrl,
@@ -57,6 +60,7 @@ public class PostgresBackupExecutionService {
         this.artifacts = artifacts;
         this.snapshots = snapshots;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.storageRoot = storageRoot;
         this.pgDumpPath = pgDumpPath;
         this.databaseUrl = databaseUrl;
@@ -392,12 +396,24 @@ public class PostgresBackupExecutionService {
     public java.util.List<ExecutionHistory> listExecutions(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         return jdbc.query("""
-                SELECT id, status, backup_artifact_id, started_by, started_at, completed_at, detail,
-                       progress_stage, last_heartbeat_at, duration_ms,
-                       CASE WHEN status = 'RUNNING' THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) ELSE NULL END AS heartbeat_age_ms
-                  FROM duno_backup_execution
-                 ORDER BY id DESC
+                WITH RECURSIVE actor_department_tree(id) AS (
+                    SELECT id FROM duno_department WHERE id = ?
+                    UNION
+                    SELECT child.id FROM duno_department child
+                    JOIN actor_department_tree parent ON child.parent_id = parent.id
+                    WHERE child.status = 'ACTIVE'
+                )
+                SELECT e.id, e.status, e.backup_artifact_id, e.started_by, e.started_at, e.completed_at, e.detail,
+                       e.progress_stage, e.last_heartbeat_at, e.duration_ms,
+                       CASE WHEN e.status = 'RUNNING' THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - e.last_heartbeat_at)) * 1000)::BIGINT) ELSE NULL END AS heartbeat_age_ms
+                  FROM duno_backup_execution e
+                  JOIN duno_user actor_user ON actor_user.id = e.started_by
+                 WHERE (? = TRUE OR e.started_by = ?
+                        OR (? = TRUE AND actor_user.department_id = ?)
+                        OR (? = TRUE AND actor_user.department_id IN (SELECT id FROM actor_department_tree)))
+                 ORDER BY e.id DESC
                  LIMIT ?
                 """, (rs, rowNum) -> {
                     long artifactId = rs.getLong("backup_artifact_id");
