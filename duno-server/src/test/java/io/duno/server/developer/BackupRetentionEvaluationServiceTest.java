@@ -2,6 +2,7 @@ package io.duno.server.developer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -17,6 +18,7 @@ class BackupRetentionEvaluationServiceTest {
     private final BackupRetentionService retention = mock(BackupRetentionService.class);
     private final BackupRetentionPolicyService policies = mock(BackupRetentionPolicyService.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
@@ -48,7 +50,7 @@ class BackupRetentionEvaluationServiceTest {
                         200, 300, 6, 120, 3, "[]", "[12]", "[]", "[13]", null,
                         java.time.Instant.now(), 1, "[]"));
 
-        var result = new BackupRetentionEvaluationService(jdbc, retention, policies, authorization, mapper).evaluate();
+        var result = new BackupRetentionEvaluationService(jdbc, retention, policies, authorization, dataScopes, mapper).evaluate();
 
         assertEquals("SUCCEEDED", result.status());
         verify(jdbc).queryForObject(contains("INSERT INTO duno_backup_retention_evaluation"),
