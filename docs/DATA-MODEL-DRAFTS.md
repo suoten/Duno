@@ -2,7 +2,7 @@
 
 ## Scope in this release
 
-The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Drafts now include declarative index definitions (single/composite and unique/non-unique); index identifiers and referenced fields are validated against the draft field catalog. Publishing records fields, index metadata, generated table/index SQL and its SHA-256 digest in the immutable release snapshot. This remains a metadata and preview capability: it does not create physical business tables, execute user-authored SQL, register runtime CRUD endpoints, or generate standalone application source code. An integrity-checked CRUD API contract preview is available for immutable releases; it describes future routes and validation but is not a live API.
+The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Drafts now include declarative index definitions (single/composite and unique/non-unique); index identifiers and referenced fields are validated against the draft field catalog. Publishing records fields, index metadata, generated table/index SQL and its SHA-256 digest in the immutable release snapshot. This remains a metadata and preview capability: it does not create physical business tables, execute user-authored SQL, register runtime CRUD endpoints, or generate standalone application source code. An integrity-checked CRUD API contract preview is available for immutable releases; it describes future routes and validation but is not a live API. Migration V99 registers model-scoped `read`, `create` and `update` permission catalog entries for existing and newly created models. These permissions are not granted automatically; administrators must assign them to ordinary roles through the existing audited role-permission workflow. Runtime CRUD routes remain disabled.
 
 ## API
 
@@ -39,6 +39,18 @@ All endpoints require an authenticated session and check a database-backed permi
 | DELETE | /api/v1/developer/models/{id} | developer.model.manage | Archive a draft (not physical deletion) |
 
 The initial sys_admin role receives read and manage permissions through Flyway migration V18. Runtime authorization still checks the active user, active role, and current permission grants.
+
+## Model-scoped CRUD permissions
+
+Each data model receives three permission catalog entries using the same codes emitted by its CRUD contract:
+
+- `data.{modelCode}.read`
+- `data.{modelCode}.create`
+- `data.{modelCode}.update`
+
+Migration V99 backfills these entries for existing models and installs a database trigger to register them transactionally when a new model is created. The resource identifier is deterministic and bounded to the permission catalog's 64-character resource column. A permission-code collision with a different resource/action binding aborts the transaction rather than silently reusing another permission.
+
+No role receives these permissions automatically. An administrator must grant the exact model permission to an ordinary role through the existing role-permission management API; grants and revocations continue to be audited and protected by separation-of-duties rules. The catalog entries are authorization metadata only: they do not register CRUD routes, create physical tables, or imply that row-level data-scope enforcement is already implemented for business records.
 
 ## Identifier and field rules
 
