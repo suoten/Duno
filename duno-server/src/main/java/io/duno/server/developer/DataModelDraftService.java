@@ -751,16 +751,16 @@ public class DataModelDraftService {
         List<CrudOperationContract> operations = List.of(
                 new CrudOperationContract("LIST", "GET", base,
                         "分页查询记录；默认 page=0、size=20，size 最大 200",
-                        "data." + model.modelCode() + ".read"),
+                        PermissionCodes.DataModel.permissionCode(model.modelCode(), PermissionCodes.DataModel.Action.READ"),
                 new CrudOperationContract("READ", "GET", base + "/{id}",
                         "读取单条记录；必须应用当前用户数据范围",
-                        "data." + model.modelCode() + ".read"),
+                        PermissionCodes.DataModel.permissionCode(model.modelCode(), PermissionCodes.DataModel.Action.READ"),
                 new CrudOperationContract("CREATE", "POST", base,
                         "创建记录；服务端校验必填、长度、唯一性和关联目标",
-                        "data." + model.modelCode() + ".create"),
+                        PermissionCodes.DataModel.permissionCode(model.modelCode(), PermissionCodes.DataModel.Action.CREATE"),
                 new CrudOperationContract("UPDATE", "PATCH", base + "/{id}",
                         "局部更新记录；服务端校验字段白名单、版本冲突和数据范围",
-                        "data." + model.modelCode() + ".update"));
+                        PermissionCodes.DataModel.permissionCode(model.modelCode(), PermissionCodes.DataModel.Action.UPDATE"));
         return new CrudContract(model.id(), model.modelCode(), model.modelName(), releaseNumber,
                 tableName, sqlSha256, base, operations, fieldContracts, relationContracts,
                 List.of("契约来自不可变发布快照；生成前必须再次验证摘要。",
