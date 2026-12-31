@@ -252,10 +252,11 @@ class BackupQuarantineDeletionExecutionServiceTest {
                 3, 1, Instant.EPOCH, 4, 1, 1, 1, 1,
                 1, 1, 1, 1, Duration.ofHours(2).plusMinutes(5).toMillis(),
                 new BackupQuarantineStagedFileCleaner.Inventory(false, 0, 0, 0, null, 0));
+        when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(1L, 1L, true, false, false));
         doReturn(expected).when(jdbc).queryForObject(
                 anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
 
-        var actual = new BackupQuarantineDeletionExecutionService(jdbc, authorization, "",
+        var actual = new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "",
                 Duration.ofHours(24), Duration.ofHours(2), transactions).reconciliationStatus();
 
         assertEquals(expected, actual);
