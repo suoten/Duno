@@ -10,6 +10,27 @@ import static org.junit.jupiter.api.Assertions.*;
 class ModelReleaseDdlManifestServiceTest {
 
     @Test
+    void rendersFirstInstallTableAndIndexesAsSeparateDeterministicStatements() {
+        var model = new DataModelDraftService.ModelSummary(3L, "customer_profile",
+                "客户档案", "", "DRAFT", 4, 2, java.time.Instant.EPOCH);
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("name", "名称", "STRING",
+                        true, false, 80, 0),
+                new DataModelDraftService.FieldDefinition("email", "邮箱", "STRING",
+                        false, false, 160, 1));
+        var indexes = List.of(new DataModelDraftService.IndexDefinition(
+                "by_email", List.of("email"), true, 0));
+
+        var statements = DataModelDraftService.renderCreateTableStatements(model, fields, indexes);
+
+        assertEquals(2, statements.size());
+        assertTrue(statements.get(0).startsWith("CREATE TABLE"));
+        assertTrue(statements.get(0).contains("\\"name\\" VARCHAR(80) NOT NULL"));
+        assertTrue(statements.get(1).startsWith("CREATE UNIQUE INDEX"));
+        assertTrue(statements.get(1).contains("\\"email\\""));
+    }
+
+    @Test
     void rendersDeterministicForeignKeyStatementsFromValidatedMetadata() {
         var relation = new DataModelDraftService.ModelRelationDefinition(
                 "account_ref", 7L, "account_id", "id", "RESTRICT", "NO ACTION", 0);
