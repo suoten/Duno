@@ -1980,6 +1980,8 @@ public class DataModelDraftService {
         return new ModelSqlPreview(physicalTableName(detail.model().modelCode()),
                 renderCreateTableSql(detail.model(), detail.fields(), detail.indexes()),
                 List.of("此内容仅为 SQL 预览，不会执行或修改数据库。",
+                        "created_by、updated_by 和 version 为系统管理列，未来 CRUD 服务必须从认证身份和并发令牌维护，不能接受客户端覆盖。",
+                        "tenant_id 与 deleted_at 尚未生成；租户隔离和软删除策略仍需独立设计验收。",
                         "发布前仍需完成租户隔离、数据权限和字段迁移策略评审。",
                         "唯一值字段将生成唯一约束；PostgreSQL 允许唯一约束包含多个 NULL。"));
     }
