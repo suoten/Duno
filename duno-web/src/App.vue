@@ -1031,7 +1031,7 @@ type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: 
 type ModelMigrationPreflight = { recordId: number; modelId: number; planSha256: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; reviewReady: boolean; executionEnabled: boolean; blockers: string[] }
 type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
 type ModelMigrationTaskEvent = { id: number; taskId: number; eventType: string; fromStatus: string | null; toStatus: string; actorUserId: number; detail: string; occurredAt: string }
-type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; approvalExpiresAt: string | null; blockers: string[] }
+type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; taskCreatorIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; installReleaseNumber: number | null; installReleaseSha256: string | null; installTableName: string | null; approvalExpiresAt: string | null; blockers: string[] }
 type ModelMigrationPlan = {
   fromRelease: number; draftVersion: number; tableName: string
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
@@ -2563,6 +2563,13 @@ watch(securityTab, (tab) => {
                   <div v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)
                     && modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id]" class="security-event-list">
                     <p>审批独立性：{{ modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].approvalIndependent ? '通过' : '未通过' }}</p>
+                    <p>任务创建者职责分离：{{ modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].taskCreatorIndependent ? '通过' : '未通过' }}</p>
+                    <p>绑定发布契约：{{ modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].installReleaseNumber
+                      ? 'R' + modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].installReleaseNumber + ' · ' + modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].installTableName
+                      : '无（尚无发布版本）' }}</p>
+                    <p v-if="modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].installReleaseSha256" class="muted">
+                      发布 SQL SHA-256：{{ modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].installReleaseSha256 }}
+                    </p>
                     <p>审批有效期：{{ modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].approvalExpiresAt
                       ? new Date(modelMigrationTaskInspections[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].approvalExpiresAt!).toLocaleString() : '无有效期限' }}</p>
                   </div>
