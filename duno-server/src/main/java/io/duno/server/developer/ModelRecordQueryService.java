@@ -136,6 +136,7 @@ public class ModelRecordQueryService {
 
         ModelContext target = resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
         validateRelationFieldCompatibility(sourceField, target.contract().fields(), relation.targetFieldCode());
+        requireRelationTargetFieldReadPermission(target.contract(), relation.targetFieldCode());
         ModelRecordDataScopeSql.SqlPredicate targetScope =
                 ModelRecordDataScopeSql.forAlias("target_row", target.scope());
         FieldReadSelection targetFieldSelection = readableFields(target.contract());
@@ -150,6 +151,18 @@ public class ModelRecordQueryService {
         if (targetRows.isEmpty()) throw new ModelRecordRelationTargetNotFoundException();
         return new RelationRecord(relationCode, relation.targetModelId(), immutableRows(targetRows).get(0),
                 targetFieldSelection.redactedFields());
+    }
+
+    private void requireRelationTargetFieldReadPermission(ReleaseContract targetContract, String targetFieldCode) {
+        if ("id".equals(targetFieldCode)) return;
+        DataModelDraftService.FieldDefinition targetField = targetContract.fields().stream()
+                .filter(field -> targetFieldCode.equals(field.fieldCode()))
+                .findFirst().orElseThrow(() -> new IllegalStateException(
+                        "关联目标字段已不在目标模型最新发布版本中，已阻止访问"));
+        if (targetField.sensitive()) {
+            authorization.requireCurrentUserPermission(PermissionCodes.DataModel.fieldReadPermissionCode(
+                    targetContract.modelCode(), targetField.fieldCode()));
+        }
     }
 
     static void validateRelationFieldCompatibility(
@@ -453,6 +466,7 @@ public class ModelRecordQueryService {
                     .findFirst().orElseThrow(() -> new IllegalStateException(
                             "关联源字段不在当前发布版本中，已阻止写入"));
             validateRelationFieldCompatibility(sourceField, target.contract().fields(), relation.targetFieldCode());
+            requireRelationTargetFieldReadPermission(target.contract(), relation.targetFieldCode());
             ModelRecordDataScopeSql.SqlPredicate predicate =
                     ModelRecordDataScopeSql.forAlias("target_row", target.scope());
             String sql = "SELECT 1 FROM \"" + target.contract().tableName() + "\" target_row"
