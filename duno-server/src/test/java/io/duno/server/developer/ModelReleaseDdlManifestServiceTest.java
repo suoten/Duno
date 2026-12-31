@@ -69,6 +69,10 @@ class ModelReleaseDdlManifestServiceTest {
         assertNotEquals(digest, ModelReleaseDdlManifestService.installManifestSha256(
                 "duno_test", "tenant_data", releaseDigest, statements));
         assertNotEquals(digest, ModelReleaseDdlManifestService.installManifestSha256(
+                "duno", null, releaseDigest, statements));
+        assertNotEquals(digest, ModelReleaseDdlManifestService.installManifestSha256(
+                "duno", "", releaseDigest, statements));
+        assertNotEquals(digest, ModelReleaseDdlManifestService.installManifestSha256(
                 "duno", "another_schema", releaseDigest, statements));
         assertNotEquals(digest, ModelReleaseDdlManifestService.installManifestSha256(
                 "duno", "tenant_data", "b".repeat(64), statements));
