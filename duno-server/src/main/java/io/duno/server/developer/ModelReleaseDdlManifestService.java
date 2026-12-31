@@ -116,10 +116,7 @@ public class ModelReleaseDdlManifestService {
                         """, rs -> rs.next() ? new Release(rs.getInt("release_number"),
                         rs.getInt("source_model_version"), rs.getString("table_name"),
                         rs.getString("sql_sha256"), rs.getString("snapshot")) : null, targetId);
-                boolean integrity = targetRelease != null
-                        && DataModelDraftService.verifyReleaseSnapshot(targetRelease.tableName(),
-                                targetRelease.sqlSha256(), targetRelease.snapshot())
-                        && targetTable.equals(targetRelease.tableName());
+                boolean integrity = verifyTargetReleaseContract(targetId, target.getValue(), targetTable, targetRelease);
                 if (integrity) targetFields.put(targetId, readFields(targetRelease.snapshot()));
                 boolean providedByPlan = targetId == modelId;
                 boolean physicalPresent = providedByPlan || (integrity
@@ -145,6 +142,42 @@ public class ModelReleaseDdlManifestService {
                     List.copyOf(dependencies), List.copyOf(blockers), false);
         } catch (java.io.IOException invalidSnapshot) {
             throw new IllegalStateException("发布快照中的 DDL 元数据无法读取", invalidSnapshot);
+        }
+    }
+
+    private boolean verifyTargetReleaseContract(long modelId, String modelCode,
+                                                 String expectedTable, Release release) {
+        if (release == null || !expectedTable.equals(release.tableName())
+                || !DataModelDraftService.verifyReleaseSnapshot(
+                        release.tableName(), release.sqlSha256(), release.snapshot())) return false;
+        try {
+            var root = JSON.readTree(release.snapshot());
+            if (!modelCode.equals(root.path("modelCode").asText(null))
+                    || !expectedTable.equals(DataModelDraftService.physicalTableName(modelCode))) return false;
+            List<DataModelDraftService.FieldDefinition> fields = readFields(release.snapshot());
+            List<DataModelDraftService.IndexDefinition> indexes = root.has("indexes")
+                    ? JSON.readValue(root.path("indexes").toString(),
+                            new TypeReference<List<DataModelDraftService.IndexDefinition>>() { }) : List.of();
+            List<DataModelDraftService.ModelRelationDefinition> relations = root.has("relations")
+                    ? JSON.readValue(root.path("relations").toString(),
+                            new TypeReference<List<DataModelDraftService.ModelRelationDefinition>>() { }) : List.of();
+            DataModelDraftService.validateIndexes(fields, indexes);
+            Map<Long, String> targetCodes = new LinkedHashMap<>();
+            for (var relation : relations) {
+                if (relation == null || relation.targetModelId() < 1) return false;
+                targetCodes.computeIfAbsent(relation.targetModelId(), targetId ->
+                        jdbc.queryForObject("SELECT model_code FROM duno_data_model WHERE id = ?",
+                                String.class, targetId));
+            }
+            var summary = new DataModelDraftService.ModelSummary(modelId, modelCode,
+                    root.path("modelName").asText(""), root.path("description").asText(""),
+                    "DRAFT", release.sourceModelVersion(), fields.size(), java.time.Instant.EPOCH);
+            List<String> statements = new ArrayList<>(
+                    DataModelDraftService.renderCreateTableStatements(summary, fields, indexes));
+            statements.addAll(renderRelationStatements(modelCode, relations, targetCodes));
+            return root.path("sql").asText("").equals(String.join("\n", statements));
+        } catch (java.io.IOException | IllegalArgumentException invalidContract) {
+            return false;
         }
     }
 
