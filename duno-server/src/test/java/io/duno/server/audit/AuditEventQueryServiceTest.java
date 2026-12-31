@@ -3,7 +3,9 @@ package io.duno.server.audit;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 
 import java.time.Instant;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,7 +16,14 @@ import static org.mockito.Mockito.*;
 class AuditEventQueryServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final AuditEventQueryService service = new AuditEventQueryService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final AuditEventQueryService service = new AuditEventQueryService(jdbc, authorization, dataScopes);
+
+    @BeforeEach
+    void grantAllScopeForExistingAuditTests() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, true, false, false));
+    }
 
     @Test void requiresAuditReadPermissionBeforeQueryingEvents() {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
