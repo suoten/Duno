@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -35,6 +36,7 @@ public class PostgresRestoreExecutionService {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final PostgresRestoreValidationService restoreValidation;
     private final String storageRoot, pgRestorePath, targetUrl, targetUsername, targetPassword;
     private final String applicationUsername, applicationPassword;
@@ -42,7 +44,7 @@ public class PostgresRestoreExecutionService {
     private final long maxLogBytes;
 
     public PostgresRestoreExecutionService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
-            PostgresRestoreValidationService restoreValidation,
+            UserDataScopeService dataScopes, PostgresRestoreValidationService restoreValidation,
             @Value("${duno.backup.local-storage-root:}") String storageRoot,
             @Value("${duno.backup.pg-restore-path:pg_restore}") String pgRestorePath,
             @Value("${duno.backup.restore-target-url:}") String targetUrl,
@@ -52,7 +54,7 @@ public class PostgresRestoreExecutionService {
             @Value("${spring.datasource.password:}") String applicationPassword,
             @Value("${duno.backup.restore-timeout:PT2H}") Duration timeout,
             @Value("${duno.backup.restore-max-log-bytes:10485760}") long maxLogBytes) {
-        this.jdbc=jdbc; this.authorization=authorization; this.restoreValidation=restoreValidation; this.storageRoot=storageRoot;
+        this.jdbc=jdbc; this.authorization=authorization; this.dataScopes=dataScopes; this.restoreValidation=restoreValidation; this.storageRoot=storageRoot;
         this.pgRestorePath=pgRestorePath; this.targetUrl=targetUrl; this.targetUsername=targetUsername;
         this.targetPassword=targetPassword; this.applicationUsername=applicationUsername;
         this.applicationPassword=applicationPassword; this.timeout=timeout; this.maxLogBytes=maxLogBytes;
@@ -61,6 +63,7 @@ public class PostgresRestoreExecutionService {
     public RestoreResult restore(long artifactId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (artifactId < 1) throw new IllegalArgumentException("备份记录 ID 无效");
+        requireArtifactWithinCurrentScope(artifactId);
         validateConfiguration();
         long actor=actorId();
         reconcileAbandonedExecutions();
@@ -194,13 +197,26 @@ public class PostgresRestoreExecutionService {
     public List<RestoreHistory> list(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if(limit<1 || limit>200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         return jdbc.query("""
-            SELECT id, backup_artifact_id, status, started_by, started_at, completed_at, target_database, detail,
-                   progress_stage, last_heartbeat_at, duration_ms,
-                   CASE WHEN status = 'RUNNING' THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat_at)) * 1000)::BIGINT) ELSE NULL END AS heartbeat_age_ms,
-                   verification_status, verification_completed_at, verified_table_count, verified_migration_version, verification_detail,
-                   verification_checks::text AS verification_checks
-              FROM duno_backup_restore_execution ORDER BY id DESC LIMIT ?
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = ?
+                UNION
+                SELECT child.id FROM duno_department child
+                JOIN actor_department_tree parent ON child.parent_id = parent.id
+                WHERE child.status = 'ACTIVE'
+            )
+            SELECT e.id, e.backup_artifact_id, e.status, e.started_by, e.started_at, e.completed_at, e.target_database, e.detail,
+                   e.progress_stage, e.last_heartbeat_at, e.duration_ms,
+                   CASE WHEN e.status = 'RUNNING' THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - e.last_heartbeat_at)) * 1000)::BIGINT) ELSE NULL END AS heartbeat_age_ms,
+                   e.verification_status, e.verification_completed_at, e.verified_table_count, e.verified_migration_version, e.verification_detail,
+                   e.verification_checks::text AS verification_checks
+              FROM duno_backup_restore_execution e
+              JOIN duno_user actor_user ON actor_user.id = e.started_by
+             WHERE (? = TRUE OR e.started_by = ?
+                    OR (? = TRUE AND actor_user.department_id = ?)
+                    OR (? = TRUE AND actor_user.department_id IN (SELECT id FROM actor_department_tree)))
+             ORDER BY e.id DESC LIMIT ?
             """, (rs,n)->new RestoreHistory(rs.getLong("id"),rs.getLong("backup_artifact_id"),
             rs.getString("status"),rs.getLong("started_by"),rs.getTimestamp("started_at").toInstant(),
             rs.getTimestamp("completed_at")==null?null:rs.getTimestamp("completed_at").toInstant(),
@@ -210,7 +226,8 @@ public class PostgresRestoreExecutionService {
             rs.getString("verification_status"),
             rs.getTimestamp("verification_completed_at")==null?null:rs.getTimestamp("verification_completed_at").toInstant(),
             (Integer)rs.getObject("verified_table_count"),rs.getString("verified_migration_version"),
-            rs.getString("verification_detail"), readVerificationChecks(rs)),limit);
+            rs.getString("verification_detail"), readVerificationChecks(rs)), scope.departmentId(), scope.all(),
+             scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), limit);
     }
 
     /**
@@ -360,6 +377,21 @@ public class PostgresRestoreExecutionService {
         if(timeout==null || timeout.isZero() || timeout.isNegative() || maxLogBytes<1)
             throw new IllegalStateException("恢复超时或日志大小限制配置无效");
         validateTargetDatabase(databaseName(targetUrl));
+    }
+
+    private void requireArtifactWithinCurrentScope(long artifactId) {
+        Long creatorId;
+        try {
+            creatorId = jdbc.queryForObject(
+                    "SELECT created_by FROM duno_backup_artifact WHERE id = ?", Long.class, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalStateException("恢复前置条件未满足：备份记录不存在");
+        }
+        if (creatorId == null) {
+            throw new io.duno.server.identity.IdentityAccessDeniedException(
+                    "备份记录缺少有效创建者，已拒绝访问");
+        }
+        dataScopes.requireUserWithinCurrentScope(creatorId);
     }
 
     private Artifact loadEligibleArtifact(long id) {
