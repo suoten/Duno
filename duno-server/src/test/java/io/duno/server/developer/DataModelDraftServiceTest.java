@@ -888,6 +888,10 @@ class DataModelDraftServiceTest {
                 blockedSnapshot, digest, planDigest, 7, 10));
         assertFalse(DataModelDraftService.verifyMigrationPreflightHistorySnapshot(
                 blockedSnapshot + " ", digest, planDigest, 7, 9));
+        String invalidPlanIntegrity = blockedSnapshot.replace("\"integrityVerified\":true",
+                "\"integrityVerified\":false");
+        assertFalse(DataModelDraftService.verifyMigrationPreflightHistorySnapshot(
+                invalidPlanIntegrity, sha256ForTest(invalidPlanIntegrity), planDigest, 7, 9));
         assertFalse(DataModelDraftService.verifyMigrationPreflightSnapshot(
                 blockedSnapshot, digest, planDigest));
     }
