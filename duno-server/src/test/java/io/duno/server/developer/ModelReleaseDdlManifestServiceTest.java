@@ -239,6 +239,19 @@ class ModelReleaseDdlManifestServiceTest {
     }
 
     @Test
+    void onlyExecutionGateBlockerAllowsPreExecutionManifestBinding() {
+        assertTrue(ModelReleaseDdlManifestService.hasOnlyExecutionGateBlocker(List.of(
+                "当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单")));
+        assertFalse(ModelReleaseDdlManifestService.hasOnlyExecutionGateBlocker(List.of()));
+        assertFalse(ModelReleaseDdlManifestService.hasOnlyExecutionGateBlocker(List.of(
+                "目标物理表或同名数据库对象已存在")));
+        assertFalse(ModelReleaseDdlManifestService.hasOnlyExecutionGateBlocker(List.of(
+                "当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单",
+                "目标 schema 缺少 CREATE 权限")));
+        assertFalse(ModelReleaseDdlManifestService.hasOnlyExecutionGateBlocker(null));
+    }
+
+    @Test
     void rejectsNullOrMalformedRelationContracts() {
         assertTrue(ModelReleaseDdlManifestService.validateRelation(List.of(), null, List.of())
                 .contains("无效"));
