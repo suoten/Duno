@@ -13,7 +13,6 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.LinkedHashMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -158,7 +157,7 @@ class ModelRecordQueryServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> ModelRecordQueryService.normalizeValues(fields, Map.of("unknown", "x"), false));
         assertThrows(IllegalArgumentException.class,
-                () -> ModelRecordQueryService.normalizeValues(fields, Map.of("display_name", null), false));
+                () -> ModelRecordQueryService.normalizeValues(fields, java.util.Collections.singletonMap("display_name", null), false));
 
         var normalized = ModelRecordQueryService.normalizeValues(fields, Map.of("age", 28), false);
         assertEquals(28, normalized.get("age"));
