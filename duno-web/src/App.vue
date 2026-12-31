@@ -1032,6 +1032,7 @@ type ModelMigrationPreflight = { recordId: number; modelId: number; planSha256: 
 type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
 type ModelMigrationTaskEvent = { id: number; taskId: number; eventType: string; fromStatus: string | null; toStatus: string; actorUserId: number; detail: string; occurredAt: string }
 type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; taskCreatorIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; installReleaseNumber: number | null; installReleaseSha256: string | null; installTableName: string | null; approvalExpiresAt: string | null; blockers: string[] }
+type ModelInstallManifestBinding = { taskId: number; modelId: number; releaseNumber: number; installManifestSha256: string; databaseName: string; targetSchema: string; statementCount: number; executionAvailable: boolean; newlyBound: boolean }
 type ModelMigrationPlan = {
   fromRelease: number; draftVersion: number; tableName: string
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
@@ -1075,6 +1076,8 @@ const modelMigrationTaskEvents = ref<Record<number, ModelMigrationTaskEvent[]>>(
 const modelMigrationTaskEventsBusy = ref<number | null>(null)
 const modelMigrationTaskInspections = ref<Record<number, ModelMigrationTaskInspection>>({})
 const modelMigrationTaskInspecting = ref<number | null>(null)
+const modelMigrationTaskManifestBusy = ref<number | null>(null)
+const modelMigrationTaskManifestBindings = ref<Record<number, ModelInstallManifestBinding>>({})
 const modelMigrationRecording = ref(false)
 const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
@@ -1339,6 +1342,29 @@ async function inspectModelMigrationTask(taskId: number) {
     dataModelError.value = cause instanceof Error ? cause.message : '迁移任务检查失败。'
   } finally {
     modelMigrationTaskInspecting.value = null
+  }
+}
+async function bindModelMigrationTaskInstallManifest(taskId: number) {
+  if (modelMigrationTaskManifestBusy.value !== null) return
+  modelMigrationTaskManifestBusy.value = taskId
+  dataModelError.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/models/migration-tasks/' + taskId + '/install-manifest', {
+      method: 'POST', credentials: 'same-origin', headers,
+    })
+    const body = await response.json() as ApiEnvelope<ModelInstallManifestBinding>
+    if (!response.ok || !body.success) throw new Error(body.message || '安装清单绑定失败。')
+    modelMigrationTaskManifestBindings.value = {
+      ...modelMigrationTaskManifestBindings.value, [taskId]: body.data,
+    }
+    dataModelMessage.value = body.data.newlyBound
+      ? '环境化安装清单已绑定到迁移任务；未执行任何 DDL。'
+      : '任务已绑定相同的环境化安装清单；本次为幂等确认，未执行任何 DDL。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '安装清单绑定失败。'
+  } finally {
+    modelMigrationTaskManifestBusy.value = null
   }
 }
 async function loadModelMigrationTaskEvents(taskId: number, loadMore = false) {
@@ -2635,6 +2661,19 @@ watch(securityTab, (tab) => {
                       @click="cancelModelMigrationTask(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id)">
                       {{ modelMigrationTaskCancelling === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '取消中…' : '取消任务' }}
                     </button>
+                  </div>
+                  <div v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.status === 'PREPARED'">
+                    <button class="text-button" type="button"
+                      :disabled="modelMigrationTaskManifestBusy !== null"
+                      @click="bindModelMigrationTaskInstallManifest(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id)">
+                      {{ modelMigrationTaskManifestBusy === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '绑定中…' : '绑定环境化安装清单（不执行）' }}
+                    </button>
+                  </div>
+                  <div v-if="modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id || 0]" class="security-note">
+                    <strong>安装清单已绑定 · {{ modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].statementCount }} 条 DDL</strong>
+                    <span>{{ modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].databaseName }} / {{ modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].targetSchema }}</span>
+                    <small>SHA-256：{{ modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].installManifestSha256 }}</small>
+                    <span>仅固定执行清单，不会运行 SQL。</span>
                   </div>
                   <button v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)" class="text-button"
                     type="button" :disabled="modelMigrationTaskEventsBusy !== null"
