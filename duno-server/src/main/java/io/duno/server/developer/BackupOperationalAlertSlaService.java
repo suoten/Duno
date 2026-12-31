@@ -2,6 +2,8 @@ package io.duno.server.developer;
 
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -16,6 +18,7 @@ import java.util.List;
 public class BackupOperationalAlertSlaService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final Duration infoAcknowledgement;
     private final Duration warningAcknowledgement;
     private final Duration criticalAcknowledgement;
@@ -24,6 +27,7 @@ public class BackupOperationalAlertSlaService {
     private final Duration criticalResolution;
 
     public BackupOperationalAlertSlaService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+            UserDataScopeService dataScopes,
             @Value("${duno.backup.alert.sla.acknowledgement.info:PT30M}") Duration infoAcknowledgement,
             @Value("${duno.backup.alert.sla.acknowledgement.warning:PT15M}") Duration warningAcknowledgement,
             @Value("${duno.backup.alert.sla.acknowledgement.critical:PT5M}") Duration criticalAcknowledgement,
@@ -32,6 +36,7 @@ public class BackupOperationalAlertSlaService {
             @Value("${duno.backup.alert.sla.resolution.critical:PT1H}") Duration criticalResolution) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.infoAcknowledgement = positive(infoAcknowledgement, "info acknowledgement");
         this.warningAcknowledgement = positive(warningAcknowledgement, "warning acknowledgement");
         this.criticalAcknowledgement = positive(criticalAcknowledgement, "critical acknowledgement");
@@ -98,6 +103,7 @@ public class BackupOperationalAlertSlaService {
 
     @Transactional(readOnly = true)
     public List<AssigneePerformance> performance(int limit) {
+        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("limit 必须在1到100之间");
         return jdbc.query("""
@@ -188,6 +194,7 @@ public class BackupOperationalAlertSlaService {
 
     @Transactional(readOnly = true)
     public List<Escalation> history(long alertId, int limit) {
+        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (alertId < 1) throw new IllegalArgumentException("告警 ID 无效");
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
@@ -200,6 +207,13 @@ public class BackupOperationalAlertSlaService {
                 rs.getString("stage"), rs.getString("severity_before"), rs.getString("severity_after"),
                 rs.getLong("threshold_ms"), rs.getTimestamp("due_at").toInstant(),
                 rs.getTimestamp("escalated_at").toInstant()), alertId, limit);
+    }
+
+    private void requireAllScope() {
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null || !scope.all()) {
+            throw new IdentityAccessDeniedException("全平台告警 SLA 统计仅允许 ALL 数据范围账户查看");
+        }
     }
 
     private static Double nullableDouble(java.sql.ResultSet rs, String column)
