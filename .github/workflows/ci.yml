@@ -312,6 +312,75 @@ jobs:
             END;
           END $model_task_guard$;
           SQL
+      - name: Verify developer model creator data-scope query
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $model_scope$
+          DECLARE
+            root_department_id BIGINT;
+            child_department_id BIGINT;
+            outside_department_id BIGINT;
+            actor_id BIGINT;
+            child_creator_id BIGINT;
+            outside_creator_id BIGINT;
+            visible_count BIGINT;
+            self_visible_count BIGINT;
+          BEGIN
+            INSERT INTO duno_department (department_code, department_name)
+            VALUES ('ci_model_scope_root', 'CI model scope root')
+            RETURNING id INTO root_department_id;
+            INSERT INTO duno_department (parent_id, department_code, department_name)
+            VALUES (root_department_id, 'ci_model_scope_child', 'CI model scope child')
+            RETURNING id INTO child_department_id;
+            INSERT INTO duno_department (department_code, department_name)
+            VALUES ('ci_model_scope_outside', 'CI model scope outside')
+            RETURNING id INTO outside_department_id;
+
+            INSERT INTO duno_user (username, password_hash, display_name, department_id, status)
+            VALUES ('ci_model_scope_actor', 'unused', 'CI model scope actor', root_department_id, 'ACTIVE')
+            RETURNING id INTO actor_id;
+            INSERT INTO duno_user (username, password_hash, display_name, department_id, status)
+            VALUES ('ci_model_scope_child', 'unused', 'CI model scope child', child_department_id, 'ACTIVE')
+            RETURNING id INTO child_creator_id;
+            INSERT INTO duno_user (username, password_hash, display_name, department_id, status)
+            VALUES ('ci_model_scope_outside', 'unused', 'CI model scope outside', outside_department_id, 'ACTIVE')
+            RETURNING id INTO outside_creator_id;
+
+            INSERT INTO duno_data_model (model_code, model_name, created_by, updated_by) VALUES
+              ('ci_model_scope_actor', 'Actor model', actor_id, actor_id),
+              ('ci_model_scope_child', 'Child model', child_creator_id, child_creator_id),
+              ('ci_model_scope_outside', 'Outside model', outside_creator_id, outside_creator_id);
+
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = root_department_id
+                UNION
+                SELECT child.id FROM duno_department child
+                JOIN actor_department_tree parent ON child.parent_id = parent.id
+                WHERE child.status = 'ACTIVE'
+            )
+            SELECT COUNT(*) INTO visible_count
+              FROM duno_data_model m
+              LEFT JOIN duno_user creator_user ON creator_user.id = m.created_by
+             WHERE (FALSE OR m.created_by = actor_id
+                    OR (FALSE AND creator_user.department_id = root_department_id)
+                    OR (TRUE AND creator_user.department_id IN (SELECT id FROM actor_department_tree)));
+            IF visible_count <> 2 THEN
+              RAISE EXCEPTION 'DEPARTMENT_TREE model scope expected 2 visible models, got %', visible_count;
+            END IF;
+
+            SELECT COUNT(*) INTO self_visible_count
+              FROM duno_data_model m
+             WHERE (FALSE OR m.created_by = actor_id
+                    OR (FALSE AND FALSE)
+                    OR (FALSE AND FALSE));
+            IF self_visible_count <> 1 THEN
+              RAISE EXCEPTION 'SELF model scope expected only the actor model, got %', self_visible_count;
+            END IF;
+          END $model_scope$;
+          SQL
       - name: Verify terminal quarantine deletion request lifecycle schema
         env:
           PGPASSWORD: duno_ci_only
