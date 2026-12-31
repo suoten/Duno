@@ -763,7 +763,7 @@ public class DataModelDraftService {
                         PermissionCodes.DataModel.permissionCode(model.modelCode(), PermissionCodes.DataModel.Action.CREATE)),
                 new CrudOperationContract("UPDATE", "PATCH", base + "/{id}",
                         "局部更新记录；服务端校验字段白名单、版本冲突和数据范围",
-                        PermissionCodes.DataModel.permissionCode(model.modelCode(), PermissionCodes.DataModel.Action.UPDATE));
+                        PermissionCodes.DataModel.permissionCode(model.modelCode(), PermissionCodes.DataModel.Action.UPDATE)));
         return new CrudContract(model.id(), model.modelCode(), model.modelName(), releaseNumber,
                 tableName, sqlSha256, base, operations, fieldContracts, relationContracts,
                 List.of("契约来自不可变发布快照；生成前必须再次验证摘要。",
