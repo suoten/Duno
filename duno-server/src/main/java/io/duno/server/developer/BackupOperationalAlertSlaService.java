@@ -103,8 +103,8 @@ public class BackupOperationalAlertSlaService {
 
     @Transactional(readOnly = true)
     public List<AssigneePerformance> performance(int limit) {
-        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("limit 必须在1到100之间");
         return jdbc.query("""
             WITH action_stats AS (
@@ -194,8 +194,8 @@ public class BackupOperationalAlertSlaService {
 
     @Transactional(readOnly = true)
     public List<Escalation> history(long alertId, int limit) {
-        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         if (alertId < 1) throw new IllegalArgumentException("告警 ID 无效");
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
