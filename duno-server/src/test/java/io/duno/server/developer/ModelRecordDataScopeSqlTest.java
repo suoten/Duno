@@ -14,7 +14,7 @@ class ModelRecordDataScopeSqlTest {
         var predicate = ModelRecordDataScopeSql.forAlias("record_row",
                 new UserDataScopeService.UserScope(7L, 20L, false, false, false));
 
-        assertEquals("record_row.created_by = ?", predicate.sql());
+        assertEquals("(record_row.created_by = ?)", predicate.sql());
         assertEquals(List.of(7L), predicate.parameters());
     }
 
