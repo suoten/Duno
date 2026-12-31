@@ -41,7 +41,9 @@ public class DataModelRelationService {
     public List<RelationDefinition> list(long modelId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         requireModel(modelId);
-        return load(modelId);
+        List<RelationDefinition> relations = load(modelId);
+        relations.forEach(relation -> requireModel(relation.targetModelId()));
+        return relations;
     }
 
     @Transactional
