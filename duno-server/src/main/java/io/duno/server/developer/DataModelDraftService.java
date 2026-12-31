@@ -1149,7 +1149,7 @@ public class DataModelDraftService {
         return jdbc.query("""
                 SELECT p.id, p.migration_record_id, p.model_id, p.plan_sha256,
                        p.preflight_sha256, p.preflight_snapshot::text AS preflight_snapshot,
-                       p.review_ready, p.recorded_at, p.expires_at,
+                       p.review_ready, p.recorded_by, p.recorded_at, p.expires_at,
                        p.id = (SELECT latest.id
                                  FROM duno_data_model_migration_preflight latest
                                 WHERE latest.migration_record_id = p.migration_record_id
@@ -1182,7 +1182,7 @@ public class DataModelDraftService {
             return new MigrationPreflightHistoryItem(
                     rs.getLong("id"), rs.getLong("migration_record_id"), rs.getLong("model_id"),
                     planDigest, digest, integrityVerified, reviewReady,
-                    rs.getBoolean("latest"), recordedAt, expiresAt,
+                    rs.getBoolean("latest"), rs.getLong("recorded_by"), recordedAt, expiresAt,
                     !recordedAt.isAfter(now) && expiresAt.isAfter(now),
                     blockers, snapshot);
         }, recordId, afterId, limit);
@@ -2015,9 +2015,9 @@ public class DataModelDraftService {
     public record MigrationPreflightHistoryItem(long id, long migrationRecordId, long modelId,
                                                 String planSha256, String preflightSha256,
                                                 boolean integrityVerified, boolean reviewReady,
-                                                boolean latest, Instant recordedAt, Instant expiresAt,
-                                                boolean withinValidityWindow, List<String> blockers,
-                                                String snapshot) { }
+                                                boolean latest, long recordedBy, Instant recordedAt,
+                                                Instant expiresAt, boolean withinValidityWindow,
+                                                List<String> blockers, String snapshot) { }
     public record PreflightEvidenceSnapshot(long recordId, long modelId, String planSha256,
                                             boolean integrityVerified, boolean approvalValid,
                                             boolean draftCurrent, boolean reviewReady,
