@@ -424,6 +424,133 @@ public class DataModelDraftService {
         }
     }
 
+    /**
+     * Generates deterministic source scaffolds from an integrity-verified immutable release.
+     * Generated files are previews only; they are not written into the application classpath.
+     */
+    @Transactional(readOnly = true)
+    public CrudSourcePreview crudSourcePreview(long modelId, int releaseNumber) {
+        CrudContract contract = crudContract(modelId, releaseNumber);
+        return buildCrudSourcePreview(contract);
+    }
+
+    static CrudSourcePreview buildCrudSourcePreview(CrudContract contract) {
+        if (contract == null || contract.modelCode() == null
+                || !contract.modelCode().matches("[a-z][a-z0-9_]{1,62}")) {
+            throw new IllegalArgumentException("CRUD 源码生成输入无效");
+        }
+        String pascal = toPascalCase(contract.modelCode());
+        StringBuilder java = new StringBuilder();
+        java.append("package io.duno.generated.").append(contract.modelCode()).append(";\n\n")
+                .append("import java.math.BigDecimal;\n")
+                .append("import java.time.LocalDate;\n")
+                .append("import java.time.LocalDateTime;\n\n")
+                .append("/** Generated from immutable model release v").append(contract.releaseNumber())
+                .append("; review before integrating. */\n")
+                .append("public record ").append(pascal).append("Record(\n");
+        for (int i = 0; i < contract.fields().size(); i++) {
+            CrudFieldContract field = contract.fields().get(i);
+            java.append("    ").append(javaType(field.sourceType())).append(" ")
+                    .append(field.fieldCode());
+            java.append(i + 1 == contract.fields().size() ? "\n" : ",\n");
+        }
+        java.append(") { }\n");
+
+        StringBuilder typescript = new StringBuilder();
+        typescript.append("/** Generated from immutable model release v")
+                .append(contract.releaseNumber()).append(". */\n")
+                .append("export interface ").append(pascal).append("Record {\n")
+                .append("  id: number\n  version: number\n");
+        for (CrudFieldContract field : contract.fields()) {
+            typescript.append("  ").append(field.fieldCode())
+                    .append(field.requiredOnCreate() ? "" : "?")
+                    .append(": ").append(field.jsonType()).append("\n");
+        }
+        typescript.append("}\n\n")
+                .append("export interface ").append(pascal).append("Page {\n")
+                .append("  items: ").append(pascal).append("Record[]\n")
+                .append("  page: number\n  size: number\n  total: number\n}\n\n")
+                .append("export interface ").append(pascal).append("Api {\n")
+                .append("  list(params: { page: number; size: number }): Promise<")
+                .append(pascal).append("Page>\n")
+                .append("  read(id: number): Promise<").append(pascal).append("Record>\n")
+                .append("  create(payload: Partial<").append(pascal).append("Record>): Promise<")
+                .append(pascal).append("Record>\n")
+                .append("  update(id: number, payload: Partial<").append(pascal).append("Record>): Promise<")
+                .append(pascal).append("Record>\n}\n");
+
+        StringBuilder vue = new StringBuilder();
+        vue.append("<script setup lang=\"ts\">\n")
+                .append("import { onMounted, ref } from 'vue'\n")
+                .append("import type { ").append(pascal).append("Api, ")
+                .append(pascal).append("Record } from './").append(pascal).append("Api'\n\n")
+                .append("const props = defineProps<{ api: ").append(pascal).append("Api }>()\n")
+                .append("const rows = ref<").append(pascal).append("Record[]>([])\n")
+                .append("const page = ref(0)\nconst size = ref(20)\nconst total = ref(0)\n")
+                .append("const loading = ref(false)\nconst error = ref('')\n\n")
+                .append("async function load() {\n  loading.value = true\n  error.value = ''\n")
+                .append("  try {\n    const result = await props.api.list({ page: page.value, size: size.value })\n")
+                .append("    rows.value = result.items\n    total.value = result.total\n")
+                .append("  } catch (cause) { error.value = cause instanceof Error ? cause.message : '加载失败' }\n")
+                .append("  finally { loading.value = false }\n}\n")
+                .append("onMounted(load)\n</script>\n\n<template>\n")
+                .append("  <section class=\"generated-").append(contract.modelCode()).append("\">\n")
+                .append("    <h1>").append(pascal).append(" 管理</h1>\n")
+                .append("    <p v-if=\"error\" role=\"alert\">{{ error }}</p>\n")
+                .append("    <p v-if=\"loading\">加载中…</p>\n")
+                .append("    <table v-else><thead><tr><th>ID</th>");
+        for (CrudFieldContract field : contract.fields()) {
+            vue.append("<th>").append(field.fieldCode()).append("</th>");
+        }
+        vue.append("</tr></thead><tbody><tr v-for=\"row in rows\" :key=\"row.id\">")
+                .append("<td>{{ row.id }}</td>");
+        for (CrudFieldContract field : contract.fields()) {
+            vue.append("<td>{{ row.").append(field.fieldCode()).append(" }}</td>");
+        }
+        vue.append("</tr></tbody></table>\n")
+                .append("    <button type=\"button\" :disabled=\"page === 0 || loading\" ")
+                .append("@click=\"page--; load()\">上一页</button>\n")
+                .append("    <button type=\"button\" :disabled=\"(page + 1) * size >= total || loading\" ")
+                .append("@click=\"page++; load()\">下一页</button>\n")
+                .append("    <span>{{ total }} 条记录</span>\n  </section>\n</template>\n");
+
+        List<GeneratedSourceFile> files = List.of(
+                generatedFile(pascal + "Record.java", "java", java.toString()),
+                generatedFile(pascal + "Api.ts", "typescript", typescript.toString()),
+                generatedFile(pascal + "List.vue", "vue", vue.toString()));
+        return new CrudSourcePreview(contract.modelId(), contract.modelCode(), contract.releaseNumber(),
+                contract.releaseSha256(), files,
+                List.of("源码由不可变发布快照确定性生成；每次预览都会重新校验发布摘要。",
+                        "这些文件是可审阅的脚手架预览，不会写入仓库、编译进应用或注册运行时路由。",
+                        "Vue 页面通过注入的 API adapter 读取数据；真实 API、写入表单、服务端权限和行级数据范围仍需实现并验收。",
+                        "集成前必须审查包名、字段类型、校验、关联范围、并发控制及审计策略。"));
+    }
+
+    private static GeneratedSourceFile generatedFile(String fileName, String language, String content) {
+        return new GeneratedSourceFile(fileName, language, sha256(content), content);
+    }
+
+    private static String javaType(String sourceType) {
+        return switch (sourceType) {
+            case "STRING", "TEXT" -> "String";
+            case "INTEGER" -> "Integer";
+            case "LONG" -> "Long";
+            case "DECIMAL" -> "BigDecimal";
+            case "BOOLEAN" -> "Boolean";
+            case "DATE" -> "LocalDate";
+            case "DATETIME" -> "LocalDateTime";
+            default -> throw new IllegalArgumentException("不支持生成的字段类型：" + sourceType);
+        };
+    }
+
+    private static String toPascalCase(String modelCode) {
+        StringBuilder result = new StringBuilder();
+        for (String part : modelCode.split("_")) {
+            result.append(part.substring(0, 1).toUpperCase(Locale.ROOT)).append(part.substring(1));
+        }
+        return result.toString();
+    }
+
     static CrudContract buildCrudContract(ModelSummary model, int releaseNumber, String tableName,
                                           String sqlSha256, List<FieldDefinition> fields,
                                           List<ModelRelationDefinition> relations) {
@@ -2132,6 +2259,10 @@ public class DataModelDraftService {
                                   Integer precision, Integer scale, boolean unique,
                                   boolean primaryKey) { }
     private record ReleaseSnapshot(String tableName, String sqlSha256, String snapshot) { }
+    public record GeneratedSourceFile(String fileName, String language, String sha256, String content) { }
+    public record CrudSourcePreview(long modelId, String modelCode, int releaseNumber,
+                                    String releaseSha256, List<GeneratedSourceFile> files,
+                                    List<String> notes) { }
     public record CrudContract(long modelId, String modelCode, String modelName, int releaseNumber,
                                String tableName, String releaseSha256, String basePath,
                                List<CrudOperationContract> operations, List<CrudFieldContract> fields,
