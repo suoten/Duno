@@ -800,12 +800,18 @@ public class DataModelDraftService {
                        t.execution_enabled, t.created_by AS task_created_by,
                        r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.recorded_by, r.target_draft_version, r.from_release,
+                       t.install_release_number, t.install_release_sha256, t.install_table_name,
+                       ir.sql_sha256 AS current_release_sha256,
+                       ir.table_name AS current_release_table_name,
+                       ir.snapshot::text AS install_release_snapshot,
                        a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
                        a.decided_by AS approval_decided_by,
                        m.status AS model_status, m.version AS model_version,
                        m.published_version
                   FROM duno_data_model_migration_task t
                   JOIN duno_data_model_migration_record r ON r.id = t.migration_record_id
+                  LEFT JOIN duno_data_model_release ir
+                    ON ir.model_id = t.model_id AND ir.release_number = t.install_release_number
                   JOIN duno_data_model_migration_approval a ON a.migration_record_id = r.id
                   JOIN duno_data_model m ON m.id = t.model_id
                  WHERE t.migration_record_id = ?
@@ -832,12 +838,17 @@ public class DataModelDraftService {
                     boolean taskCreatorIndependent = isMigrationTaskCreatorIndependent(
                             rs.getLong("task_created_by"), rs.getLong("recorded_by"),
                             approvalDecider == null ? -1L : approvalDecider);
+                    boolean releaseContractValid = isReleaseContractBindingValid(
+                            rs.getInt("from_release"), (Integer) rs.getObject("install_release_number"),
+                            rs.getString("install_release_sha256"), rs.getString("install_table_name"),
+                            rs.getString("current_release_sha256"), rs.getString("current_release_table_name"),
+                            rs.getString("install_release_snapshot"));
                     boolean draftCurrent = "DRAFT".equals(rs.getString("model_status"))
                             && rs.getInt("model_version") == rs.getInt("target_draft_version")
                             && rs.getInt("published_version") == rs.getInt("from_release");
                     if (!isExistingMigrationTaskConsistent(integrity, approvalValid,
                             taskCreatorIndependent, draftCurrent, rs.getString("status"),
-                            rs.getBoolean("execution_enabled"))) {
+                            rs.getBoolean("execution_enabled")) || !releaseContractValid) {
                         throw new IllegalStateException("已有迁移任务的摘要、审批、职责分离或模型版本已失效");
                     }
                     return new MigrationTask(rs.getLong("id"), rs.getLong("migration_record_id"),
@@ -850,11 +861,17 @@ public class DataModelDraftService {
                        r.target_draft_version, r.from_release, r.recorded_by,
                        a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
                        a.decided_by AS approval_decided_by,
+                       rel.release_number AS install_release_number,
+                       rel.sql_sha256 AS install_release_sha256,
+                       rel.table_name AS install_table_name,
+                       rel.snapshot::text AS install_release_snapshot,
                        m.status AS model_status, m.version AS model_version,
                        m.published_version
                   FROM duno_data_model_migration_record r
                   JOIN duno_data_model_migration_approval a
                     ON a.migration_record_id = r.id
+                  LEFT JOIN duno_data_model_release rel
+                    ON rel.model_id = r.model_id AND rel.release_number = r.from_release
                   JOIN duno_data_model m ON m.id = r.model_id
                  WHERE r.id = ?
                  FOR UPDATE OF r, a, m
@@ -882,9 +899,17 @@ public class DataModelDraftService {
                     if (!isMigrationTaskPreparationAllowed(integrity, approvalValid, draftCurrent)) {
                         throw new IllegalStateException("迁移计划预检未通过，不能创建执行任务");
                     }
+                    Integer releaseNumber = (Integer) rs.getObject("install_release_number");
+                    String releaseDigest = rs.getString("install_release_sha256");
+                    String releaseTable = rs.getString("install_table_name");
+                    String releaseSnapshot = rs.getString("install_release_snapshot");
+                    if (!isReleaseContractBindingValid(fromRelease, releaseNumber, releaseDigest,
+                            releaseTable, releaseDigest, releaseTable, releaseSnapshot)) {
+                        throw new IllegalStateException("迁移任务无法绑定当前不可变发布契约");
+                    }
                     return new MigrationTaskCandidate(rs.getLong("id"), rs.getLong("model_id"),
                             digest, targetVersion, fromRelease, rs.getLong("recorded_by"),
-                            rs.getLong("approval_decided_by"));
+                            rs.getLong("approval_decided_by"), releaseNumber, releaseDigest, releaseTable);
                 }, recordId);
         if (!isMigrationTaskCreatorIndependent(actor, candidate.planAuthor(), candidate.approvalDecider())) {
             throw new IdentityAccessDeniedException("迁移任务创建者必须同时区别于计划创建者和审批人");
@@ -893,12 +918,14 @@ public class DataModelDraftService {
         Long taskId = jdbc.query("""
                 INSERT INTO duno_data_model_migration_task
                     (migration_record_id, model_id, plan_sha256, idempotency_key, status,
-                     execution_enabled, created_by)
-                VALUES (?, ?, ?, ?, 'PREPARED', FALSE, ?)
+                     execution_enabled, created_by, install_release_number,
+                     install_release_sha256, install_table_name)
+                VALUES (?, ?, ?, ?, 'PREPARED', FALSE, ?, ?, ?, ?)
                 ON CONFLICT (migration_record_id) DO NOTHING
                 RETURNING id
                 """, rs -> rs.next() ? rs.getLong(1) : null,
-                candidate.recordId(), candidate.modelId(), candidate.planSha256(), idempotencyKey, actor);
+                candidate.recordId(), candidate.modelId(), candidate.planSha256(), idempotencyKey, actor,
+                candidate.releaseNumber(), candidate.releaseSha256(), candidate.releaseTableName());
         boolean created = taskId != null;
         if (!created) {
             taskId = jdbc.queryForObject("""
@@ -978,6 +1005,10 @@ public class DataModelDraftService {
         return jdbc.query("""
                 SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256 AS task_plan_sha256,
                        t.status AS task_status, t.execution_enabled, t.created_by AS task_created_by,
+                       t.install_release_number, t.install_release_sha256, t.install_table_name,
+                       ir.sql_sha256 AS current_release_sha256,
+                       ir.table_name AS current_release_table_name,
+                       ir.snapshot::text AS install_release_snapshot,
                        r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release, r.recorded_by,
                        a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
@@ -987,6 +1018,8 @@ public class DataModelDraftService {
                   FROM duno_data_model_migration_task t
                   JOIN duno_data_model_migration_record r ON r.id = t.migration_record_id
                   JOIN duno_data_model m ON m.id = t.model_id
+                  LEFT JOIN duno_data_model_release ir
+                    ON ir.model_id = t.model_id AND ir.release_number = t.install_release_number
                   LEFT JOIN duno_data_model_migration_approval a
                     ON a.migration_record_id = r.id
                  WHERE t.id = ?
@@ -1018,15 +1051,24 @@ public class DataModelDraftService {
                                     fromRelease, Instant.now());
                     boolean draftCurrent = "DRAFT".equals(rs.getString("model_status"))
                             && modelVersion == targetVersion && publishedVersion == fromRelease;
+                    boolean releaseContractValid = isReleaseContractBindingValid(
+                            fromRelease, (Integer) rs.getObject("install_release_number"),
+                            rs.getString("install_release_sha256"), rs.getString("install_table_name"),
+                            rs.getString("current_release_sha256"), rs.getString("current_release_table_name"),
+                            rs.getString("install_release_snapshot"));
                     String status = rs.getString("task_status");
                     boolean executionEnabled = rs.getBoolean("execution_enabled");
-                    List<String> blockers = migrationTaskInspectionBlockers(
+                    List<String> blockers = new ArrayList<>(migrationTaskInspectionBlockers(
                             integrity, approvalValid, approvalIndependent, taskCreatorIndependent,
-                            draftCurrent, status, executionEnabled);
+                            draftCurrent, status, executionEnabled));
+                    if (!releaseContractValid) blockers.add("任务绑定的发布版本、表名或 SQL 摘要与不可变发布记录不一致");
                     return new MigrationTaskInspection(rs.getLong("id"),
                             rs.getLong("migration_record_id"), rs.getLong("model_id"),
                             taskDigest, status, integrity, approvalValid, approvalIndependent,
-                            taskCreatorIndependent, draftCurrent, executionEnabled, false, expiresAt, blockers);
+                            taskCreatorIndependent, draftCurrent, executionEnabled, false,
+                            (Integer) rs.getObject("install_release_number"),
+                            rs.getString("install_release_sha256"), rs.getString("install_table_name"),
+                            expiresAt, blockers);
                 }, taskId);
     }
 
@@ -1623,6 +1665,21 @@ public class DataModelDraftService {
                 && !executionEnabled;
     }
 
+    static boolean isReleaseContractBindingValid(int fromRelease, Integer boundRelease,
+            String boundDigest, String boundTable, String currentDigest, String currentTable,
+            String releaseSnapshot) {
+        if (fromRelease == 0) {
+            return boundRelease == null && boundDigest == null && boundTable == null
+                    && currentDigest == null && currentTable == null && releaseSnapshot == null;
+        }
+        return fromRelease > 0 && boundRelease != null && boundRelease == fromRelease
+                && boundDigest != null && boundDigest.matches("[0-9a-f]{64}")
+                && boundDigest.equals(currentDigest)
+                && boundTable != null && boundTable.matches("duno_biz_[a-z][a-z0-9_]*_[0-9a-f]{8}")
+                && boundTable.equals(currentTable)
+                && verifyReleaseSnapshot(boundTable, boundDigest, releaseSnapshot);
+    }
+
     static boolean isMigrationTaskCreatorIndependent(long taskCreator, long planAuthor, long approvalDecider) {
         return taskCreator != planAuthor && taskCreator != approvalDecider;
     }
@@ -1724,13 +1781,15 @@ public class DataModelDraftService {
                                     String decisionNote, boolean valid) { }
     private record MigrationTaskCandidate(long recordId, long modelId, String planSha256,
                                           int targetDraftVersion, int fromRelease,
-                                          long planAuthor, long approvalDecider) { }
+                                          long planAuthor, long approvalDecider,
+                                          Integer releaseNumber, String releaseSha256, String releaseTableName) { }
     public record MigrationTaskInspection(long taskId, long migrationRecordId, long modelId,
                                            String planSha256, String status,
                                            boolean integrityVerified, boolean approvalValid, boolean approvalIndependent,
                                            boolean taskCreatorIndependent, boolean draftCurrent, boolean executionEnabled,
-                                           boolean executionAvailable, Instant approvalExpiresAt,
-                                           List<String> blockers) { }
+                                           boolean executionAvailable, Integer installReleaseNumber,
+                                           String installReleaseSha256, String installTableName,
+                                           Instant approvalExpiresAt, List<String> blockers) { }
     public record MigrationTaskEvent(long id, long taskId, String eventType,
                                      String fromStatus, String toStatus, long actorUserId,
                                      String detail, Instant occurredAt) { }
