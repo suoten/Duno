@@ -157,7 +157,6 @@ class DataModelDraftServiceTest {
         var actual = List.of(
                 new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("name", "text", "text", true, null, null, null, true, true),
-                new DataModelDraftService.ActualColumn("created_by", "bigint", "int8", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("updated_by", "bigint", "int8", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("version", "bigint", "int8", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
@@ -166,7 +165,7 @@ class DataModelDraftServiceTest {
 
         var drift = DataModelDraftService.comparePhysicalColumns(fields, actual);
 
-        assertEquals(4, drift.size());
+        assertEquals(5, drift.size());
         var nameDrift = drift.stream().filter(item -> item.columnName().equals("name"))
                 .findFirst().orElseThrow();
         assertEquals("MISMATCH", nameDrift.status());
@@ -176,6 +175,8 @@ class DataModelDraftServiceTest {
         assertEquals(true, nameDrift.actualPrimaryKey());
         assertTrue(drift.stream().anyMatch(item ->
                 item.columnName().equals("age") && item.status().equals("MISSING")));
+        assertTrue(drift.stream().anyMatch(item ->
+                item.columnName().equals("created_by") && item.status().equals("MISSING")));
         assertTrue(drift.stream().anyMatch(item ->
                 item.columnName().equals("legacy_code") && item.status().equals("UNEXPECTED")));
         var primaryKeyDrift = drift.stream().filter(item -> item.columnName().equals("id"))
@@ -459,6 +460,8 @@ class DataModelDraftServiceTest {
         assertTrue(sql.contains("\"created_by\" BIGINT NOT NULL"));
         assertTrue(sql.contains("\"updated_by\" BIGINT NOT NULL"));
         assertTrue(sql.contains("\"version\" BIGINT NOT NULL DEFAULT 1"));
+        assertFalse(sql.contains("\"tenant_id\""));
+        assertFalse(sql.contains("\"deleted_at\""));
         assertTrue(sql.contains("\"created_at\" TIMESTAMPTZ"));
         assertFalse(sql.contains("DROP TABLE"));
     }
