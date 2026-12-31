@@ -41,8 +41,14 @@ public class ModelReleaseDdlManifestService {
         if (modelId < 1 || releaseNumber < 1) {
             throw new IllegalArgumentException("模型ID和发布版本必须大于0");
         }
-        String currentModelCode = jdbc.queryForObject(
-                "SELECT model_code FROM duno_data_model WHERE id = ?", String.class, modelId);
+        ModelState modelState = jdbc.query("""
+                SELECT model_code, status, version, published_version
+                  FROM duno_data_model WHERE id = ?
+                """, rs -> rs.next() ? new ModelState(rs.getString("model_code"),
+                rs.getString("status"), rs.getInt("version"), rs.getInt("published_version")) : null,
+                modelId);
+        if (modelState == null) throw new IllegalArgumentException("模型不存在");
+        String currentModelCode = modelState.modelCode();
         Release release = jdbc.query("""
                 SELECT release_number, source_model_version, table_name, sql_sha256,
                        snapshot::text AS snapshot
@@ -100,6 +106,9 @@ public class ModelReleaseDdlManifestService {
 
             List<Dependency> dependencies = new ArrayList<>();
             List<String> blockers = new ArrayList<>();
+            boolean releaseCurrent = isReleaseCurrent(modelState.status(), modelState.version(),
+                    modelState.publishedVersion(), release.releaseNumber(), release.sourceModelVersion());
+            if (!releaseCurrent) blockers.add("当前模型草稿或已发布版本已变化，该发布版本不能作为当前首次安装目标");
             boolean sourceTablePresent = Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT to_regclass(format('%I.%I', current_schema(), ?)) IS NOT NULL
                     """, Boolean.class, release.tableName()));
@@ -138,11 +147,17 @@ public class ModelReleaseDdlManifestService {
             }
             blockers.add("当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单");
             return new ReleaseDdlPlan(modelId, release.releaseNumber(), release.tableName(),
-                    release.sqlSha256(), true, true, sourceTablePresent, List.copyOf(statements),
+                    release.sqlSha256(), true, true, releaseCurrent, sourceTablePresent, List.copyOf(statements),
                     List.copyOf(dependencies), List.copyOf(blockers), false);
         } catch (java.io.IOException invalidSnapshot) {
             throw new IllegalStateException("发布快照中的 DDL 元数据无法读取", invalidSnapshot);
         }
+    }
+
+    static boolean isReleaseCurrent(String status, int modelVersion, int publishedVersion,
+                                    int releaseNumber, int sourceModelVersion) {
+        return "DRAFT".equals(status) && modelVersion == sourceModelVersion + 1
+                && publishedVersion == releaseNumber;
     }
 
     private boolean verifyTargetReleaseContract(long modelId, String modelCode,
@@ -268,6 +283,7 @@ public class ModelReleaseDdlManifestService {
         }
     }
 
+    private record ModelState(String modelCode, String status, int version, int publishedVersion) { }
     private record RelationField(String type, Integer length, boolean unique, boolean required) { }
     private record Release(int releaseNumber, int sourceModelVersion, String tableName,
                            String sqlSha256, String snapshot) { }
@@ -278,7 +294,7 @@ public class ModelReleaseDdlManifestService {
 
     public record ReleaseDdlPlan(long modelId, int releaseNumber, String tableName, String sqlSha256,
                                  boolean releaseIntegrityVerified, boolean canonicalSqlVerified,
-                                 boolean sourceTablePresent, List<String> statements,
+                                 boolean releaseCurrent, boolean sourceTablePresent, List<String> statements,
                                  List<Dependency> dependencies, List<String> blockers,
                                  boolean executionAvailable) { }
 }
