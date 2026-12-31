@@ -249,6 +249,24 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationTaskInspectionSelectsPersistedInstallManifestEvidence() {
+        doReturn(null).when(jdbc).query(anyString(),
+                any(org.springframework.jdbc.core.ResultSetExtractor.class), any(Object[].class));
+
+        service.inspectMigrationTask(7L);
+
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(),
+                any(org.springframework.jdbc.core.ResultSetExtractor.class), any(Object[].class));
+        assertTrue(sql.getValue().contains("t.install_manifest_sha256"));
+        assertTrue(sql.getValue().contains("t.install_database_name"));
+        assertTrue(sql.getValue().contains("t.install_schema_name"));
+        assertTrue(sql.getValue().contains("t.install_manifest_snapshot::text AS install_manifest_snapshot"));
+        assertTrue(sql.getValue().contains("t.install_manifest_bound_at"));
+        assertTrue(sql.getValue().contains("AS install_manifest_statement_count"));
+    }
+
+    @Test
     void modelListUsesServerResolvedCreatorDepartmentScope() {
         when(dataScopes.currentUserScope()).thenReturn(
                 new UserDataScopeService.UserScope(7L, 20L, false, false, true));
