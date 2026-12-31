@@ -117,6 +117,54 @@ jobs:
             echo "Applying $migration"
             psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --file "$migration"
           done < <(find duno-server/src/main/resources/db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
+      - name: Verify model-scoped CRUD permission registration
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $model_permissions$
+          DECLARE
+            model_id BIGINT;
+            model_code TEXT := 'ci_model_permissions';
+            model_resource TEXT;
+            permission_count INTEGER;
+            unexpected_grants INTEGER;
+          BEGIN
+            INSERT INTO duno_data_model (model_code, model_name)
+            VALUES (model_code, 'CI model permission registration')
+            RETURNING id INTO model_id;
+
+            model_resource := 'duno_model_' || left(model_code, 40) || '_' || left(md5(model_code), 12);
+            SELECT COUNT(*) INTO permission_count
+              FROM duno_permission
+             WHERE permission_code IN (
+                 'data.ci_model_permissions.read',
+                 'data.ci_model_permissions.create',
+                 'data.ci_model_permissions.update')
+               AND resource_code = model_resource
+               AND action_code IN ('read', 'create', 'update');
+            IF permission_count <> 3 THEN
+              RAISE EXCEPTION 'Expected exactly three model-scoped CRUD permissions, found %', permission_count;
+            END IF;
+
+            SELECT COUNT(*) INTO unexpected_grants
+              FROM duno_role_permission rp
+              JOIN duno_permission p ON p.id = rp.permission_id
+             WHERE p.permission_code IN (
+                 'data.ci_model_permissions.read',
+                 'data.ci_model_permissions.create',
+                 'data.ci_model_permissions.update');
+            IF unexpected_grants <> 0 THEN
+              RAISE EXCEPTION 'Model CRUD permissions must not be granted to roles implicitly';
+            END IF;
+
+            IF (SELECT COUNT(*) FROM duno_data_model WHERE id = model_id) <> 1 THEN
+              RAISE EXCEPTION 'Model row unexpectedly missing after permission registration';
+            END IF;
+          END
+          $model_permissions$;
+          SQL
       - name: Verify immutable migration preflight evidence
         env:
           PGPASSWORD: duno_ci_only
