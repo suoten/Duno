@@ -40,4 +40,24 @@ class AuditVerifyCliTest {
     void rejectsNonPostgresUrl() {
         assertThrows(IllegalArgumentException.class, () -> AuditVerifyCli.parseOptions(new String[]{"--url", "jdbc:mysql://localhost/db"}));
     }
+
+    @Test
+    void rejectsCredentialsEmbeddedInJdbcUrl() {
+        assertThrows(IllegalArgumentException.class, () -> AuditVerifyCli.parseOptions(new String[]{
+                "--url", "jdbc:postgresql://alice:secret@localhost/duno"}));
+        assertThrows(IllegalArgumentException.class, () -> AuditVerifyCli.parseOptions(new String[]{
+                "--url", "jdbc:postgresql://localhost/duno?user=alice&password=secret"}));
+        assertThrows(IllegalArgumentException.class, () -> AuditVerifyCli.parseOptions(new String[]{
+                "--url", "jdbc:postgresql://localhost/duno?sslpassword=secret"}));
+    }
+
+    @Test
+    void redactsCredentialsFromDatabaseErrorMessages() {
+        String message = AuditVerifyCli.safeMessage(new IllegalStateException(
+                "connect failed jdbc:postgresql://alice:secret@db.example/duno?password=another-secret"));
+        assertFalse(message.contains("secret"));
+        assertTrue(message.contains("alice:<redacted>@"));
+        assertTrue(message.contains("password=<redacted>"));
+    }
+
 }
