@@ -5,7 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
 import io.duno.server.identity.UserDataScopeService;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -284,6 +288,15 @@ public class ModelReleaseDdlManifestService {
         if (changed != 1) {
             throw new IllegalStateException("迁移任务状态或安装清单绑定状态已变化");
         }
+        long actor = actorId();
+        jdbc.update("""
+                INSERT INTO duno_data_model_migration_task_event
+                    (task_id, event_type, from_status, to_status, actor_user_id, detail)
+                VALUES (?, 'TASK_INSTALL_MANIFEST_BOUND', 'PREPARED', 'PREPARED', ?, ?)
+                """, taskId, actor,
+                "已绑定环境化安装清单 SHA-256 " + recomputedDigest
+                        + "；数据库 " + plan.databaseName() + "，schema " + plan.targetSchema()
+                        + "，语句数 " + plan.statements().size() + "；未执行 DDL");
         return new InstallManifestBinding(target.id(), target.modelId(), target.releaseNumber(),
                 recomputedDigest, plan.databaseName(), plan.targetSchema(),
                 plan.statements().size(), true, true);
@@ -591,6 +604,23 @@ public class ModelReleaseDdlManifestService {
                     .digest(value.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
+        }
+    }
+
+    private long actorId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth instanceof AnonymousAuthenticationToken || !auth.isAuthenticated()
+                || auth.getName() == null || auth.getName().isBlank() || "anonymousUser".equals(auth.getName())) {
+            throw new io.duno.server.identity.IdentityAccessDeniedException("需要有效的登录身份");
+        }
+        try {
+            Long id = jdbc.queryForObject(
+                    "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                    Long.class, auth.getName());
+            if (id == null) throw new io.duno.server.identity.IdentityAccessDeniedException("当前操作者账户不可用");
+            return id;
+        } catch (EmptyResultDataAccessException missing) {
+            throw new io.duno.server.identity.IdentityAccessDeniedException("当前操作者账户不可用");
         }
     }
 
