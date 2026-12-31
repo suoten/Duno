@@ -962,6 +962,91 @@ public class DataModelDraftService {
     }
 
     @Transactional
+    public MigrationExecutionAttempt recordBlockedMigrationExecutionAttempt(long taskId, String idempotencyKey) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        if (idempotencyKey == null
+                || !idempotencyKey.matches("[A-Za-z0-9][A-Za-z0-9._:-]{7,127}")) {
+            throw new IllegalArgumentException("幂等键必须为8到128位字母、数字、点、下划线、冒号或连字符");
+        }
+        requireMigrationTaskWithinCurrentScope(taskId);
+        Long modelId = jdbc.queryForObject(
+                "SELECT model_id FROM duno_data_model_migration_task WHERE id = ?",
+                Long.class, taskId);
+        if (modelId == null) throw new IllegalArgumentException("迁移任务不存在");
+        // Keep the global model -> task lock order used by preflight and task preparation.
+        lockStatus(modelId);
+        long actor = actorId();
+        Integer taskExists = jdbc.query("""
+                SELECT 1 FROM duno_data_model_migration_task
+                 WHERE id = ? AND model_id = ? AND execution_enabled = FALSE
+                 FOR UPDATE
+                """, rs -> rs.next() ? rs.getInt(1) : null, taskId, modelId);
+        if (taskExists == null) throw new IllegalStateException("迁移任务不存在或执行开关状态异常");
+
+        Long attemptId = jdbc.query("""
+                INSERT INTO duno_data_model_migration_execution_attempt
+                    (task_id, idempotency_key, requested_operation, outcome, reason, actor_user_id)
+                VALUES (?, ?, 'EXECUTE', 'BLOCKED_EXECUTION_DISABLED',
+                        'DDL execution is disabled for this product release', ?)
+                ON CONFLICT (task_id, idempotency_key) DO NOTHING
+                RETURNING id
+                """, rs -> rs.next() ? rs.getLong(1) : null, taskId, idempotencyKey, actor);
+        if (attemptId == null) {
+            return jdbc.query("""
+                    SELECT id, task_id, idempotency_key, requested_operation, outcome,
+                           reason, actor_user_id, recorded_at
+                      FROM duno_data_model_migration_execution_attempt
+                     WHERE task_id = ? AND idempotency_key = ?
+                    """, rs -> {
+                if (!rs.next()) throw new IllegalStateException("执行尝试幂等记录无法读取");
+                if (rs.getLong("actor_user_id") != actor) {
+                    throw new IllegalArgumentException("该幂等键已被其他操作者使用");
+                }
+                return new MigrationExecutionAttempt(rs.getLong("id"), rs.getLong("task_id"),
+                        rs.getString("idempotency_key"), rs.getString("requested_operation"),
+                        rs.getString("outcome"), rs.getString("reason"), rs.getLong("actor_user_id"),
+                        rs.getTimestamp("recorded_at").toInstant());
+            }, taskId, idempotencyKey);
+        }
+        return jdbc.query("""
+                SELECT id, task_id, idempotency_key, requested_operation, outcome,
+                       reason, actor_user_id, recorded_at
+                  FROM duno_data_model_migration_execution_attempt
+                 WHERE id = ?
+                """, rs -> {
+            if (!rs.next()) throw new IllegalStateException("执行尝试记录无法读取");
+            return new MigrationExecutionAttempt(rs.getLong("id"), rs.getLong("task_id"),
+                    rs.getString("idempotency_key"), rs.getString("requested_operation"),
+                    rs.getString("outcome"), rs.getString("reason"), rs.getLong("actor_user_id"),
+                    rs.getTimestamp("recorded_at").toInstant());
+        }, attemptId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MigrationExecutionAttempt> listMigrationExecutionAttempts(
+            long taskId, long afterId, int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        if (afterId < 0 || limit < 1 || limit > 200) {
+            throw new IllegalArgumentException("执行尝试游标不能小于0，分页大小必须在1到200之间");
+        }
+        requireMigrationTaskWithinCurrentScope(taskId);
+        return jdbc.query("""
+                SELECT id, task_id, idempotency_key, requested_operation, outcome,
+                       reason, actor_user_id, recorded_at
+                  FROM duno_data_model_migration_execution_attempt
+                 WHERE task_id = ? AND id > ?
+                 ORDER BY id
+                 LIMIT ?
+                """, (rs, rowNum) -> new MigrationExecutionAttempt(rs.getLong("id"),
+                rs.getLong("task_id"), rs.getString("idempotency_key"),
+                rs.getString("requested_operation"), rs.getString("outcome"),
+                rs.getString("reason"), rs.getLong("actor_user_id"),
+                rs.getTimestamp("recorded_at").toInstant()), taskId, afterId, limit);
+    }
+
+    @Transactional
     public MigrationTask cancelMigrationTask(long taskId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
@@ -2001,6 +2086,9 @@ public class DataModelDraftService {
                                            boolean installManifestIntegrityVerified,
                                            Instant installManifestBoundAt, int installManifestStatementCount,
                                            Instant approvalExpiresAt, List<String> blockers) { }
+    public record MigrationExecutionAttempt(long id, long taskId, String idempotencyKey,
+                                             String requestedOperation, String outcome, String reason,
+                                             long actorUserId, Instant recordedAt) { }
     public record MigrationTaskEvent(long id, long taskId, String eventType,
                                      String fromStatus, String toStatus, long actorUserId,
                                      String detail, Instant occurredAt) { }
