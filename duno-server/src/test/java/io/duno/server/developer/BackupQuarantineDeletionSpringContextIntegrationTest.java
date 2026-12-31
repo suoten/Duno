@@ -212,9 +212,13 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
 
             // Exercise the production status aggregation against the migrated PostgreSQL schema,
             // not just a mocked RowMapper/SQL-string assertion.
+            io.duno.server.identity.UserDataScopeService statusScopes =
+                    mock(io.duno.server.identity.UserDataScopeService.class);
+            when(statusScopes.currentUserScope()).thenReturn(
+                    new io.duno.server.identity.UserDataScopeService.UserScope(1L, 1L, true, false, false));
             BackupQuarantineDeletionExecutionService statusProbe =
                     new BackupQuarantineDeletionExecutionService(first.getBean(JdbcTemplate.class),
-                            mock(PermissionAuthorizationService.class), first.getBean(io.duno.server.identity.UserDataScopeService.class), storageRoot.toString(),
+                            mock(PermissionAuthorizationService.class), statusScopes, storageRoot.toString(),
                             Duration.ofHours(24), Duration.ofHours(2),
                             first.getBean(PlatformTransactionManager.class));
             var status = statusProbe.reconciliationStatus();
@@ -239,9 +243,13 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             assertEquals(0, status.stagedFileInventory().oldestAgeMillis());
 
             // Execute both manual-review queue queries on the migrated PostgreSQL schema.
+            io.duno.server.identity.UserDataScopeService reviewScopes =
+                    mock(io.duno.server.identity.UserDataScopeService.class);
+            when(reviewScopes.currentUserScope()).thenReturn(
+                    new io.duno.server.identity.UserDataScopeService.UserScope(1L, 1L, true, false, false));
             BackupQuarantineDeletionReviewService reviewProbe =
                     new BackupQuarantineDeletionReviewService(first.getBean(JdbcTemplate.class),
-                            mock(PermissionAuthorizationService.class), first.getBean(io.duno.server.identity.UserDataScopeService.class), storageRoot.toString());
+                            mock(PermissionAuthorizationService.class), reviewScopes, storageRoot.toString());
             assertTrue(reviewProbe.pending(100, null).isEmpty());
             var reviewQueue = reviewProbe.pendingSummary();
             assertEquals(0, reviewQueue.totalPending());
