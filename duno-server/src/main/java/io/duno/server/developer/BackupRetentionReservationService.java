@@ -16,7 +16,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.List;
 
@@ -217,7 +216,7 @@ public class BackupRetentionReservationService {
                     || !digest.sha256().equalsIgnoreCase(artifact.sha256())) {
                 throw new IllegalStateException("备份文件当前摘要或大小与见证清单不一致，拒绝建立清理预留");
             }
-        } catch (IOException | NoSuchAlgorithmException failure) {
+        } catch (IOException failure) {
             throw new IllegalStateException("无法重新读取备份文件，拒绝建立清理预留", failure);
         }
     }
