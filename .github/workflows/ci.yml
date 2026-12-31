@@ -1022,6 +1022,103 @@ jobs:
           DROP SCHEMA ci_model_relation_drift CASCADE;
           SQL
 
+      - name: Verify physical foreign key target uniqueness contract
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE SCHEMA ci_fk_target_contract;
+          SET search_path = ci_fk_target_contract;
+          CREATE TABLE target_probe (
+              id BIGINT PRIMARY KEY,
+              unique_code VARCHAR(64),
+              composite_code TEXT,
+              composite_extra TEXT,
+              partial_code TEXT,
+              expression_code TEXT,
+              plain_code TEXT
+          );
+          CREATE UNIQUE INDEX target_probe_single_unique ON target_probe (unique_code);
+          CREATE UNIQUE INDEX target_probe_composite_unique ON target_probe (composite_code, composite_extra);
+          CREATE UNIQUE INDEX target_probe_partial_unique ON target_probe (partial_code) WHERE partial_code IS NOT NULL;
+          CREATE UNIQUE INDEX target_probe_expression_unique ON target_probe (lower(expression_code));
+          CREATE INDEX target_probe_plain ON target_probe (plain_code);
+          DO $fk_target_contract$
+          DECLARE
+              field_type TEXT;
+              single_unique BOOLEAN;
+          BEGIN
+              SELECT format_type(a.atttypid, a.atttypmod),
+                     EXISTS (
+                         SELECT 1 FROM pg_index i
+                          WHERE i.indrelid = c.oid
+                            AND i.indisunique AND i.indisvalid
+                            AND i.indpred IS NULL AND i.indexprs IS NULL
+                            AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
+                     )
+                INTO field_type, single_unique
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                JOIN pg_attribute a ON a.attrelid = c.oid
+               WHERE n.nspname = current_schema()
+                 AND c.relname = 'target_probe'
+                 AND a.attname = 'unique_code' AND a.attnum > 0 AND NOT a.attisdropped;
+              IF field_type <> 'character varying(64)' OR NOT single_unique THEN
+                  RAISE EXCEPTION 'Expected valid single-column unique target and exact VARCHAR type';
+              END IF;
+
+              SELECT EXISTS (
+                  SELECT 1 FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                  JOIN pg_attribute a ON a.attrelid = c.oid
+                  JOIN pg_index i ON i.indrelid = c.oid
+                   WHERE n.nspname = current_schema() AND c.relname = 'target_probe'
+                     AND a.attname = 'composite_code' AND a.attnum > 0 AND NOT a.attisdropped
+                     AND i.indisunique AND i.indisvalid AND i.indpred IS NULL
+                     AND i.indexprs IS NULL AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
+              ) INTO single_unique;
+              IF single_unique THEN RAISE EXCEPTION 'Composite unique index must not satisfy a single-column FK target'; END IF;
+
+              SELECT EXISTS (
+                  SELECT 1 FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                  JOIN pg_attribute a ON a.attrelid = c.oid
+                  JOIN pg_index i ON i.indrelid = c.oid
+                   WHERE n.nspname = current_schema() AND c.relname = 'target_probe'
+                     AND a.attname = 'partial_code' AND a.attnum > 0 AND NOT a.attisdropped
+                     AND i.indisunique AND i.indisvalid AND i.indpred IS NULL
+                     AND i.indexprs IS NULL AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
+              ) INTO single_unique;
+              IF single_unique THEN RAISE EXCEPTION 'Partial unique index must not satisfy a foreign key target'; END IF;
+
+              SELECT EXISTS (
+                  SELECT 1 FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                  JOIN pg_attribute a ON a.attrelid = c.oid
+                  JOIN pg_index i ON i.indrelid = c.oid
+                   WHERE n.nspname = current_schema() AND c.relname = 'target_probe'
+                     AND a.attname = 'expression_code' AND a.attnum > 0 AND NOT a.attisdropped
+                     AND i.indisunique AND i.indisvalid AND i.indpred IS NULL
+                     AND i.indexprs IS NULL AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
+              ) INTO single_unique;
+              IF single_unique THEN RAISE EXCEPTION 'Expression unique index must not satisfy a foreign key target'; END IF;
+
+              SELECT EXISTS (
+                  SELECT 1 FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                  JOIN pg_attribute a ON a.attrelid = c.oid
+                  JOIN pg_index i ON i.indrelid = c.oid
+                   WHERE n.nspname = current_schema() AND c.relname = 'target_probe'
+                     AND a.attname = 'plain_code' AND a.attnum > 0 AND NOT a.attisdropped
+                     AND i.indisunique AND i.indisvalid AND i.indpred IS NULL
+                     AND i.indexprs IS NULL AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
+              ) INTO single_unique;
+              IF single_unique THEN RAISE EXCEPTION 'Non-unique index must not satisfy a foreign key target'; END IF;
+          END $fk_target_contract$;
+          DROP SCHEMA ci_fk_target_contract CASCADE;
+          SQL
+
       - name: Verify immutable developer model release schema
         env:
           PGPASSWORD: duno_ci_only
