@@ -9,7 +9,8 @@ import static org.mockito.Mockito.*;
 class DepartmentQueryServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final DepartmentQueryService service = new DepartmentQueryService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final DepartmentQueryService service = new DepartmentQueryService(jdbc, authorization, dataScopes);
 
     @Test
     void requiresDepartmentReadPermissionBeforeQueryingDirectory() {
