@@ -318,7 +318,7 @@ public class ModelReleaseDdlManifestService {
                     && java.util.Objects.equals(target.schemaName(), plan.targetSchema())) {
                 return new InstallManifestBinding(target.id(), target.modelId(), target.releaseNumber(),
                         target.manifestSha256(), target.databaseName(), target.schemaName(),
-                        plan.statements().size(), true, false);
+                        plan.statements().size(), true, true, false);
             }
             throw new IllegalStateException("迁移任务已经绑定另一份安装清单，禁止覆盖");
         }
@@ -355,7 +355,7 @@ public class ModelReleaseDdlManifestService {
                         + "，语句数 " + plan.statements().size() + "；未执行 DDL");
         return new InstallManifestBinding(target.id(), target.modelId(), target.releaseNumber(),
                 recomputedDigest, plan.databaseName(), plan.targetSchema(),
-                plan.statements().size(), true, true);
+                plan.statements().size(), true, true, true);
     }
 
     static boolean hasOnlyExecutionGateBlocker(List<String> blockers) {
@@ -725,7 +725,7 @@ public class ModelReleaseDdlManifestService {
     public record InstallManifestBinding(long taskId, long modelId, int releaseNumber,
                                          String installManifestSha256, String databaseName,
                                          String targetSchema, int statementCount,
-                                         boolean executionAvailable, boolean newlyBound) { }
+                                         boolean integrityVerified, boolean executionAvailable, boolean newlyBound) { }
 
     public record Dependency(long targetModelId, String targetTable, Integer targetReleaseNumber,
                              boolean releaseIntegrityVerified, boolean physicalTablePresent,
