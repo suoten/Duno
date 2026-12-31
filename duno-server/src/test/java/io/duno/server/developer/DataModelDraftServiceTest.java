@@ -260,7 +260,7 @@ class DataModelDraftServiceTest {
         org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
         assertTrue(sql.getValue().contains("m.created_by = ?"));
-        assertTrue(sql.getValue().contains("owner.department_id IN (SELECT id FROM actor_department_tree)"));
+        assertTrue(sql.getValue().contains("creator_user.department_id IN (SELECT id FROM actor_department_tree)"));
         assertFalse(sql.getValue().contains("OR TRUE"));
     }
 
