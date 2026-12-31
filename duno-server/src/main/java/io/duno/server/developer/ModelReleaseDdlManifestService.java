@@ -114,17 +114,16 @@ public class ModelReleaseDdlManifestService {
             DdlEnvironment environment = jdbc.query("""
                     SELECT current_database() AS database_name,
                            current_schema() AS schema_name,
-                           current_user AS execution_role,
                            CASE WHEN current_schema() IS NULL THEN FALSE
                                 ELSE has_schema_privilege(current_user, current_schema(), 'CREATE') END
                                 AS schema_create_privilege
                     """, rs -> rs.next() ? new DdlEnvironment(rs.getString("database_name"),
-                    rs.getString("schema_name"), rs.getString("execution_role"),
-                    rs.getBoolean("schema_create_privilege")) : null);
+                    rs.getString("schema_name"), rs.getBoolean("schema_create_privilege")) : null);
             if (environment == null) throw new IllegalStateException("无法识别当前数据库 DDL 环境");
             List<Dependency> dependencies = new ArrayList<>();
             List<String> blockers = new ArrayList<>();
-            if (!isSupportedDdlSchema(environment.schemaName())) {
+            boolean supportedSchema = isSupportedDdlSchema(environment.schemaName());
+            if (!supportedSchema) {
                 blockers.add("当前数据库 schema 不存在或属于 PostgreSQL 系统/临时 schema，禁止作为业务表安装目标");
             }
             if (!environment.schemaCreatePrivilege()) {
@@ -133,13 +132,13 @@ public class ModelReleaseDdlManifestService {
             boolean releaseCurrent = isReleaseCurrent(modelState.status(), modelState.version(),
                     modelState.publishedVersion(), release.releaseNumber(), release.sourceModelVersion());
             if (!releaseCurrent) blockers.add("当前模型草稿或已发布版本已变化，该发布版本不能作为当前首次安装目标");
-            boolean sourceTablePresent = Boolean.TRUE.equals(jdbc.queryForObject("""
+            boolean sourceTablePresent = supportedSchema && Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT to_regclass(format('%I.%I', ?, ?)) IS NOT NULL
                     """, Boolean.class, environment.schemaName(), release.tableName()));
             if (sourceTablePresent) blockers.add("目标物理表或同名数据库对象已存在，首次安装必须 fail closed");
             for (DataModelDraftService.IndexDefinition index : indexes) {
                 String indexName = DataModelDraftService.physicalIndexName(modelCode, index.indexCode());
-                boolean indexNamePresent = Boolean.TRUE.equals(jdbc.queryForObject("""
+                boolean indexNamePresent = supportedSchema && Boolean.TRUE.equals(jdbc.queryForObject("""
                         SELECT to_regclass(format('%I.%I', ?, ?)) IS NOT NULL
                         """, Boolean.class, environment.schemaName(), indexName));
                 if (indexNamePresent) blockers.add("目标索引名称已被当前 schema 中的其他对象占用：" + indexName);
@@ -159,7 +158,7 @@ public class ModelReleaseDdlManifestService {
                 boolean integrity = verifyTargetReleaseContract(targetId, target.getValue(), targetTable, targetRelease);
                 if (integrity) targetFields.put(targetId, readFields(targetRelease.snapshot()));
                 boolean providedByPlan = targetId == modelId;
-                boolean physicalPresent = providedByPlan || (integrity
+                boolean physicalPresent = providedByPlan || (integrity && supportedSchema
                         && Boolean.TRUE.equals(jdbc.queryForObject("""
                                 SELECT to_regclass(format('%I.%I', ?, ?)) IS NOT NULL
                                 """, Boolean.class, environment.schemaName(), targetTable)));
@@ -181,11 +180,13 @@ public class ModelReleaseDdlManifestService {
                             ? null : target.stream().filter(field -> field.fieldCode()
                                     .equals(relation.targetFieldCode())).findFirst().orElse(null);
                     String expectedType = expectedPostgresType(relation.targetFieldCode(), targetField);
-                    String physicalProblem = inspectPhysicalTargetField(
-                            environment.schemaName(),
-                            DataModelDraftService.physicalTableName(targetModelCodes.get(relation.targetModelId())),
-                            relation.targetFieldCode(), expectedType);
-                    if (physicalProblem != null) blockers.add(physicalProblem + "：" + relation.relationCode());
+                    if (supportedSchema) {
+                        String physicalProblem = inspectPhysicalTargetField(
+                                environment.schemaName(),
+                                DataModelDraftService.physicalTableName(targetModelCodes.get(relation.targetModelId())),
+                                relation.targetFieldCode(), expectedType);
+                        if (physicalProblem != null) blockers.add(physicalProblem + "：" + relation.relationCode());
+                    }
                 }
             }
             blockers.add("当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单");
@@ -407,7 +408,7 @@ public class ModelReleaseDdlManifestService {
     }
 
     private record ModelState(String modelCode, String status, int version, int publishedVersion) { }
-    private record DdlEnvironment(String databaseName, String schemaName, String executionRole,
+    private record DdlEnvironment(String databaseName, String schemaName,
                                   boolean schemaCreatePrivilege) { }
     private record PhysicalTargetField(String type, boolean singleColumnUnique) { }
     private record RelationField(String type, Integer length, boolean unique, boolean required) { }
