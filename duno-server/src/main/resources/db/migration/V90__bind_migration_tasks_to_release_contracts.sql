@@ -35,10 +35,11 @@ CREATE FUNCTION duno_validate_model_migration_task_release_contract() RETURNS tr
 DECLARE
     record_release INTEGER;
     record_model BIGINT;
+    record_table VARCHAR(63);
     release_snapshot JSONB;
 BEGIN
-    SELECT from_release, model_id
-      INTO record_release, record_model
+    SELECT from_release, model_id, table_name
+      INTO record_release, record_model, record_table
       FROM duno_data_model_migration_record
      WHERE id = NEW.migration_record_id;
 
@@ -67,6 +68,7 @@ BEGIN
        AND table_name = NEW.install_table_name;
 
     IF NOT FOUND
+       OR record_table IS DISTINCT FROM NEW.install_table_name
        OR release_snapshot->>'tableName' IS DISTINCT FROM NEW.install_table_name
        OR COALESCE(release_snapshot->>'sql', '') = '' THEN
         RAISE EXCEPTION 'migration task must bind the exact immutable source release contract'
