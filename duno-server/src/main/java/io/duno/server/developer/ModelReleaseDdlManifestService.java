@@ -260,7 +260,7 @@ public class ModelReleaseDdlManifestService {
         int end = statement.indexOf('"', offset + 1);
         if (end < 0) throw new IllegalArgumentException("DDL 标识符未闭合");
         String identifier = statement.substring(offset + 1, end);
-                || identifier.indexOf('"') >= 0 || identifier.indexOf((char) 0) >= 0) {
+        if (identifier.isBlank() || identifier.indexOf('"') >= 0 || identifier.indexOf((char) 0) >= 0) {
             throw new IllegalArgumentException("DDL 标识符无效");
         }
         return statement.substring(0, offset) + schema + "." + quoteIdentifier(identifier)
@@ -269,7 +269,7 @@ public class ModelReleaseDdlManifestService {
 
     private static String quoteIdentifier(String identifier) {
         if (identifier == null || identifier.isBlank() || identifier.length() > 63
-                || identifier.indexOf('"') >= 0 || identifier.indexOf('\\0') >= 0) {
+                || identifier.indexOf('"') >= 0 || identifier.indexOf((char) 0) >= 0) {
             throw new IllegalArgumentException("PostgreSQL 标识符无效");
         }
         return "\"" + identifier + "\"";
