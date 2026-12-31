@@ -110,4 +110,19 @@ class AuditEventExportServiceTest {
         verify(jdbc).query(anyString(), any(RowMapper.class),
                 any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq(10001));
     }
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void appliesActorAndSubjectDataScopeToAuditCsvExport() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        doReturn(List.of()).when(jdbc).query(anyString(), any(RowMapper.class), any(Object[].class));
+
+        service.exportCsv(null, null, null, null, null);
+
+        verify(jdbc).query(argThat((String sql) -> sql.contains("actor_department_tree")
+                && sql.contains("e.actor_user_id IS NOT NULL") && sql.contains("e.subject_user_id IS NULL")),
+                any(RowMapper.class), any(Object[].class));
+        verify(dataScopes).currentUserScope();
+    }
+
 }
