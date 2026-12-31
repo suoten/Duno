@@ -46,6 +46,44 @@ class UserDataScopeServiceTest {
     }
 
     @Test
+    void departmentTreeTraversalUsesCycleSafeRecursiveUnion() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("alice", "n/a", List.of()));
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("alice")))
+                .thenReturn(7L);
+        when(jdbc.queryForObject(contains("SELECT department_id"), eq(Long.class), eq(7L)))
+                .thenReturn(20L);
+        when(jdbc.queryForMap(anyString(), eq(7L))).thenReturn(java.util.Map.of(
+                "can_all", false, "can_department", false, "can_department_tree", true));
+        when(jdbc.queryForObject(contains("WITH RECURSIVE actor_department_tree"),
+                eq(Integer.class), eq(20L), eq(30L))).thenReturn(1);
+
+        service.requireDepartmentWithinCurrentScope(30L);
+
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(), eq(Integer.class), eq(20L), eq(30L));
+        assertTrue(sql.getValue().contains("\\n                        UNION\\n"));
+        assertFalse(sql.getValue().contains("UNION ALL"));
+    }
+
+    @Test
+    void departmentTreeScopeRejectsDepartmentsOutsideTheVisibleSubtree() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("alice", "n/a", List.of()));
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_user"), eq(Long.class), eq("alice")))
+                .thenReturn(7L);
+        when(jdbc.queryForObject(contains("SELECT department_id"), eq(Long.class), eq(7L)))
+                .thenReturn(20L);
+        when(jdbc.queryForMap(anyString(), eq(7L))).thenReturn(java.util.Map.of(
+                "can_all", false, "can_department", false, "can_department_tree", true));
+        when(jdbc.queryForObject(contains("WITH RECURSIVE actor_department_tree"),
+                eq(Integer.class), eq(20L), eq(99L))).thenReturn(0);
+
+        assertThrows(IdentityAccessDeniedException.class,
+                () -> service.requireDepartmentWithinCurrentScope(99L));
+    }
+
+    @Test
     void rejectsAnonymousIdentityBeforeReadingScope() {
         SecurityContextHolder.getContext().setAuthentication(
                 new AnonymousAuthenticationToken("test", "anonymousUser",
