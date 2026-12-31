@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -19,10 +20,13 @@ import java.util.List;
 public class BackupOperationalAlertService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public BackupOperationalAlertService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public BackupOperationalAlertService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+            UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     /** Opens an alert or refreshes the existing active event without duplicating it. */
@@ -60,6 +64,7 @@ public class BackupOperationalAlertService {
 
     @Transactional
     public Alert acknowledge(long alertId, String note) {
+        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (alertId < 1) throw new IllegalArgumentException("告警 ID 无效");
         String reason = normalizeNote(note, "确认说明");
@@ -85,6 +90,7 @@ public class BackupOperationalAlertService {
 
     @Transactional
     public Alert resolveManually(long alertId, String reason) {
+        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (alertId < 1) throw new IllegalArgumentException("告警 ID 无效");
         String note = normalizeNote(reason, "关闭原因");
@@ -110,6 +116,7 @@ public class BackupOperationalAlertService {
 
     @Transactional
     public Alert assign(long alertId, long targetUserId, String note) {
+        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (alertId < 1 || targetUserId < 1) throw new IllegalArgumentException("告警或负责人 ID 无效");
         String reason = normalizeNote(note, "分派说明");
@@ -153,6 +160,7 @@ public class BackupOperationalAlertService {
 
     @Transactional(readOnly = true)
     public List<Alert> history(int limit) {
+        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
@@ -168,6 +176,7 @@ public class BackupOperationalAlertService {
 
     @Transactional(readOnly = true)
     public List<AlertAssigneeCandidate> searchAssignees(String keyword, int limit) {
+        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 50) throw new IllegalArgumentException("limit 必须在1到50之间");
         String query = keyword == null || keyword.isBlank() ? null : keyword.trim();
@@ -249,6 +258,7 @@ public class BackupOperationalAlertService {
 
     @Transactional(readOnly = true)
     public AlertMetrics metrics() {
+        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         return jdbc.queryForObject("""
             SELECT COUNT(*) FILTER (WHERE status = 'OPEN') AS open_count,
@@ -271,6 +281,7 @@ public class BackupOperationalAlertService {
 
     @Transactional(readOnly = true)
     public List<AlertAction> actions(long alertId, int limit) {
+        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (alertId < 1) throw new IllegalArgumentException("告警 ID 无效");
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
@@ -282,6 +293,13 @@ public class BackupOperationalAlertService {
             """, (rs, row) -> new AlertAction(rs.getLong("id"), rs.getLong("alert_id"),
                 rs.getLong("actor_user_id"), rs.getString("action"), rs.getString("note"),
                 rs.getTimestamp("created_at").toInstant(), nullableLong(rs, "target_user_id")), alertId, limit);
+    }
+
+    private void requireAllScope() {
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null || !scope.all()) {
+            throw new IdentityAccessDeniedException("全平台备份运维告警仅允许 ALL 数据范围账户访问");
+        }
     }
 
     private Alert lockAlert(long alertId) {
