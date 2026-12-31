@@ -1,9 +1,63 @@
 package io.duno.server.developer;
 
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BackupQuarantineDeletionReviewServiceTest {
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+
+    private BackupQuarantineDeletionReviewService service() {
+        return new BackupQuarantineDeletionReviewService(jdbc, authorization, dataScopes, "/tmp/duno");
+    }
+
+    @Test
+    void reviewHistoryIsFilteredByArtifactOwnerScope() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        doReturn(java.util.List.of()).when(jdbc).query(contains("actor_department_tree"),
+                any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+
+        assertTrue(service().list(20).isEmpty());
+
+        var sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+        assertTrue(sql.getValue().contains("JOIN duno_backup_quarantine_deletion_execution"));
+        assertTrue(sql.getValue().contains("JOIN duno_backup_artifact"));
+        assertTrue(sql.getValue().contains("actor_department_tree"));
+    }
+
+    @Test
+    void reviewQueueRequiresCurrentScopeAndFiltersByArtifactOwner() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, true, false));
+        doReturn(java.util.List.of()).when(jdbc).query(contains("FROM duno_backup_quarantine_deletion_execution e"),
+                any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+
+        assertTrue(service().pending(20, null).isEmpty());
+
+        var sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+        assertTrue(sql.getValue().contains("JOIN duno_backup_artifact"));
+        assertTrue(sql.getValue().contains("owner.department_id = ?"));
+    }
+
+    @Test
+    void reviewQueueFailsClosedWhenScopeCannotBeResolved() {
+        when(dataScopes.currentUserScope()).thenReturn(null);
+        assertThrows(IdentityAccessDeniedException.class, () -> service().pendingSummary());
+        verifyNoInteractions(jdbc);
+    }
+
     @Test
     void acceptsOnlyKnownReviewDispositions() {
         assertDoesNotThrow(() -> BackupQuarantineDeletionReviewService.validateDecision(
