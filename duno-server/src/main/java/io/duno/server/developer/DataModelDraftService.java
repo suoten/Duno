@@ -1480,7 +1480,7 @@ public class DataModelDraftService {
         }
     }
 
-    private static void validateFields(List<FieldDefinition> fields) {
+    static void validateFields(List<FieldDefinition> fields) {
         if (fields == null || fields.size() > MAX_FIELDS) {
             throw new IllegalArgumentException("字段定义集合不能为空，且单个模型最多支持100个字段");
         }
