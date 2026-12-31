@@ -196,13 +196,42 @@ public class ModelReleaseDdlManifestService {
             List<String> installStatements = supportedSchema
                     ? qualifyInstallStatements(environment.schemaName(), statements)
                     : List.copyOf(statements);
+            String installManifestSha256 = installManifestSha256(
+                    environment.databaseName(), environment.schemaName(), release.sqlSha256(), installStatements);
             return new ReleaseDdlPlan(modelId, release.releaseNumber(), release.tableName(),
-                    release.sqlSha256(), environment.databaseName(), environment.schemaName(),
+                    release.sqlSha256(), installManifestSha256,
+                    environment.databaseName(), environment.schemaName(),
                     environment.schemaCreatePrivilege(), true, true, releaseCurrent, sourceTablePresent,
                     installStatements, List.copyOf(dependencies), List.copyOf(blockers), false);
         } catch (java.io.IOException invalidSnapshot) {
             throw new IllegalStateException("发布快照中的 DDL 元数据无法读取", invalidSnapshot);
         }
+    }
+
+    static String installManifestSha256(String databaseName, String schemaName,
+                                        String releaseSqlSha256, List<String> statements) {
+        if (databaseName == null || databaseName.isBlank()
+                || schemaName == null || schemaName.isBlank()
+                || releaseSqlSha256 == null || !releaseSqlSha256.matches("[0-9a-f]{64}")
+                || statements == null || statements.isEmpty()) {
+            throw new IllegalArgumentException("DDL 安装清单摘要输入无效");
+        }
+        StringBuilder canonical = new StringBuilder("DUNO-INSTALL-MANIFEST-V1");
+        appendDigestPart(canonical, databaseName);
+        appendDigestPart(canonical, schemaName);
+        appendDigestPart(canonical, releaseSqlSha256);
+        canonical.append(statements.size()).append(':');
+        for (String statement : statements) {
+            if (statement == null || statement.isBlank()) {
+                throw new IllegalArgumentException("DDL 安装清单包含空语句");
+            }
+            appendDigestPart(canonical, statement);
+        }
+        return sha256(canonical.toString());
+    }
+
+    private static void appendDigestPart(StringBuilder target, String value) {
+        target.append(value.length()).append(':').append(value);
     }
 
     static List<String> qualifyInstallStatements(String schemaName, List<String> statements) {
@@ -495,7 +524,8 @@ public class ModelReleaseDdlManifestService {
                              boolean releaseIntegrityVerified, boolean physicalTablePresent,
                              boolean providedByThisPlan) { }
 
-    public record ReleaseDdlPlan(long modelId, int releaseNumber, String tableName, String sqlSha256,
+    public record ReleaseDdlPlan(long modelId, int releaseNumber, String tableName,
+                                 String sqlSha256, String installManifestSha256,
                                  String databaseName, String targetSchema, boolean schemaCreatePrivilege,
                                  boolean releaseIntegrityVerified, boolean canonicalSqlVerified,
                                  boolean releaseCurrent, boolean sourceTablePresent, List<String> statements,
