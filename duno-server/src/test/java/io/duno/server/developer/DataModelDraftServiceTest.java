@@ -848,6 +848,38 @@ class DataModelDraftServiceTest {
                 () -> service.create("customer", "客户", "", fields));
         verifyNoInteractions(jdbc);
     }
+    @Test
+    void persistedMigrationPreflightSnapshotMustMatchPlanDigestAndRemainFailClosed() {
+        String planDigest = "a".repeat(64);
+        String snapshot = """
+                {"planSha256":"%s","reviewReady":true,"executionEnabled":false}
+                """.formatted(planDigest).strip();
+        String digest = sha256ForTest(snapshot);
+
+        assertTrue(DataModelDraftService.verifyMigrationPreflightSnapshot(
+                snapshot, digest, planDigest));
+        assertFalse(DataModelDraftService.verifyMigrationPreflightSnapshot(
+                snapshot + " ", digest, planDigest));
+        assertFalse(DataModelDraftService.verifyMigrationPreflightSnapshot(
+                snapshot, digest, "b".repeat(64)));
+    }
+
+    @Test
+    void persistedMigrationPreflightSnapshotRejectsExecutionEnabledOrBlockedEvidence() {
+        String planDigest = "c".repeat(64);
+        String executable = """
+                {"planSha256":"%s","reviewReady":true,"executionEnabled":true}
+                """.formatted(planDigest).strip();
+        String blocked = """
+                {"planSha256":"%s","reviewReady":false,"executionEnabled":false}
+                """.formatted(planDigest).strip();
+
+        assertFalse(DataModelDraftService.verifyMigrationPreflightSnapshot(
+                executable, sha256ForTest(executable), planDigest));
+        assertFalse(DataModelDraftService.verifyMigrationPreflightSnapshot(
+                blocked, sha256ForTest(blocked), planDigest));
+    }
+
     private static String sha256ForTest(String value) {
         try {
             return java.util.HexFormat.of().formatHex(
