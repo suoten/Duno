@@ -40,6 +40,24 @@ All endpoints require an authenticated session and check a database-backed permi
 
 The initial sys_admin role receives read and manage permissions through Flyway migration V18. Runtime authorization still checks the active user, active role, and current permission grants.
 
+## Read-only business record query API
+
+The first real runtime operation is now a paginated, read-only query endpoint:
+
+`GET /api/v1/developer/models/{modelId}/records?page=1&pageSize=20`
+
+The endpoint always uses the model's latest published release; clients cannot choose an older physical contract. Before touching a business table, the server:
+
+1. Resolves the model and checks the exact `data.{modelCode}.read` grant against current database role assignments.
+2. Checks that the model creator is within the current actor's existing user data scope.
+3. Loads the latest release and verifies the SQL SHA-256, snapshot model code, snapshot table name and canonical physical table name.
+4. Validates every field identifier/type and confirms that the physical table and all expected system/model columns exist in the current schema.
+5. Applies the server-derived `created_by` row-scope predicate to both COUNT and SELECT statements.
+
+The query selects only the immutable release's allow-listed fields plus `id`, `created_by`, `updated_by`, `version`, `created_at` and `updated_at`; it never uses `SELECT *`. Ordering is fixed to descending record ID. Page size is limited to 100 and values are bound parameters.
+
+This is the first live business-record read path, not a complete CRUD runtime. CREATE and UPDATE are not exposed; DELETE is not exposed; relation traversal, column-level permission filtering, tenant isolation, soft delete, and write auditing remain outstanding. The query does not create tables or execute DDL. A model with no physical table matching its latest published contract fails closed.
+
 ## Business record row-scope predicate groundwork
 
 A reusable `ModelRecordDataScopeSql` helper now builds parameterized predicates against the system-managed `created_by` column. It covers SELF, DEPARTMENT and DEPARTMENT_TREE policies, unions permissions from multiple active roles, always retains the actor's own records, and uses a cycle-safe recursive `UNION` for department trees. The table alias is allow-listed and all values remain bind parameters; a missing actor department cannot broaden access.
