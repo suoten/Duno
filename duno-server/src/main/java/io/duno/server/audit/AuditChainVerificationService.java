@@ -2,6 +2,8 @@ package io.duno.server.audit;
 
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,15 +17,21 @@ public class AuditChainVerificationService {
     private static final String GENESIS_HASH = "0".repeat(64);
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public AuditChainVerificationService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public AuditChainVerificationService(JdbcTemplate jdbc, PermissionAuthorizationService authorization, UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional(readOnly = true)
     public VerificationResult verify() {
         authorization.requireCurrentUserPermission(PermissionCodes.Audit.CHAIN_VERIFY);
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null || !scope.all()) {
+            throw new IdentityAccessDeniedException("全局审计哈希链核验仅允许 ALL 数据范围账户执行");
+        }
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT chain_position, previous_hash, event_hash,
                        duno_audit_event_digest(id, event_type, actor_user_id, subject_user_id,
