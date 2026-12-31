@@ -25,9 +25,9 @@ class ModelReleaseDdlManifestServiceTest {
 
         assertEquals(2, statements.size());
         assertTrue(statements.get(0).startsWith("CREATE TABLE"));
-        assertTrue(statements.get(0).contains("\\"name\\" VARCHAR(80) NOT NULL"));
+        assertTrue(statements.get(0).contains("\"name\" VARCHAR(80) NOT NULL"));
         assertTrue(statements.get(1).startsWith("CREATE UNIQUE INDEX"));
-        assertTrue(statements.get(1).contains("\\"email\\""));
+        assertTrue(statements.get(1).contains("\"email\""));
     }
 
     @Test
