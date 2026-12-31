@@ -127,7 +127,8 @@ public class ModelRecordQueryService {
         try {
             var root = JSON.readTree(snapshot);
             if (!modelCode.equals(root.path("modelCode").asText(null))
-                    || !tableName.equals(root.path("tableName").asText(null))) {
+                    || !tableName.equals(root.path("tableName").asText(null))
+                    || !DataModelDraftService.physicalTableName(modelCode).equals(tableName)) {
                 throw new IllegalStateException("发布快照与模型身份不一致，已阻止业务数据查询");
             }
             List<DataModelDraftService.FieldDefinition> fields = JSON.readValue(
