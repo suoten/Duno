@@ -35,8 +35,8 @@ class ModelReleaseDdlManifestServiceTest {
 
         assertEquals(3, qualified.size());
         assertTrue(qualified.get(0).startsWith("CREATE TABLE \"tenant_data\".\"duno_biz_customer_"));
-        assertTrue(qualified.get(1).contains("INDEX \\"duno_ix_"));
-        assertFalse(qualified.get(1).contains("INDEX \\"tenant_data\\"."),
+        assertTrue(qualified.get(1).contains("INDEX \"duno_ix_"));
+        assertFalse(qualified.get(1).contains("INDEX \"tenant_data\"."),
                 "PostgreSQL index names inherit the table schema and cannot be schema-qualified");
         assertTrue(qualified.get(1).contains(" ON \"tenant_data\".\"duno_biz_customer_"));
         assertTrue(qualified.get(2).startsWith("ALTER TABLE \"tenant_data\".\"duno_biz_customer_"));
