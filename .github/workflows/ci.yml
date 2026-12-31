@@ -505,7 +505,7 @@ jobs:
             VALUES (failed_latest_preflight_record_id, model_id, repeat('3', 64),
                     encode(digest(convert_to(v_preflight_snapshot::text, 'UTF8'), 'sha256'), 'hex'),
                     v_preflight_snapshot, FALSE, task_actor_id,
-                    CURRENT_TIMESTAMP + INTERVAL '1 second',
+                    CURRENT_TIMESTAMP,
                     CURRENT_TIMESTAMP + INTERVAL '10 minutes');
             BEGIN
               INSERT INTO duno_data_model_migration_task
