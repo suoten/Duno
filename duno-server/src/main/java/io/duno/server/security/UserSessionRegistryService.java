@@ -120,6 +120,35 @@ public class UserSessionRegistryService {
         return changed == 1;
     }
 
+    /**
+     * Deletes one bounded batch of expired/revoked session metadata. The row locks
+     * are skipped across application instances so concurrent schedulers do not
+     * block one another or delete the same rows.
+     */
+    public int purgeExpired(int retentionDays, int batchSize) {
+        if (retentionDays < 1 || retentionDays > 3650) {
+            throw new IllegalArgumentException("Session retention must be between 1 and 3650 days");
+        }
+        if (batchSize < 1 || batchSize > 5000) {
+            throw new IllegalArgumentException("Session cleanup batch size must be between 1 and 5000");
+        }
+        return jdbc.update("""
+                WITH expired AS (
+                    SELECT id
+                      FROM duno_user_session
+                     WHERE expires_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 day')
+                        OR (revoked_at IS NOT NULL
+                            AND revoked_at < CURRENT_TIMESTAMP - (? * INTERVAL '1 day'))
+                     ORDER BY id
+                     FOR UPDATE SKIP LOCKED
+                     LIMIT ?
+                )
+                DELETE FROM duno_user_session s
+                 USING expired
+                 WHERE s.id = expired.id
+                """, retentionDays, retentionDays, batchSize);
+    }
+
     public boolean isRevoked(String sessionId) {
         Boolean revoked = jdbc.queryForObject("""
                 SELECT revoked_at IS NOT NULL
