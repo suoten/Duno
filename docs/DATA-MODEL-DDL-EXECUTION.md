@@ -33,6 +33,14 @@
 - 页面现在通过 POST 生成并保存预检证据，显示证据摘要和失效时间；过期证据不能再用于创建新任务。
 - 这只是任务准备前的短期证据，不会开放 DDL，也不替代任务创建时对审批、版本和职责分离的再次校验。 V96 已增加 PostgreSQL `BEFORE INSERT` 触发器：直接 SQL 创建迁移任务也必须引用最新、未过期、计划摘要匹配且快照 SHA-256 正确的通过证据；触发器同时验证完整性、审批、草稿版本、预检通过和 `executionEnabled=false` 标志。触发器锁定模型行，服务端预检记录与任务准备采用相同的模型优先锁顺序，减少并发刷新证据与建任务的竞态。PostgreSQL CI 覆盖缺失证据、过期证据和错误快照摘要的拒绝路径。 并发回归使用两个独立数据库会话：一方持有模型锁并追加失败预检，另一方并发尝试创建任务；任务创建必须等待预检事务提交，再基于最新失败证据拒绝，防止竞态下复用旧的通过记录。该测试曾暴露 V87 触发器在联表 `FOR UPDATE` 时可能先锁迁移记录、再等待模型，导致预检插入的外键锁与任务创建形成死锁；V97 已将数据库触发器和服务端幂等查询统一调整为模型优先锁定，然后才锁迁移记录与审批。
 
+## 执行尝试审计（V98，仍保持 fail closed）
+
+- 新增不可变表 `duno_data_model_migration_execution_attempt`，记录操作者、任务、幂等键、请求操作、固定阻断结果、固定原因和记录时间。
+- `POST /api/v1/developer/models/migration-tasks/{taskId}/execution-attempts` 只会登记一次“请求执行但被平台关闭开关阻断”的审计记录；它不启动执行器、不读取或执行 DDL、不改变任务状态，也不打开 `execution_enabled`。
+- 同一任务与幂等键重复请求返回原记录；幂等键被其他操作者占用时拒绝复用。读取接口 `GET /api/v1/developer/models/migration-tasks/{taskId}/execution-attempts` 支持 ID 游标分页，并继续执行模型数据范围校验。
+- 数据库约束只允许 `requested_operation=EXECUTE` 与 `outcome=BLOCKED_EXECUTION_DISABLED`；触发器再次确认任务执行开关关闭。UPDATE、DELETE、TRUNCATE 均被拒绝，避免事后改写或清除被阻断的执行尝试。
+- PostgreSQL CI 覆盖幂等重复、拒绝记录 EXECUTED、拒绝 UPDATE/DELETE/TRUNCATE。此记录表是执行安全审计基础，不是执行授权或执行状态机；真正的 RUNNING/SUCCEEDED/FAILED 状态转换仍未开放。
+
 ## 第一阶段：受限首次物理建表
 
 首个可执行版本只允许把一个已批准的不可变发布契约安装为物理结构，不开放任意 SQL，也不处理已有业务表的破坏性迁移。
