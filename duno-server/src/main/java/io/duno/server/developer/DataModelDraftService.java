@@ -1165,8 +1165,8 @@ public class DataModelDraftService {
             String digest = rs.getString("preflight_sha256");
             Instant recordedAt = rs.getTimestamp("recorded_at").toInstant();
             Instant expiresAt = rs.getTimestamp("expires_at").toInstant();
-            boolean integrityVerified = verifyMigrationPreflightSnapshot(
-                    snapshot, digest, planDigest);
+            boolean integrityVerified = verifyMigrationPreflightHistorySnapshot(
+                    snapshot, digest, planDigest, recordId, rs.getLong("model_id"));
             boolean reviewReady = rs.getBoolean("review_ready");
             Instant now = Instant.now();
             List<String> blockers = new ArrayList<>();
@@ -1365,6 +1365,24 @@ public class DataModelDraftService {
         if (changed != 1) throw new DataModelVersionConflictException();
         audit(actor, modelId, "DATA_MODEL_RELEASE_PUBLISHED");
         return release;
+    }
+
+    static boolean verifyMigrationPreflightHistorySnapshot(String snapshot, String expectedDigest,
+                                                           String expectedPlanDigest,
+                                                           long expectedRecordId, long expectedModelId) {
+        if (snapshot == null || expectedDigest == null || expectedPlanDigest == null
+                || !expectedDigest.matches("[0-9a-f]{64}")
+                || !expectedPlanDigest.matches("[0-9a-f]{64}")
+                || !sha256(snapshot).equals(expectedDigest)) return false;
+        try {
+            var node = JSON.readTree(snapshot);
+            return expectedPlanDigest.equals(node.path("planSha256").asText(null))
+                    && node.path("recordId").asLong(-1) == expectedRecordId
+                    && node.path("modelId").asLong(-1) == expectedModelId
+                    && !node.path("executionEnabled").asBoolean(true);
+        } catch (java.io.IOException invalidSnapshot) {
+            return false;
+        }
     }
 
     static boolean verifyMigrationPreflightSnapshot(String snapshot, String expectedDigest,
