@@ -273,22 +273,23 @@ public class DataModelRelationService {
 
     private String requireModel(long id) {
         if (id < 1) throw new IllegalArgumentException("模型ID必须大于0");
-        return jdbc.query("""
+        ModelOwner model = jdbc.query("""
                 SELECT model_code, created_by FROM duno_data_model WHERE id = ?
-                """, rs -> {
-            if (!rs.next()) throw new IllegalArgumentException("数据模型不存在");
-            long creatorId = rs.getLong("created_by");
-            if (rs.wasNull()) {
-                if (!dataScopes.currentUserScope().all()) {
-                    throw new io.duno.server.identity.IdentityAccessDeniedException(
-                            "数据模型缺少有效创建者，已拒绝访问");
-                }
-            } else {
-                dataScopes.requireUserWithinCurrentScope(creatorId);
+                """, rs -> rs.next() ? new ModelOwner(rs.getString("model_code"),
+                (Long) rs.getObject("created_by")) : null, id);
+        if (model == null) throw new IllegalArgumentException("数据模型不存在");
+        if (model.creatorId() == null) {
+            if (!dataScopes.currentUserScope().all()) {
+                throw new io.duno.server.identity.IdentityAccessDeniedException(
+                        "数据模型缺少有效创建者，已拒绝访问");
             }
-            return rs.getString("model_code");
-        }, id);
+        } else {
+            dataScopes.requireUserWithinCurrentScope(model.creatorId());
+        }
+        return model.modelCode();
     }
+
+    private record ModelOwner(String modelCode, Long creatorId) { }
 
     private List<RelationDefinition> load(long modelId) {
         return jdbc.query("""
