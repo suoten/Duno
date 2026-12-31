@@ -37,6 +37,7 @@ public class BackupRetentionService {
     @Transactional(readOnly = true)
     public RetentionPlan preview(int minimumAgeDays, int retainLatestPerKind, int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        validateParameters(minimumAgeDays, retainLatestPerKind, limit);
         UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         if (scope == null) throw new io.duno.server.identity.IdentityAccessDeniedException(
                 "无法解析当前账户数据范围，已拒绝访问");
