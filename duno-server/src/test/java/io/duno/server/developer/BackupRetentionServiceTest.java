@@ -86,7 +86,7 @@ class BackupRetentionServiceTest {
                 "a".repeat(64), 1024, "FULL", "ATTESTED", Instant.EPOCH, 4,
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
         when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(7L, 20L, false, false, true));
-        doReturn(List.of(candidate)).when(jdbc).query(contains("FROM duno_backup_artifact a"), any(RowMapper.class), any(Object[].class));
+        doReturn(List.of(candidate)).when(jdbc).query(contains("restore_execution_count"), any(RowMapper.class), any(Object[].class));
         when(jdbc.queryForObject(contains("SELECT COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(1L);
         when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of());
@@ -99,7 +99,6 @@ class BackupRetentionServiceTest {
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     void missingFileIsNeverPresentedAsEligible() {
-        when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(7L, 20L, false, false, true));
         var candidate = new BackupRetentionService.RetentionCandidate(9, "local://missing.dump",
                 "a".repeat(64), 1024, "FULL", "ATTESTED", Instant.EPOCH, 4,
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
@@ -146,6 +145,6 @@ class BackupRetentionServiceTest {
         assertTrue(sql.getAllValues().get(0).contains("QUARANTINE_ALREADY_EXISTS"));
         assertTrue(sql.getAllValues().get(0).contains("storage_reference NOT LIKE 'local://%'"));
         assertTrue(sql.getAllValues().get(0).contains("ORDER BY (retention_reason = 'ELIGIBLE_PREVIEW_ONLY') DESC"));
-        assertFalse(sql.getValue().toUpperCase().contains("DELETE FROM"));
+        assertFalse(sql.getAllValues().get(0).toUpperCase().contains("DELETE FROM"));
     }
 }
