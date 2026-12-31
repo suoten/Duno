@@ -1031,8 +1031,8 @@ type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: 
 type ModelMigrationPreflight = { recordId: number; modelId: number; planSha256: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; reviewReady: boolean; executionEnabled: boolean; blockers: string[] }
 type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
 type ModelMigrationTaskEvent = { id: number; taskId: number; eventType: string; fromStatus: string | null; toStatus: string; actorUserId: number; detail: string; occurredAt: string }
-type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; taskCreatorIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; installReleaseNumber: number | null; installReleaseSha256: string | null; installTableName: string | null; installManifestSha256: string | null; installDatabaseName: string | null; installSchemaName: string | null; installManifestBoundAt: string | null; installManifestStatementCount: number; approvalExpiresAt: string | null; blockers: string[] }
-type ModelInstallManifestBinding = { taskId: number; modelId: number; releaseNumber: number; installManifestSha256: string; databaseName: string; targetSchema: string | null; statementCount: number; executionAvailable: boolean; newlyBound: boolean }
+type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; taskCreatorIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; installReleaseNumber: number | null; installReleaseSha256: string | null; installTableName: string | null; installManifestSha256: string | null; installManifestBound: boolean; installManifestIntegrityVerified: boolean; installDatabaseName: string | null; installSchemaName: string | null; installManifestBoundAt: string | null; installManifestStatementCount: number; approvalExpiresAt: string | null; blockers: string[] }
+type ModelInstallManifestBinding = { taskId: number; modelId: number; releaseNumber: number; installManifestSha256: string; databaseName: string; targetSchema: string | null; statementCount: number; integrityVerified: boolean; executionAvailable: boolean; newlyBound: boolean }
 type ModelMigrationPlan = {
   fromRelease: number; draftVersion: number; tableName: string
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
@@ -1350,6 +1350,7 @@ async function inspectModelMigrationTask(taskId: number) {
           databaseName: body.data.installDatabaseName,
           targetSchema: body.data.installSchemaName,
           statementCount: body.data.installManifestStatementCount,
+          integrityVerified: body.data.installManifestIntegrityVerified,
           executionAvailable: body.data.executionAvailable,
           newlyBound: false,
         },
@@ -2691,7 +2692,7 @@ watch(securityTab, (tab) => {
                     </button>
                   </div>
                   <div v-if="modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id || 0]" class="security-note">
-                    <strong>安装清单已绑定 · {{ modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].statementCount }} 条 DDL</strong>
+                    <strong>安装清单已绑定 · {{ modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].statementCount }} 条 DDL · {{ modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].integrityVerified ? '摘要校验通过' : '摘要校验失败' }}</strong>
                     <span>{{ modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].databaseName }} / {{ modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].targetSchema }}</span>
                     <small>SHA-256：{{ modelMigrationTaskManifestBindings[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].installManifestSha256 }}</small>
                     <span>仅固定执行清单，不会运行 SQL。</span>
