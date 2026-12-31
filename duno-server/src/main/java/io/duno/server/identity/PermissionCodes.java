@@ -63,11 +63,11 @@ public final class PermissionCodes {
                 throw new IllegalArgumentException("数据模型或字段编码无效");
             }
             String fieldToken = fieldCode.substring(0, Math.min(24, fieldCode.length()))
-                    + "_" + sha256Prefix(modelCode + ":" + fieldCode);
+                    + "_" + md5Prefix(modelCode + ":" + fieldCode);
             return "data." + modelCode + ".field." + fieldToken + "." + action;
         }
 
-        private static String sha256Prefix(String value) {
+        private static String md5Prefix(String value) {
             try {
                 byte[] digest = java.security.MessageDigest.getInstance("MD5")
                         .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
