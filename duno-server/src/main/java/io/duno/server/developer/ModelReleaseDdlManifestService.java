@@ -208,6 +208,92 @@ public class ModelReleaseDdlManifestService {
         }
     }
 
+    private static final String EXECUTION_GATE_BLOCKER =
+            "当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单";
+
+    @Transactional
+    public InstallManifestBinding bindToMigrationTask(long taskId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        if (taskId < 1) throw new IllegalArgumentException("迁移任务ID必须大于0");
+        TaskInstallTarget target = jdbc.query("""
+                SELECT t.id, t.model_id, t.status, t.execution_enabled,
+                       t.install_release_number, t.install_release_sha256, t.install_table_name,
+                       t.install_manifest_sha256, t.install_database_name, t.install_schema_name
+                  FROM duno_data_model_migration_task t
+                 WHERE t.id = ?
+                 FOR UPDATE
+                """, rs -> rs.next() ? new TaskInstallTarget(
+                rs.getLong("id"), rs.getLong("model_id"), rs.getString("status"),
+                rs.getBoolean("execution_enabled"), (Integer) rs.getObject("install_release_number"),
+                rs.getString("install_release_sha256"), rs.getString("install_table_name"),
+                rs.getString("install_manifest_sha256"), rs.getString("install_database_name"),
+                rs.getString("install_schema_name")) : null, taskId);
+        if (target == null) throw new IllegalArgumentException("迁移任务不存在");
+        requireModelWithinCurrentScope(target.modelId());
+        if (!"PREPARED".equals(target.status()) || target.executionEnabled()
+                || target.releaseNumber() == null || target.releaseNumber() < 1) {
+            throw new IllegalStateException("只有绑定有效发布版本且执行关闭的 PREPARED 任务可以绑定安装清单");
+        }
+
+        ReleaseDdlPlan plan = preview(target.modelId(), target.releaseNumber());
+        if (!java.util.Objects.equals(target.releaseSha256(), plan.sqlSha256())
+                || !java.util.Objects.equals(target.tableName(), plan.tableName())) {
+            throw new IllegalStateException("迁移任务绑定的发布契约与当前发布快照不一致");
+        }
+        if (!hasOnlyExecutionGateBlocker(plan.blockers())
+                || !plan.releaseIntegrityVerified() || !plan.canonicalSqlVerified()
+                || !plan.releaseCurrent() || plan.sourceTablePresent()
+                || !plan.schemaCreatePrivilege() || !isSupportedDdlSchema(plan.targetSchema())) {
+            throw new IllegalStateException("DDL 安装预检存在阻断项，不能绑定安装清单");
+        }
+        String recomputedDigest = installManifestSha256(
+                plan.databaseName(), plan.targetSchema(), plan.sqlSha256(), plan.statements());
+        if (!recomputedDigest.equals(plan.installManifestSha256())) {
+            throw new IllegalStateException("DDL 安装清单摘要复核失败");
+        }
+
+        if (target.manifestSha256() != null) {
+            if (target.manifestSha256().equals(recomputedDigest)
+                    && target.databaseName().equals(plan.databaseName())
+                    && java.util.Objects.equals(target.schemaName(), plan.targetSchema())) {
+                return new InstallManifestBinding(target.id(), target.modelId(), target.releaseNumber(),
+                        target.manifestSha256(), target.databaseName(), target.schemaName(),
+                        plan.statements().size(), true, false);
+            }
+            throw new IllegalStateException("迁移任务已经绑定另一份安装清单，禁止覆盖");
+        }
+
+        String snapshot;
+        try {
+            snapshot = JSON.writeValueAsString(new InstallManifestSnapshot(1, plan.statements()));
+        } catch (java.io.IOException invalidManifest) {
+            throw new IllegalStateException("DDL 安装清单无法序列化", invalidManifest);
+        }
+        int changed = jdbc.update("""
+                UPDATE duno_data_model_migration_task
+                   SET install_manifest_sha256 = ?,
+                       install_database_name = ?,
+                       install_schema_name = ?,
+                       install_manifest_snapshot = CAST(? AS JSONB),
+                       install_manifest_bound_at = CURRENT_TIMESTAMP,
+                       updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND status = 'PREPARED' AND execution_enabled = FALSE
+                   AND install_manifest_sha256 IS NULL
+                   AND install_manifest_snapshot IS NULL
+                """, recomputedDigest, plan.databaseName(), plan.targetSchema(), snapshot, taskId);
+        if (changed != 1) {
+            throw new IllegalStateException("迁移任务状态或安装清单绑定状态已变化");
+        }
+        return new InstallManifestBinding(target.id(), target.modelId(), target.releaseNumber(),
+                recomputedDigest, plan.databaseName(), plan.targetSchema(),
+                plan.statements().size(), true, true);
+    }
+
+    static boolean hasOnlyExecutionGateBlocker(List<String> blockers) {
+        return blockers != null && blockers.size() == 1
+                && EXECUTION_GATE_BLOCKER.equals(blockers.getFirst());
+    }
+
     static String installManifestSha256(String databaseName, String schemaName,
                                         String releaseSqlSha256, List<String> statements) {
         if (databaseName == null || databaseName.isBlank()
@@ -519,6 +605,10 @@ public class ModelReleaseDdlManifestService {
         dataScopes.requireUserWithinCurrentScope(creatorId);
     }
 
+    private record TaskInstallTarget(long id, long modelId, String status, boolean executionEnabled,
+                                     Integer releaseNumber, String releaseSha256, String tableName,
+                                     String manifestSha256, String databaseName, String schemaName) { }
+    private record InstallManifestSnapshot(int formatVersion, List<String> statements) { }
     private record ModelState(String modelCode, String status, int version, int publishedVersion) { }
     private record DdlEnvironment(String databaseName, String schemaName,
                                   boolean schemaCreatePrivilege) { }
@@ -526,6 +616,11 @@ public class ModelReleaseDdlManifestService {
     private record RelationField(String type, Integer length, boolean unique, boolean required) { }
     private record Release(int releaseNumber, int sourceModelVersion, String tableName,
                            String sqlSha256, String snapshot) { }
+
+    public record InstallManifestBinding(long taskId, long modelId, int releaseNumber,
+                                         String installManifestSha256, String databaseName,
+                                         String targetSchema, int statementCount,
+                                         boolean executionAvailable, boolean newlyBound) { }
 
     public record Dependency(long targetModelId, String targetTable, Integer targetReleaseNumber,
                              boolean releaseIntegrityVerified, boolean physicalTablePresent,
