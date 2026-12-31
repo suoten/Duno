@@ -12,10 +12,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class DepartmentManagementService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public DepartmentManagementService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public DepartmentManagementService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                       UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional
@@ -23,6 +26,8 @@ public class DepartmentManagementService {
         authorization.requireCurrentUserPermission(PermissionCodes.Identity.DEPARTMENT_MANAGE);
         validateText(code, 64, "部门编码");
         validateText(name, 128, "部门名称");
+        if (parentId == null) dataScopes.requireRootDepartmentManagement();
+        else dataScopes.requireDepartmentWithinCurrentScope(parentId);
         long actorId = actorId();
         validateParent(parentId, null);
         Long id = jdbc.queryForObject("""
@@ -40,8 +45,11 @@ public class DepartmentManagementService {
         authorization.requireCurrentUserPermission(PermissionCodes.Identity.DEPARTMENT_MANAGE);
         if (departmentId < 1) throw new IllegalArgumentException("部门ID必须大于0");
         validateText(name, 128, "部门名称");
-        long actorId = actorId();
         lockDepartment(departmentId);
+        dataScopes.requireDepartmentWithinCurrentScope(departmentId);
+        if (parentId == null) dataScopes.requireRootDepartmentManagement();
+        else dataScopes.requireDepartmentWithinCurrentScope(parentId);
+        long actorId = actorId();
         validateParent(parentId, departmentId);
         int changed = jdbc.update("""
                 UPDATE duno_department
@@ -57,8 +65,9 @@ public class DepartmentManagementService {
     public boolean disable(long departmentId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Identity.DEPARTMENT_MANAGE);
         if (departmentId < 1) throw new IllegalArgumentException("部门ID必须大于0");
-        long actorId = actorId();
         String status = lockDepartment(departmentId);
+        dataScopes.requireDepartmentWithinCurrentScope(departmentId);
+        long actorId = actorId();
         if ("DISABLED".equals(status)) return false;
         Integer users = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM duno_user WHERE department_id = ?", Integer.class, departmentId);
