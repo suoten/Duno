@@ -8,7 +8,6 @@ import jakarta.servlet.http.HttpSession;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
@@ -17,7 +16,6 @@ import java.io.IOException;
  * Registers authenticated sessions and enforces cross-request revocation.
  * Runs after SecurityContext loading but before authorization.
  */
-@Component
 public class UserSessionRegistryFilter extends OncePerRequestFilter {
     private final UserSessionRegistryService sessions;
 
