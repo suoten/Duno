@@ -862,6 +862,13 @@ public class DataModelDraftService {
                             rs.getBoolean("execution_enabled"), false);
                 }, recordId);
         if (existing != null) return existing;
+        Long preparationModelId = jdbc.queryForObject(
+                "SELECT model_id FROM duno_data_model_migration_record WHERE id = ?",
+                Long.class, recordId);
+        if (preparationModelId == null) throw new IllegalArgumentException("迁移记录不存在");
+        // Use the same model-first lock order as preflight recording. This serializes
+        // evidence refresh and task creation without a record/model lock inversion.
+        lockStatus(preparationModelId);
         MigrationTaskCandidate candidate = jdbc.query("""
                 SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release, r.recorded_by,
