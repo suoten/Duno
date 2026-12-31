@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,13 +30,15 @@ public class BackupArtifactVerificationService {
     private static final String LOCAL_PREFIX = "local://";
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final String storageRoot;
 
     public BackupArtifactVerificationService(JdbcTemplate jdbc,
-            PermissionAuthorizationService authorization,
+            PermissionAuthorizationService authorization, UserDataScopeService dataScopes,
             @Value("${duno.backup.local-storage-root:}") String storageRoot) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.storageRoot = storageRoot;
     }
 
@@ -45,6 +48,7 @@ public class BackupArtifactVerificationService {
         if (artifactId < 1) throw new IllegalArgumentException("备份记录 ID 无效");
         long actor = actorId();
         Artifact artifact = loadArtifact(artifactId);
+        dataScopes.requireUserWithinCurrentScope(artifact.createdBy());
         if (storageRoot == null || storageRoot.isBlank()) {
             throw new IllegalStateException("尚未配置 DUNO_BACKUP_LOCAL_STORAGE_ROOT");
         }
@@ -96,10 +100,10 @@ public class BackupArtifactVerificationService {
     private Artifact loadArtifact(long id) {
         try {
             return jdbc.queryForObject("""
-                    SELECT storage_reference, sha256, size_bytes
+                    SELECT storage_reference, sha256, size_bytes, created_by
                       FROM duno_backup_artifact WHERE id = ?
                     """, (rs, rowNum) -> new Artifact(rs.getString("storage_reference"),
-                    rs.getString("sha256"), rs.getLong("size_bytes")), id);
+                    rs.getString("sha256"), rs.getLong("size_bytes"), rs.getLong("created_by")), id);
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("备份记录不存在");
         }
@@ -148,6 +152,18 @@ public class BackupArtifactVerificationService {
         }
     }
 
+    private void requireArtifactWithinCurrentScope(long artifactId) {
+        Long creatorId;
+        try {
+            creatorId = jdbc.queryForObject(
+                    "SELECT created_by FROM duno_backup_artifact WHERE id = ?", Long.class, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("备份记录不存在");
+        }
+        if (creatorId == null) throw new IdentityAccessDeniedException("备份记录缺少有效创建者，已拒绝访问");
+        dataScopes.requireUserWithinCurrentScope(creatorId);
+    }
+
     private long actorId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || auth instanceof AnonymousAuthenticationToken || !auth.isAuthenticated()
@@ -172,6 +188,7 @@ public class BackupArtifactVerificationService {
         if (artifactId < 1 || limit < 1 || limit > 200) {
             throw new IllegalArgumentException("备份记录 ID 或分页大小无效");
         }
+        requireArtifactWithinCurrentScope(artifactId);
         return jdbc.query("""
                 SELECT id, backup_artifact_id, status, observed_sha256,
                        observed_size_bytes, detail, verified_by, verified_at
@@ -185,7 +202,7 @@ public class BackupArtifactVerificationService {
                 rs.getTimestamp("verified_at").toInstant()), artifactId, limit);
     }
 
-    private record Artifact(String reference, String sha256, long sizeBytes) { }
+    private record Artifact(String reference, String sha256, long sizeBytes, long createdBy) { }
     record FileDigest(String sha256, long sizeBytes) { }
     public record Verification(long id, long backupArtifactId, String status, String observedSha256,
                                Long observedSizeBytes, String detail, long verifiedBy, Instant verifiedAt) { }
