@@ -13,7 +13,8 @@ import static org.mockito.Mockito.*;
 class PositionManagementServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final PositionManagementService service = new PositionManagementService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final PositionManagementService service = new PositionManagementService(jdbc, authorization, dataScopes);
 
     @AfterEach
     void clearContext() { SecurityContextHolder.clearContext(); }
@@ -36,6 +37,16 @@ class PositionManagementServiceTest {
     @Test
     void validatesTextBeforeDatabaseAccess() {
         assertThrows(IllegalArgumentException.class, () -> service.create("OPS", " ", 1, 0));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsPositionCreationOutsideCurrentDepartmentScope() {
+        doThrow(new IdentityAccessDeniedException("out of scope"))
+                .when(dataScopes).requireDepartmentWithinCurrentScope(99L);
+
+        assertThrows(IdentityAccessDeniedException.class,
+                () -> service.create("OPS", "Operations", 99L, 0));
         verifyNoInteractions(jdbc);
     }
 
