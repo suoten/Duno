@@ -212,6 +212,10 @@ public class ModelReleaseDdlManifestService {
         RelationField target = field(targetFields, relation.targetFieldCode());
         if (source == null || target == null) return "外键关系引用了发布快照中不存在的字段：" + relation.relationCode();
         if (!target.unique()) return "外键目标字段不再具备单列唯一性：" + relation.relationCode();
+        if (("SET NULL".equals(relation.onDelete()) || "SET NULL".equals(relation.onUpdate()))
+                && source.required()) {
+            return "必填外键源字段不能配置 SET NULL：" + relation.relationCode();
+        }
         if (!source.type().equals(target.type()) || !java.util.Objects.equals(source.length(), target.length())) {
             return "外键源/目标字段类型或长度不兼容：" + relation.relationCode();
         }
@@ -219,9 +223,10 @@ public class ModelReleaseDdlManifestService {
     }
 
     private static RelationField field(List<DataModelDraftService.FieldDefinition> fields, String code) {
-        if ("id".equals(code)) return new RelationField("BIGINT", null, true);
+        if ("id".equals(code)) return new RelationField("BIGINT", null, true, true);
         return fields.stream().filter(item -> item.fieldCode().equals(code))
-                .map(item -> new RelationField(item.fieldType(), item.lengthLimit(), item.uniqueValue()))
+                .map(item -> new RelationField(item.fieldType(), item.lengthLimit(),
+                        item.uniqueValue(), item.required()))
                 .findFirst().orElse(null);
     }
 
@@ -263,7 +268,7 @@ public class ModelReleaseDdlManifestService {
         }
     }
 
-    private record RelationField(String type, Integer length, boolean unique) { }
+    private record RelationField(String type, Integer length, boolean unique, boolean required) { }
     private record Release(int releaseNumber, int sourceModelVersion, String tableName,
                            String sqlSha256, String snapshot) { }
 
