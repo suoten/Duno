@@ -1054,6 +1054,10 @@ type ModelCrudSourcePreview = {
   files: { fileName: string; language: string; sha256: string; content: string }[]
   notes: string[]
 }
+type ModelOpenApiPreview = {
+  modelId: number; modelCode: string; releaseNumber: number; releaseSha256: string
+  documentSha256: string; document: string; notes: string[]
+}
 type ModelReleaseDdlPlan = {
   modelId: number; releaseNumber: number; tableName: string; sqlSha256: string; installManifestSha256: string
   databaseName: string; targetSchema: string | null; schemaCreatePrivilege: boolean
@@ -1109,6 +1113,8 @@ const modelCrudContract = ref<ModelCrudContract | null>(null)
 const modelCrudContractLoading = ref<number | null>(null)
 const modelCrudSourcePreview = ref<ModelCrudSourcePreview | null>(null)
 const modelCrudSourcePreviewLoading = ref<number | null>(null)
+const modelOpenApiPreview = ref<ModelOpenApiPreview | null>(null)
+const modelOpenApiPreviewLoading = ref<number | null>(null)
 const fieldTypeOptions = [
   { value: 'STRING', label: '短文本' }, { value: 'TEXT', label: '长文本' },
   { value: 'INTEGER', label: '整数' }, { value: 'DECIMAL', label: '小数' },
@@ -1145,6 +1151,8 @@ function resetModelDraft() {
   modelCrudContractLoading.value = null
   modelCrudSourcePreview.value = null
   modelCrudSourcePreviewLoading.value = null
+  modelOpenApiPreview.value = null
+  modelOpenApiPreviewLoading.value = null
   modelDraftId.value = null
   modelDraftCode.value = ''
   modelDraftName.value = ''
@@ -1261,6 +1269,34 @@ async function loadModelCrudSourcePreview(releaseNumber: number) {
     dataModelError.value = cause instanceof Error ? cause.message : 'CRUD 源码预览暂时不可用。'
   } finally {
     modelCrudSourcePreviewLoading.value = null
+  }
+}
+async function loadModelOpenApiPreview(releaseNumber: number) {
+  if (modelDraftId.value === null || modelOpenApiPreviewLoading.value !== null) return
+  const modelId = modelDraftId.value
+  modelOpenApiPreviewLoading.value = releaseNumber
+  modelOpenApiPreview.value = null
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/releases/' + releaseNumber + '/openapi', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelOpenApiPreview>
+    if (!response.ok || !body.success) throw new Error(body.message || 'OpenAPI 文档生成失败。')
+    if (modelDraftId.value === modelId) modelOpenApiPreview.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : 'OpenAPI 文档暂时不可用。'
+  } finally {
+    modelOpenApiPreviewLoading.value = null
+  }
+}
+async function copyModelOpenApiDocument() {
+  if (!modelOpenApiPreview.value) return
+  try {
+    await navigator.clipboard.writeText(modelOpenApiPreview.value.document)
+    dataModelMessage.value = 'OpenAPI JSON 已复制。'
+  } catch {
+    dataModelError.value = '复制失败，请手动选择文档内容。'
   }
 }
 async function loadModelReleaseDdlPlan(releaseNumber: number) {
@@ -2747,6 +2783,11 @@ watch(securityTab, (tab) => {
                     {{ modelCrudContractLoading === release.releaseNumber ? '生成中…' : 'CRUD API 契约' }}
                   </button>
                   <button class="text-button" type="button"
+                    :disabled="modelOpenApiPreviewLoading !== null || !release.integrityVerified"
+                    @click="loadModelOpenApiPreview(release.releaseNumber)">
+                    {{ modelOpenApiPreviewLoading === release.releaseNumber ? '生成中…' : 'OpenAPI 3.1 导出' }}
+                  </button>
+                  <button class="text-button" type="button"
                     :disabled="modelCrudSourcePreviewLoading !== null || !release.integrityVerified"
                     @click="loadModelCrudSourcePreview(release.releaseNumber)">
                     {{ modelCrudSourcePreviewLoading === release.releaseNumber ? '生成中…' : '源码生成预览' }}
@@ -2801,6 +2842,29 @@ watch(securityTab, (tab) => {
               <p v-else class="security-note">此发布版本没有关联关系。</p>
               <div class="model-migration-warning">
                 <p v-for="note in modelCrudContract.notes" :key="note">{{ note }}</p>
+              </div>
+            </section>
+          </div>
+          <div v-if="modelOpenApiPreview" class="model-preview-backdrop" role="presentation" @click.self="modelOpenApiPreview = null">
+            <section class="model-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="model-openapi-title">
+              <div class="model-preview-heading">
+                <div><span class="detail-kicker">OPENAPI 3.1.0</span>
+                  <h2 id="model-openapi-title">OpenAPI 契约导出</h2>
+                  <p>{{ modelOpenApiPreview.modelCode }} · 发布版本 v{{ modelOpenApiPreview.releaseNumber }}</p>
+                </div>
+                <div class="model-preview-actions">
+                  <button class="text-button" type="button" @click="copyModelOpenApiDocument">复制 JSON</button>
+                  <button class="text-button" type="button" aria-label="关闭 OpenAPI 预览" @click="modelOpenApiPreview = null">关闭</button>
+                </div>
+              </div>
+              <p class="security-note">文档基于已验证的不可变发布快照生成。它描述预期接口，不代表运行时 CRUD 已启用。</p>
+              <div class="model-migration-change">
+                <strong>文档 SHA-256</strong>
+                <small>{{ modelOpenApiPreview.documentSha256 }}</small>
+              </div>
+              <pre class="generated-source-code"><code>{{ modelOpenApiPreview.document }}</code></pre>
+              <div class="model-migration-warning">
+                <p v-for="note in modelOpenApiPreview.notes" :key="note">{{ note }}</p>
               </div>
             </section>
           </div>
