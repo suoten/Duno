@@ -13,7 +13,8 @@ import static org.mockito.Mockito.*;
 class DepartmentManagementServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final DepartmentManagementService service = new DepartmentManagementService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final DepartmentManagementService service = new DepartmentManagementService(jdbc, authorization, dataScopes);
 
     @AfterEach
     void clearSecurityContext() { SecurityContextHolder.clearContext(); }
@@ -36,6 +37,16 @@ class DepartmentManagementServiceTest {
         doThrow(new IdentityAccessDeniedException("denied"))
                 .when(authorization).requireCurrentUserPermission(PermissionCodes.Identity.DEPARTMENT_MANAGE);
         assertThrows(IdentityAccessDeniedException.class, () -> service.disable(1));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsRootDepartmentCreationWithoutAllDataScope() {
+        doThrow(new IdentityAccessDeniedException("out of scope"))
+                .when(dataScopes).requireRootDepartmentManagement();
+
+        assertThrows(IdentityAccessDeniedException.class,
+                () -> service.create("ROOT", "Root", null, 0));
         verifyNoInteractions(jdbc);
     }
 
