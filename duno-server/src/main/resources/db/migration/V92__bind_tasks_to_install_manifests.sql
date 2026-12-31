@@ -8,6 +8,7 @@ ALTER TABLE duno_data_model_migration_task
     ADD CONSTRAINT ck_duno_model_migration_task_install_manifest CHECK (
         (install_manifest_sha256 IS NULL
          AND install_database_name IS NULL
+         AND install_schema_name IS NULL
          AND install_manifest_snapshot IS NULL
          AND install_manifest_bound_at IS NULL)
         OR
@@ -42,10 +43,12 @@ BEGIN
 
     old_unbound := OLD.install_manifest_sha256 IS NULL
         AND OLD.install_database_name IS NULL
+        AND OLD.install_schema_name IS NULL
         AND OLD.install_manifest_snapshot IS NULL
         AND OLD.install_manifest_bound_at IS NULL;
     new_unbound := NEW.install_manifest_sha256 IS NULL
         AND NEW.install_database_name IS NULL
+        AND NEW.install_schema_name IS NULL
         AND NEW.install_manifest_snapshot IS NULL
         AND NEW.install_manifest_bound_at IS NULL;
 
