@@ -50,3 +50,7 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_duno_model_migration_preflight_immutable
     BEFORE UPDATE OR DELETE ON duno_data_model_migration_preflight
     FOR EACH ROW EXECUTE FUNCTION duno_reject_model_migration_preflight_mutation();
+
+CREATE TRIGGER trg_duno_model_migration_preflight_no_truncate
+    BEFORE TRUNCATE ON duno_data_model_migration_preflight
+    FOR EACH STATEMENT EXECUTE FUNCTION duno_reject_model_migration_preflight_mutation();
