@@ -19,6 +19,7 @@ All endpoints require an authenticated session and check a database-backed permi
 | GET | /api/v1/developer/models/{id}/migration-plan | developer.model.read | Compare the current draft with the latest release and classify schema risks |
 | GET | /api/v1/developer/models/{id}/releases | developer.model.read | List immutable published schema snapshots |
 | GET | /api/v1/developer/models/{id}/releases/{releaseNumber}/crud-contract | developer.model.read | Preview CRUD route, field-validation and relation contracts from an integrity-verified immutable release (no runtime routes are registered) |
+| GET | /api/v1/developer/models/{id}/releases/{releaseNumber}/source-preview | developer.model.read | Generate deterministic Java record, TypeScript API types and Vue list-page source scaffolds from an integrity-verified immutable release (preview only) |
 | GET | /api/v1/developer/models/{id}/migration-records | developer.model.read | List immutable migration-plan audit records |
 | POST | /api/v1/developer/models/{id}/migration-records | developer.model.manage | Persist a deduplicated migration-plan snapshot (does not execute DDL) |
 | GET | /api/v1/developer/models/{id}/migration-approvals | developer.model.read | List approval decisions and validity |
@@ -62,6 +63,12 @@ Publishing locks the draft row, verifies the editor's expected version, and stor
 The release history offers a read-only CRUD API contract preview for each integrity-verified immutable release. The service reads the indexed table name, SQL digest and JSONB snapshot together, verifies that the embedded table name and SQL digest still match, and derives a stable contract from the snapshot's fields and relations rather than the mutable draft.
 
 The preview currently describes paginated LIST, single-record READ, CREATE and partial UPDATE operations, JSON field types, create-time required flags, length/uniqueness metadata, date formats, relation targets and intended permission codes. DELETE is intentionally omitted because the model metadata does not yet define a safe soft-delete/retention policy. The contract is not an executable route registry: no business table is queried, no CRUD controller is generated, and no write operation is exposed. Runtime generation remains future work and must implement server-side operation permissions, row-level data scope, relation-scope checks, validation, concurrency control and audit events.
+
+## CRUD source generation preview
+
+The release history also offers deterministic source scaffolds derived from the same integrity-verified immutable release. The preview currently contains a Java record DTO, TypeScript record/page/API contracts and a Vue 3 paginated list-page scaffold. Each generated file includes a SHA-256 digest, and repeated generation from the same release produces byte-identical content. Model and field identifiers are validated before they are emitted into source; labels and free-form descriptions are not interpolated into code.
+
+This is a source preview, not an in-place project generator. The endpoint does not write files, alter the repository, compile generated code, register routes or execute SQL. The Vue scaffold accepts an API adapter through props; a production adapter and runtime CRUD service are not yet provided. Create/update forms, server-side validation, operation permissions, row-level data scope, relation-scope checks, concurrency handling and audit integration remain required before generated screens can be used for production data access.
 
 ## Physical schema drift inspection
 
