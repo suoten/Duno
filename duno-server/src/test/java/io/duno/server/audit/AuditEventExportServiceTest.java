@@ -4,7 +4,9 @@ import io.duno.server.audit.AuditEventExportService.AuditRow;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
@@ -18,7 +20,14 @@ import static org.mockito.Mockito.*;
 class AuditEventExportServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final AuditEventExportService service = new AuditEventExportService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final AuditEventExportService service = new AuditEventExportService(jdbc, authorization, dataScopes);
+
+    @BeforeEach
+    void grantAllScopeForExistingAuditTests() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, true, false, false));
+    }
 
     @Test
     void requiresDedicatedExportPermissionBeforeReadingAuditData() {
