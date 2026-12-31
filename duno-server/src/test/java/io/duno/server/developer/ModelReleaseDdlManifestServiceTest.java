@@ -55,7 +55,7 @@ class ModelReleaseDdlManifestServiceTest {
                         false, true, 64, 1));
 
         var toId = new DataModelDraftService.ModelRelationDefinition(
-                "account_ref", 7L, "account_id", "id", "NO ACTION", "NO ACTION", 0);
+                "account_ref", 7L, "id", "id", "NO ACTION", "NO ACTION", 0);
         assertNull(ModelReleaseDdlManifestService.validateRelation(source, toId, compatibleTarget));
 
         var toUniqueField = new DataModelDraftService.ModelRelationDefinition(
