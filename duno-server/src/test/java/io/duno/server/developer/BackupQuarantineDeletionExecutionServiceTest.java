@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -16,10 +17,11 @@ import static org.mockito.Mockito.*;
 class BackupQuarantineDeletionExecutionServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
 
     private BackupQuarantineDeletionExecutionService service() {
-        return new BackupQuarantineDeletionExecutionService(jdbc, authorization, "/tmp/duno",
+        return new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "/tmp/duno",
                 Duration.ofHours(24), Duration.ofHours(2), transactions);
     }
 
@@ -54,7 +56,7 @@ class BackupQuarantineDeletionExecutionServiceTest {
     @Test
     void refusesExecutionWhenStorageIsNotConfigured() {
         BackupQuarantineDeletionExecutionService invalid =
-                new BackupQuarantineDeletionExecutionService(jdbc, authorization, "",
+                new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "",
                         Duration.ofHours(24), Duration.ofHours(2), transactions);
         assertThrows(IllegalStateException.class, () -> invalid.execute(1));
         verifyNoInteractions(jdbc, transactions);
@@ -63,7 +65,7 @@ class BackupQuarantineDeletionExecutionServiceTest {
     @Test
     void refusesInvalidIntegrityEvidenceAge() {
         BackupQuarantineDeletionExecutionService invalid =
-                new BackupQuarantineDeletionExecutionService(jdbc, authorization, "/tmp/duno",
+                new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "/tmp/duno",
                         Duration.ofDays(2), Duration.ofHours(2), transactions);
         assertThrows(IllegalStateException.class, () -> invalid.execute(1));
         verifyNoInteractions(jdbc, transactions);
