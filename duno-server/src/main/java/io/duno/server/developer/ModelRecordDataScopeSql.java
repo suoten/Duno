@@ -72,7 +72,7 @@ public final class ModelRecordDataScopeSql {
             if (sql == null || sql.isBlank() || parameters == null) {
                 throw new IllegalArgumentException("数据范围 SQL 谓词无效");
             }
-            parameters = List.copyOf(parameters);
+            parameters = java.util.Collections.unmodifiableList(new ArrayList<>(parameters));
         }
     }
 }
