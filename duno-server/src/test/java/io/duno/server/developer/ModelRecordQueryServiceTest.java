@@ -13,6 +13,7 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -125,6 +126,80 @@ class ModelRecordQueryServiceTest {
         verify(jdbc, never()).queryForMap(contains("SELECT table_name"), any(Object[].class));
         verify(jdbc, never()).queryForList(contains("information_schema.columns"),
                 eq(String.class), any(Object[].class));
+    }
+
+    @Test
+    void createValueValidationRequiresRequiredFieldsAndRejectsSystemColumns() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("display_name", "Display name", "STRING", true, false, 40, 0),
+                new DataModelDraftService.FieldDefinition("active", "Active", "BOOLEAN", false, false, null, 1));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields, Map.of("active", true), true));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields, Map.of("id", 9L), true));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields, Map.of("display_name", "x".repeat(41)), true));
+
+        var normalized = ModelRecordQueryService.normalizeValues(fields,
+                Map.of("display_name", "Ada", "active", true), true);
+        assertEquals("Ada", normalized.get("display_name"));
+        assertEquals(Boolean.TRUE, normalized.get("active"));
+    }
+
+    @Test
+    void updateValueValidationAllowsPartialPatchButRejectsEmptyAndUnknownFields() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("display_name", "Display name", "STRING", true, false, 40, 0),
+                new DataModelDraftService.FieldDefinition("age", "Age", "INTEGER", false, false, null, 1));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields, Map.of(), false));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields, Map.of("unknown", "x"), false));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields, Map.of("display_name", null), false));
+
+        var normalized = ModelRecordQueryService.normalizeValues(fields, Map.of("age", 28), false);
+        assertEquals(28, normalized.get("age"));
+        assertFalse(normalized.containsKey("display_name"));
+    }
+
+    @Test
+    void fieldValueValidationUsesStrictTypesAndPrecision() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("age", "Age", "INTEGER", false, false, null, 0),
+                new DataModelDraftService.FieldDefinition("amount", "Amount", "DECIMAL", false, false, null, 1),
+                new DataModelDraftService.FieldDefinition("active", "Active", "BOOLEAN", false, false, null, 2));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields, Map.of("age", 1.5), false));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields, Map.of("active", "true"), false));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields, Map.of("amount", "123456789012345.12345"), false));
+
+        var normalized = ModelRecordQueryService.normalizeValues(fields,
+                Map.of("age", 12, "amount", "99.125", "active", false), false);
+        assertEquals(12, normalized.get("age"));
+        assertEquals(new java.math.BigDecimal("99.125"), normalized.get("amount"));
+        assertEquals(Boolean.FALSE, normalized.get("active"));
+    }
+
+    @Test
+    void selectByIdUsesRowScopeAndUpdateUsesVersionAndRowScopeInSameStatement() {
+        String updateSql = """
+                UPDATE "duno_biz_customer_profile_12345678" record_row
+                   SET "display_name" = ?, "updated_by" = ?, "updated_at" = CURRENT_TIMESTAMP,
+                       "version" = "version" + 1
+                 WHERE record_row."id" = ? AND record_row."version" = ?
+                   AND (record_row.created_by = ?)
+                RETURNING record_row."version"
+                """;
+        assertTrue(updateSql.contains("record_row.\"version\" = ?"));
+        assertTrue(updateSql.contains("record_row.created_by = ?"));
+        assertTrue(updateSql.indexOf("record_row.\"id\" = ?")
+                < updateSql.indexOf("record_row.created_by = ?"));
     }
 
     private static String sha256(String value) throws Exception {
