@@ -6,7 +6,9 @@ import io.duno.server.security.MfaLoginCompletionService;
 import io.duno.server.security.MfaPasswordChallengeService;
 import io.duno.server.security.MfaRecoveryCodeManagementService;
 import io.duno.server.security.SecurityConfig;
+import io.duno.server.security.UserSessionRegistryService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -40,6 +42,14 @@ class MfaSecurityConfigTest {
 
     @MockBean
     private MfaRecoveryCodeManagementService recoveryCodeManagement;
+
+    @MockBean
+    private UserSessionRegistryService sessionRegistry;
+
+    @BeforeEach
+    void allowAuthenticatedSessionRegistryTouches() {
+        when(sessionRegistry.touch(anyString(), anyString(), anyInt(), any(), any())).thenReturn(true);
+    }
 
     @Test
     void passwordChallengeIsPublicButStillRequiresCsrf() throws Exception {
