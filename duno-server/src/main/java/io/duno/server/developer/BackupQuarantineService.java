@@ -116,7 +116,7 @@ public class BackupQuarantineService {
     public QuarantineRecord verifyIntegrity(long quarantineId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (quarantineId < 1) throw new IllegalArgumentException("隔离记录 ID 无效");
-        return verifyIntegrityInternal(quarantineId);
+        return verifyIntegrityInternal(quarantineId, true);
     }
 
     /** Bounded, read-only file verification invoked by the scheduler. */
@@ -136,7 +136,7 @@ public class BackupQuarantineService {
         int checked = 0;
         for (Long id : ids) {
             try {
-                verifyIntegrityInternal(id);
+                verifyIntegrityInternal(id, false);
                 checked++;
             } catch (RuntimeException failure) {
                 // One damaged/unavailable file must not block checks for other quarantined artifacts.
@@ -147,8 +147,9 @@ public class BackupQuarantineService {
         return checked;
     }
 
-    private QuarantineRecord verifyIntegrityInternal(long quarantineId) {
+    private QuarantineRecord verifyIntegrityInternal(long quarantineId, boolean enforceActorScope) {
         QuarantineRecord record = findRecord(quarantineId);
+        if (enforceActorScope) requireArtifactWithinCurrentScope(record.artifactId());
         if (!"QUARANTINED".equals(record.status())) {
             throw new IllegalStateException("只有已完成隔离的文件可以执行完整性巡检");
         }
