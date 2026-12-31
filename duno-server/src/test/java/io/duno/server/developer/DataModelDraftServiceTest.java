@@ -569,6 +569,30 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void releaseContractBindingMustMatchExactImmutableReleaseIdentityAndDigest() {
+        String table = DataModelDraftService.physicalTableName("customer_profile");
+        String sql = "CREATE TABLE \"" + table + "\" (\"id\" BIGINT PRIMARY KEY);";
+        String digest = sha256ForTest(sql);
+        String snapshot = "{\"tableName\":\"" + table + "\",\"sql\":\""
+                + sql.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+
+        assertTrue(DataModelDraftService.isReleaseContractBindingValid(
+                0, null, null, null, null, null, null));
+        assertTrue(DataModelDraftService.isReleaseContractBindingValid(
+                2, 2, digest, table, digest, table, snapshot));
+        assertFalse(DataModelDraftService.isReleaseContractBindingValid(
+                2, 1, digest, table, digest, table, snapshot));
+        assertFalse(DataModelDraftService.isReleaseContractBindingValid(
+                2, 2, "a".repeat(64), table, digest, table, snapshot));
+        assertFalse(DataModelDraftService.isReleaseContractBindingValid(
+                2, 2, digest, table, digest, "duno_biz_other_12345678", snapshot));
+        assertFalse(DataModelDraftService.isReleaseContractBindingValid(
+                2, null, null, null, null, null, null));
+        assertFalse(DataModelDraftService.isReleaseContractBindingValid(
+                0, 1, digest, table, digest, table, snapshot));
+    }
+
+    @Test
     void migrationTaskCreatorMustDifferFromBothPlanAuthorAndApprover() {
         assertTrue(DataModelDraftService.isMigrationTaskCreatorIndependent(30L, 10L, 20L));
         assertFalse(DataModelDraftService.isMigrationTaskCreatorIndependent(10L, 10L, 20L));
@@ -806,4 +830,14 @@ class DataModelDraftServiceTest {
                 () -> service.create("customer", "客户", "", fields));
         verifyNoInteractions(jdbc);
     }
+    private static String sha256ForTest(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
 }
