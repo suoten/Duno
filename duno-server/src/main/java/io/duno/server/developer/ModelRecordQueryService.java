@@ -131,7 +131,7 @@ public class ModelRecordQueryService {
         if (sourceValues.isEmpty()) throw new ModelRecordNotFoundException();
         Object targetValue = sourceValues.get(0);
         if (targetValue == null) {
-            return new RelationRecord(relationCode, relation.targetModelId(), null);
+            return new RelationRecord(relationCode, relation.targetModelId(), null, List.of());
         }
 
         ModelContext target = resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
