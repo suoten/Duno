@@ -92,6 +92,13 @@ public class DataModelController {
         return ApiResponse.ok(models.listReleases(modelId), traceId(request));
     }
 
+    @GetMapping("/{modelId}/releases/{releaseNumber}/crud-contract")
+    public ApiResponse<DataModelDraftService.CrudContract> crudContract(
+            @PathVariable long modelId, @PathVariable @Min(1) int releaseNumber,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.crudContract(modelId, releaseNumber), traceId(request));
+    }
+
     @PostMapping("/{modelId}/releases")
     public ApiResponse<DataModelDraftService.ModelRelease> publish(
             @PathVariable long modelId, @Valid @RequestBody PublishRequest body,
