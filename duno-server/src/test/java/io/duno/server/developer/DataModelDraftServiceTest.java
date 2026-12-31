@@ -1094,6 +1094,24 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void sensitivityChangesAreClassifiedAsSecurityReviewWithoutDdlSuggestions() {
+        var model = new DataModelDraftService.ModelSummary(
+                9L, "customer_profile", "Customer profile", null, "DRAFT", 3, 2,
+                java.time.Instant.parse("2026-12-31T00:00:00Z"));
+        var previous = List.of(new DataModelDraftService.FieldDefinition(
+                "tax_identifier", "Tax identifier", "STRING", false, false, 80, 0));
+        var current = List.of(new DataModelDraftService.FieldDefinition(
+                "tax_identifier", "Tax identifier", "STRING", false, false, 80, 0, true));
+
+        var plan = DataModelDraftService.buildMigrationPlan(model, 1, previous, current);
+
+        assertTrue(plan.manualReviewRequired());
+        assertEquals("SECURITY", plan.changes().get(0).operation());
+        assertTrue(plan.changes().get(0).explanation().contains("字段级"));
+        assertTrue(plan.safeSqlSuggestions().isEmpty());
+    }
+
+    @Test
     void openApiPreviewRejectsInvalidModelIdentifier() {
         var invalid = new DataModelDraftService.CrudContract(
                 9L, "Invalid-Model", "Invalid", 1, "table", "a".repeat(64), "/api",
