@@ -7,6 +7,7 @@ import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
 import io.duno.server.identity.UserDataScopeService;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -100,6 +101,7 @@ public class ModelRecordQueryService {
         validateModelId(modelId);
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.CREATE);
         Map<String, Object> normalized = normalizeValues(context.contract().fields(), values, true);
+        validateRelationTargets(context.contract(), normalized);
         long actorId = context.scope().actorId();
         List<String> columns = new ArrayList<>();
         List<String> placeholders = new ArrayList<>();
@@ -120,7 +122,12 @@ public class ModelRecordQueryService {
         String sql = "INSERT INTO \"" + context.contract().tableName() + "\" ("
                 + String.join(", ", columns) + ") VALUES ("
                 + String.join(", ", placeholders) + ") RETURNING \"id\"";
-        Long recordId = jdbc.queryForObject(sql, Long.class, parameters.toArray());
+        Long recordId;
+        try {
+            recordId = jdbc.queryForObject(sql, Long.class, parameters.toArray());
+        } catch (DuplicateKeyException duplicate) {
+            throw new ModelRecordUniqueConflictException();
+        }
         if (recordId == null || recordId < 1) throw new IllegalStateException("业务记录创建未返回有效ID");
         auditRecordMutation(actorId, modelId, recordId, "DATA_MODEL_RECORD_CREATED", 1L);
         return new CreatedRecord(recordId, 1L);
@@ -133,6 +140,7 @@ public class ModelRecordQueryService {
         if (expectedVersion < 1) throw new IllegalArgumentException("记录版本必须大于0");
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.UPDATE);
         Map<String, Object> normalized = normalizeValues(context.contract().fields(), values, false);
+        validateRelationTargets(context.contract(), normalized);
         UserDataScopeService.UserScope scope = context.scope();
         ModelRecordDataScopeSql.SqlPredicate predicate =
                 ModelRecordDataScopeSql.forAlias("record_row", scope);
@@ -153,7 +161,12 @@ public class ModelRecordQueryService {
                 + String.join(", ", assignments)
                 + " WHERE record_row.\"id\" = ? AND record_row.\"version\" = ? AND "
                 + predicate.sql() + " RETURNING record_row.\"version\"";
-        List<Long> versions = jdbc.query(sql, (rs, rowNum) -> rs.getLong(1), parameters.toArray());
+        List<Long> versions;
+        try {
+            versions = jdbc.query(sql, (rs, rowNum) -> rs.getLong(1), parameters.toArray());
+        } catch (DuplicateKeyException duplicate) {
+            throw new ModelRecordUniqueConflictException();
+        }
         if (versions.isEmpty()) {
             // Do not disclose records outside the actor's row scope.
             String visibleSql = "SELECT record_row.\"version\" FROM \"" + context.contract().tableName()
@@ -233,8 +246,13 @@ public class ModelRecordQueryService {
             List<DataModelDraftService.FieldDefinition> fields = JSON.readValue(
                     root.path("fields").toString(),
                     new TypeReference<List<DataModelDraftService.FieldDefinition>>() { });
+            List<DataModelRelationService.RelationDefinition> relations = root.has("relations")
+                    ? JSON.readValue(root.path("relations").toString(),
+                            new TypeReference<List<DataModelRelationService.RelationDefinition>>() { })
+                    : List.of();
             validateFields(fields);
-            return new ReleaseContract(modelCode, releaseNumber, tableName, digest, fields);
+            validateRelationContracts(fields, relations);
+            return new ReleaseContract(modelCode, releaseNumber, tableName, digest, fields, relations);
         } catch (java.io.IOException invalidSnapshot) {
             throw new IllegalStateException("模型发布字段快照无法读取，已阻止业务数据访问", invalidSnapshot);
         }
@@ -303,6 +321,62 @@ public class ModelRecordQueryService {
                 DataModelDraftService.comparePhysicalColumns(contract.fields(), actualColumns);
         if (!columnDrift.isEmpty()) {
             throw new IllegalStateException("业务表物理字段与发布契约不一致，已阻止读写");
+        }
+    }
+
+    private void validateRelationTargets(ReleaseContract sourceContract, Map<String, Object> values) {
+        for (DataModelRelationService.RelationDefinition relation : sourceContract.relations()) {
+            if (!values.containsKey(relation.sourceFieldCode())) continue;
+            Object targetValue = values.get(relation.sourceFieldCode());
+            if (targetValue == null) continue;
+
+            ModelContext target = resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
+            if (!"id".equals(relation.targetFieldCode())) {
+                DataModelDraftService.FieldDefinition targetField = target.contract().fields().stream()
+                        .filter(field -> relation.targetFieldCode().equals(field.fieldCode()))
+                        .findFirst().orElseThrow(() -> new IllegalStateException(
+                                "关联目标字段已不在目标模型最新发布版本中，已阻止写入"));
+                if (!targetField.uniqueValue()) {
+                    throw new IllegalStateException("关联目标字段不再具有唯一性，已阻止写入");
+                }
+            }
+            ModelRecordDataScopeSql.SqlPredicate predicate =
+                    ModelRecordDataScopeSql.forAlias("target_row", target.scope());
+            String sql = "SELECT 1 FROM \"" + target.contract().tableName() + "\" target_row"
+                    + " WHERE target_row.\"" + relation.targetFieldCode() + "\" = ? AND "
+                    + predicate.sql() + " LIMIT 1";
+            List<Object> parameters = new ArrayList<>();
+            parameters.add(targetValue);
+            parameters.addAll(predicate.parameters());
+            List<Integer> matches = jdbc.query(sql, (rs, rowNum) -> rs.getInt(1), parameters.toArray());
+            if (matches.isEmpty()) throw new ModelRecordRelationTargetNotFoundException();
+        }
+    }
+
+    static void validateRelationContracts(
+            List<DataModelDraftService.FieldDefinition> fields,
+            List<DataModelRelationService.RelationDefinition> relations) {
+        if (fields == null || relations == null || relations.size() > 50) {
+            throw new IllegalStateException("发布关系快照无效，已阻止业务数据访问");
+        }
+        Set<String> fieldCodes = new LinkedHashSet<>();
+        fields.forEach(field -> fieldCodes.add(field.fieldCode()));
+        Set<String> relationCodes = new LinkedHashSet<>();
+        for (DataModelRelationService.RelationDefinition relation : relations) {
+            if (relation == null || relation.relationCode() == null
+                    || !relation.relationCode().matches("[a-z][a-z0-9_]{0,47}")
+                    || !relationCodes.add(relation.relationCode())
+                    || relation.targetModelId() < 1
+                    || relation.sourceFieldCode() == null
+                    || !relation.sourceFieldCode().matches("[a-z][a-z0-9_]{0,62}")
+                    || !fieldCodes.contains(relation.sourceFieldCode())
+                    || relation.targetFieldCode() == null
+                    || !("id".equals(relation.targetFieldCode())
+                    || relation.targetFieldCode().matches("[a-z][a-z0-9_]{0,62}"))
+                    || !Set.of("NO ACTION", "RESTRICT", "CASCADE", "SET NULL").contains(relation.onDelete())
+                    || !Set.of("NO ACTION", "RESTRICT", "CASCADE", "SET NULL").contains(relation.onUpdate())) {
+                throw new IllegalStateException("发布关系快照包含无效映射，已阻止业务数据访问");
+            }
         }
     }
 
@@ -474,7 +548,8 @@ public class ModelRecordQueryService {
     private record ModelContext(ReleaseContract contract, UserDataScopeService.UserScope scope) { }
     private record ReleaseContract(String modelCode, int releaseNumber, String tableName,
                                    String releaseSha256,
-                                   List<DataModelDraftService.FieldDefinition> fields) { }
+                                   List<DataModelDraftService.FieldDefinition> fields,
+                                   List<DataModelRelationService.RelationDefinition> relations) { }
 
     public record RecordPage(long modelId, String modelCode, int releaseNumber, String releaseSha256,
                              int page, int pageSize, long total, List<Map<String, Object>> records) {
