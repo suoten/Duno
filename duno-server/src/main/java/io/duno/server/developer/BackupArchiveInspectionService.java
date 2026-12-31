@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,18 +26,20 @@ import java.util.concurrent.TimeUnit;
 public class BackupArchiveInspectionService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final String storageRoot;
     private final String pgRestorePath;
     private final long maxOutputBytes;
     private final Duration timeout;
 
     public BackupArchiveInspectionService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
-            @Value("${duno.backup.local-storage-root:}") String storageRoot,
+            UserDataScopeService dataScopes, @Value("${duno.backup.local-storage-root:}") String storageRoot,
             @Value("${duno.backup.pg-restore-path:pg_restore}") String pgRestorePath,
             @Value("${duno.backup.upload-max-bytes:10737418240}") long maxOutputBytes,
             @Value("${duno.backup.inspection-timeout:PT2M}") Duration timeout) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.storageRoot = storageRoot;
         this.pgRestorePath = pgRestorePath;
         this.maxOutputBytes = maxOutputBytes;
@@ -52,6 +55,7 @@ public class BackupArchiveInspectionService {
             throw new IllegalStateException("归档检查限制配置无效");
         long actor = actorId();
         Artifact artifact = loadArtifact(artifactId);
+        dataScopes.requireUserWithinCurrentScope(artifact.createdBy());
         Path listing = null;
         Path errors = null;
         String status = "UNAVAILABLE";
@@ -128,6 +132,7 @@ public class BackupArchiveInspectionService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (artifactId < 1 || limit < 1 || limit > 200)
             throw new IllegalArgumentException("备份记录 ID 或分页大小无效");
+        requireArtifactWithinCurrentScope(artifactId);
         return jdbc.query("""
                 SELECT id, backup_artifact_id, status, archive_entries, detail, inspected_by, inspected_at
                   FROM duno_backup_archive_inspection
@@ -158,11 +163,23 @@ public class BackupArchiveInspectionService {
     private Artifact loadArtifact(long id) {
         try {
             return jdbc.queryForObject("""
-                    SELECT storage_reference FROM duno_backup_artifact WHERE id = ?
-                    """, (rs, row) -> new Artifact(rs.getString("storage_reference")), id);
+                    SELECT storage_reference, created_by FROM duno_backup_artifact WHERE id = ?
+                    """, (rs, row) -> new Artifact(rs.getString("storage_reference"), rs.getLong("created_by")), id);
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("备份记录不存在");
         }
+    }
+
+    private void requireArtifactWithinCurrentScope(long artifactId) {
+        Long creatorId;
+        try {
+            creatorId = jdbc.queryForObject(
+                    "SELECT created_by FROM duno_backup_artifact WHERE id = ?", Long.class, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("备份记录不存在");
+        }
+        if (creatorId == null) throw new IdentityAccessDeniedException("备份记录缺少有效创建者，已拒绝访问");
+        dataScopes.requireUserWithinCurrentScope(creatorId);
     }
 
     private long actorId() {
@@ -197,7 +214,7 @@ public class BackupArchiveInspectionService {
         if (path != null) try { Files.deleteIfExists(path); } catch (IOException ignored) { }
     }
 
-    private record Artifact(String reference) { }
+    private record Artifact(String reference, long createdBy) { }
     public record Inspection(long id, long backupArtifactId, String status, Long archiveEntries,
                              String detail, long inspectedBy, Instant inspectedAt) { }
 }
