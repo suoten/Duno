@@ -304,6 +304,9 @@ public class DataModelDraftService {
         for (ActualColumn column : actualColumns) actual.put(column.name(), column);
         java.util.Map<String, ExpectedColumn> expected = new java.util.LinkedHashMap<>();
         expected.put("id", new ExpectedColumn("bigint", null, false, null, null, false, true));
+        expected.put("created_by", new ExpectedColumn("bigint", null, false, null, null, false, false));
+        expected.put("updated_by", new ExpectedColumn("bigint", null, false, null, null, false, false));
+        expected.put("version", new ExpectedColumn("bigint", null, false, null, null, false, false));
         expected.put("created_at", new ExpectedColumn("timestamp with time zone", null, false, null, null, false, false));
         expected.put("updated_at", new ExpectedColumn("timestamp with time zone", null, false, null, null, false, false));
         for (FieldDefinition field : expectedFields) {
@@ -2020,6 +2023,12 @@ public class DataModelDraftService {
             if (field.uniqueValue()) column.append(" UNIQUE");
             columns.add(column.toString());
         }
+        // System-managed ownership/audit columns are never part of user field metadata.
+        // created_by is immutable after insert; updated_by is refreshed on every update.
+        columns.add("    \"created_by\" BIGINT NOT NULL");
+        columns.add("    \"updated_by\" BIGINT NOT NULL");
+        // Optimistic concurrency token; runtime UPDATE must match and increment this value.
+        columns.add("    \"version\" BIGINT NOT NULL DEFAULT 1");
         columns.add("    \"created_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP");
         columns.add("    \"updated_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP");
         String createTable = "CREATE TABLE \"" + table + "\" (\n"
