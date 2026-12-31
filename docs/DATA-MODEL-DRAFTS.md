@@ -40,6 +40,12 @@ All endpoints require an authenticated session and check a database-backed permi
 
 The initial sys_admin role receives read and manage permissions through Flyway migration V18. Runtime authorization still checks the active user, active role, and current permission grants.
 
+## Business record row-scope predicate groundwork
+
+A reusable `ModelRecordDataScopeSql` helper now builds parameterized predicates against the system-managed `created_by` column. It covers SELF, DEPARTMENT and DEPARTMENT_TREE policies, unions permissions from multiple active roles, always retains the actor's own records, and uses a cycle-safe recursive `UNION` for department trees. The table alias is allow-listed and all values remain bind parameters; a missing actor department cannot broaden access.
+
+This helper is not yet connected to a business-record controller or query because runtime CRUD is still disabled. Any future LIST/READ/UPDATE implementation must apply the predicate in the database statement itself (including the UPDATE target row), not filter results after retrieval. CREATE must set `created_by` from the authenticated principal. Row-scope predicate tests are not evidence of an enabled CRUD endpoint or tenant isolation.
+
 ## System-managed business record columns
 
 New physical-table SQL previews now include three columns that are not user-defined model fields:
