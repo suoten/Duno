@@ -1,5 +1,6 @@
 package io.duno.server.developer;
 import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -15,8 +16,21 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 class PostgresBackupExecutionServiceTest {
 
+ @Test void executionHistoryUsesActorDepartmentDataScope() {
+  when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+  PostgresBackupExecutionService service = serviceForReconciliation();
+  doReturn(java.util.List.of()).when(jdbc).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class),
+    anyLong(), anyBoolean(), anyLong(), anyBoolean(), any(), anyBoolean(), anyInt());
+  service.listExecutions(20);
+  org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+  verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class),
+    eq(20L), eq(false), eq(7L), eq(false), eq(20L), eq(true), eq(20));
+  assertTrue(sql.getValue().contains("e.started_by = ?"));
+  assertTrue(sql.getValue().contains("actor_user.department_id IN (SELECT id FROM actor_department_tree)"));
+ }
+
  @Test void executionHistoryCalculatesHeartbeatAgeOnlyForRunningRows() {
-  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
+  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization, dataScopes,
     root.toString(), "pg_dump", "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofMinutes(10));
   doReturn(java.util.List.of()).when(jdbc).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(20));
@@ -38,6 +52,7 @@ class PostgresBackupExecutionServiceTest {
  BackupArtifactService artifacts = mock(BackupArtifactService.class);
  PostgresBackupSnapshotService snapshots = mock(PostgresBackupSnapshotService.class);
  PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+ UserDataScopeService dataScopes = mock(UserDataScopeService.class);
  @AfterEach void clearContext() { SecurityContextHolder.clearContext(); }
 
  @Test void keepsStaleExecutionWhenItsPgDumpOrSnapshotConnectionIsStillActive() {
