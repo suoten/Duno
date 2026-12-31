@@ -2,6 +2,7 @@ package io.duno.server.developer;
 
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -26,10 +27,13 @@ public class BackupArtifactService {
 
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public BackupArtifactService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public BackupArtifactService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                 UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional
@@ -60,14 +64,27 @@ public class BackupArtifactService {
     public List<BackupArtifact> list(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         return jdbc.query("""
-                SELECT id, storage_reference, sha256, size_bytes, backup_kind, status,
-                       created_by, created_at, attested_by, attested_at, observed_sha256,
-                       observed_size_bytes
-                  FROM duno_backup_artifact
-                 ORDER BY id DESC
+                WITH RECURSIVE actor_department_tree(id) AS (
+                    SELECT id FROM duno_department WHERE id = ?
+                    UNION
+                    SELECT child.id FROM duno_department child
+                    JOIN actor_department_tree parent ON child.parent_id = parent.id
+                    WHERE child.status = 'ACTIVE'
+                )
+                SELECT a.id, a.storage_reference, a.sha256, a.size_bytes, a.backup_kind, a.status,
+                       a.created_by, a.created_at, a.attested_by, a.attested_at, a.observed_sha256,
+                       a.observed_size_bytes
+                  FROM duno_backup_artifact a
+                  JOIN duno_user creator_user ON creator_user.id = a.created_by
+                 WHERE (? = TRUE OR a.created_by = ?
+                        OR (? = TRUE AND creator_user.department_id = ?)
+                        OR (? = TRUE AND creator_user.department_id IN (SELECT id FROM actor_department_tree)))
+                 ORDER BY a.id DESC
                  LIMIT ?
-                """, (rs, rowNum) -> map(rs), limit);
+                """, (rs, rowNum) -> map(rs), scope.departmentId(), scope.all(), scope.actorId(),
+                scope.department(), scope.departmentId(), scope.departmentTree(), limit);
     }
 
     @Transactional
@@ -80,6 +97,7 @@ public class BackupArtifactService {
         }
         long actor = actorId();
         BackupArtifact current = findForUpdate(artifactId);
+        dataScopes.requireUserWithinCurrentScope(current.createdBy());
         if (!"REGISTERED".equals(current.status())) {
             throw new IllegalStateException("只有 REGISTERED 状态的备份记录可以提交完整性见证");
         }
