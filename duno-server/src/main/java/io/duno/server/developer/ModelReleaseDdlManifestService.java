@@ -371,6 +371,7 @@ public class ModelReleaseDdlManifestService {
         Long creatorId = jdbc.queryForObject(
                 "SELECT created_by FROM duno_data_model WHERE id = ?", Long.class, modelId);
         if (creatorId == null) {
+            if (dataScopes.currentUserScope().all()) return;
             throw new io.duno.server.identity.IdentityAccessDeniedException(
                     "数据模型缺少有效创建者，已拒绝访问");
         }
