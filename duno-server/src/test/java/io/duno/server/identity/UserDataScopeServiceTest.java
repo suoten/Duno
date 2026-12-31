@@ -62,7 +62,7 @@ class UserDataScopeServiceTest {
 
         org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(jdbc).queryForObject(sql.capture(), eq(Integer.class), eq(20L), eq(30L));
-        assertTrue(sql.getValue().contains("\n                        UNION\n"));
+        assertTrue(sql.getValue().matches("(?s).*\\n\\s*UNION\\s*\\n.*"));
         assertFalse(sql.getValue().contains("UNION ALL"));
     }
 
