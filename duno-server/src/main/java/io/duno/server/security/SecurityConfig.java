@@ -22,7 +22,7 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain applicationSecurity(
             HttpSecurity http, SecurityContextRepository securityContextRepository,
-            UserSessionRegistryFilter userSessionRegistryFilter) throws Exception {
+            UserSessionRegistryService sessionRegistry) throws Exception {
         return http
                 .securityContext(context -> context.securityContextRepository(securityContextRepository))
                 .authorizeHttpRequests(authorize -> authorize
@@ -35,8 +35,8 @@ public class SecurityConfig {
                                 "/api/v1/security/mfa/login/complete").permitAll()
                         .anyRequest().hasAuthority(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY))
                 .formLogin(form -> form.permitAll())
-                .logout(logout -> logout.permitAll())
-                .addFilterAfter(userSessionRegistryFilter, SecurityContextHolderFilter.class)
+                .logout(logout -> logout\n                        .addLogoutHandler((request, response, authentication) -> {\n                            jakarta.servlet.http.HttpSession session = request.getSession(false);\n                            if (authentication != null && session != null) {\n                                sessionRegistry.revoke(authentication.getName(),\n                                        UserSessionRegistryService.digest(session.getId()));\n                            }\n                        })\n                        .permitAll())
+                .addFilterAfter(new UserSessionRegistryFilter(sessionRegistry), SecurityContextHolderFilter.class)
                 .sessionManagement(session -> session
                         .sessionFixation(fixation -> fixation.changeSessionId()))
                 // Keep Spring Security's session-backed CSRF protection enabled.
