@@ -1,6 +1,6 @@
 -- Persist short-lived, immutable preflight evidence for a reviewed migration plan.
 ALTER TABLE duno_data_model_migration_record
-    ADD CONSTRAINT uq_duno_model_migration_record_id_model UNIQUE (id, model_id);
+    ADD CONSTRAINT uq_duno_model_migration_record_id_model_plan UNIQUE (id, model_id, plan_sha256);
 
 -- This records readiness only; it does not authorize or execute DDL.
 CREATE TABLE duno_data_model_migration_preflight (
@@ -28,8 +28,8 @@ CREATE TABLE duno_data_model_migration_preflight (
         CHECK (expires_at > recorded_at
            AND expires_at <= recorded_at + INTERVAL '15 minutes'),
     CONSTRAINT fk_duno_model_migration_preflight_record_model
-        FOREIGN KEY (migration_record_id, model_id)
-        REFERENCES duno_data_model_migration_record(id, model_id)
+        FOREIGN KEY (migration_record_id, model_id, plan_sha256)
+        REFERENCES duno_data_model_migration_record(id, model_id, plan_sha256)
         ON DELETE RESTRICT
 );
 
