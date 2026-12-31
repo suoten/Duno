@@ -1014,6 +1014,11 @@ public class DataModelDraftService {
                 SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256 AS task_plan_sha256,
                        t.status AS task_status, t.execution_enabled, t.created_by AS task_created_by,
                        t.install_release_number, t.install_release_sha256, t.install_table_name,
+                       t.install_manifest_sha256, t.install_database_name, t.install_schema_name,
+                       t.install_manifest_snapshot::text AS install_manifest_snapshot,
+                       t.install_manifest_bound_at,
+                       jsonb_array_length(t.install_manifest_snapshot->'statements')
+                           AS install_manifest_statement_count,
                        ir.sql_sha256 AS current_release_sha256,
                        ir.table_name AS current_release_table_name,
                        ir.snapshot::text AS install_release_snapshot,
