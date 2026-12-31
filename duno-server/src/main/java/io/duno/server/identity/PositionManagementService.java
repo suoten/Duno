@@ -12,10 +12,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class PositionManagementService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public PositionManagementService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public PositionManagementService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                     UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional
@@ -23,6 +26,7 @@ public class PositionManagementService {
         authorization.requireCurrentUserPermission(PermissionCodes.Identity.POSITION_MANAGE);
         validateText(code, 64, "岗位编码");
         validateText(name, 128, "岗位名称");
+        dataScopes.requireDepartmentWithinCurrentScope(departmentId);
         long actorId = actorId();
         requireActiveDepartment(departmentId);
         Long id = jdbc.queryForObject("""
@@ -39,8 +43,9 @@ public class PositionManagementService {
         authorization.requireCurrentUserPermission(PermissionCodes.Identity.POSITION_MANAGE);
         if (positionId < 1) throw new IllegalArgumentException("岗位ID必须大于0");
         validateText(name, 128, "岗位名称");
-        long actorId = actorId();
         lockPosition(positionId);
+        dataScopes.requirePositionWithinCurrentScope(positionId);
+        long actorId = actorId();
         jdbc.update("""
                 UPDATE duno_position
                    SET position_name = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP
@@ -54,8 +59,9 @@ public class PositionManagementService {
     public boolean disable(long positionId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Identity.POSITION_MANAGE);
         if (positionId < 1) throw new IllegalArgumentException("岗位ID必须大于0");
-        long actorId = actorId();
         String status = lockPosition(positionId);
+        dataScopes.requirePositionWithinCurrentScope(positionId);
+        long actorId = actorId();
         if ("DISABLED".equals(status)) return false;
         Integer assigned = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM duno_user_position WHERE position_id = ?", Integer.class, positionId);
