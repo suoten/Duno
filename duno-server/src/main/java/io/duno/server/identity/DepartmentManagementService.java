@@ -96,7 +96,7 @@ public class DepartmentManagementService {
             Integer cycle = jdbc.queryForObject("""
                     WITH RECURSIVE descendants(id) AS (
                         SELECT id FROM duno_department WHERE parent_id = ?
-                        UNION ALL
+                        UNION
                         SELECT d.id FROM duno_department d JOIN descendants x ON d.parent_id = x.id
                     )
                     SELECT COUNT(*) FROM descendants WHERE id = ?
