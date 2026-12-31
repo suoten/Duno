@@ -1171,7 +1171,9 @@ public class DataModelDraftService {
             if (id == null) throw new IllegalStateException("迁移预检证据未能持久化");
             audit(actor, modelId, "DATA_MODEL_MIGRATION_PREFLIGHT_RECORDED");
             return new MigrationPreflightEvidence(id, recordId, modelId, preflight.planSha256(),
-                    digest, preflight.reviewReady(), recordedAt, expiresAt, snapshot);
+                    digest, preflight.integrityVerified(), preflight.approvalValid(),
+                    preflight.draftCurrent(), preflight.reviewReady(), false,
+                    preflight.blockers(), recordedAt, expiresAt, snapshot);
         } catch (java.io.IOException serializationFailure) {
             throw new IllegalStateException("迁移预检证据无法安全序列化，未创建记录", serializationFailure);
         }
@@ -1926,8 +1928,10 @@ public class DataModelDraftService {
                                 String status, boolean executionEnabled, boolean created) { }
     public record MigrationPreflightEvidence(long id, long migrationRecordId, long modelId,
                                              String planSha256, String preflightSha256,
-                                             boolean reviewReady, Instant recordedAt,
-                                             Instant expiresAt, String snapshot) { }
+                                             boolean integrityVerified, boolean approvalValid,
+                                             boolean draftCurrent, boolean reviewReady,
+                                             boolean executionEnabled, List<String> blockers,
+                                             Instant recordedAt, Instant expiresAt, String snapshot) { }
     public record PreflightEvidenceSnapshot(long recordId, long modelId, String planSha256,
                                             boolean integrityVerified, boolean approvalValid,
                                             boolean draftCurrent, boolean reviewReady,
