@@ -111,20 +111,37 @@ public class ModelReleaseDdlManifestService {
                 throw new IllegalStateException("发布快照 SQL 与字段、索引或关系元数据不一致");
             }
 
+            DdlEnvironment environment = jdbc.query("""
+                    SELECT current_database() AS database_name,
+                           current_schema() AS schema_name,
+                           current_user AS execution_role,
+                           CASE WHEN current_schema() IS NULL THEN FALSE
+                                ELSE has_schema_privilege(current_user, current_schema(), 'CREATE') END
+                                AS schema_create_privilege
+                    """, rs -> rs.next() ? new DdlEnvironment(rs.getString("database_name"),
+                    rs.getString("schema_name"), rs.getString("execution_role"),
+                    rs.getBoolean("schema_create_privilege")) : null);
+            if (environment == null) throw new IllegalStateException("无法识别当前数据库 DDL 环境");
             List<Dependency> dependencies = new ArrayList<>();
             List<String> blockers = new ArrayList<>();
+            if (!isSupportedDdlSchema(environment.schemaName())) {
+                blockers.add("当前数据库 schema 不存在或属于 PostgreSQL 系统/临时 schema，禁止作为业务表安装目标");
+            }
+            if (!environment.schemaCreatePrivilege()) {
+                blockers.add("当前数据库执行角色缺少目标 schema 的 CREATE 权限");
+            }
             boolean releaseCurrent = isReleaseCurrent(modelState.status(), modelState.version(),
                     modelState.publishedVersion(), release.releaseNumber(), release.sourceModelVersion());
             if (!releaseCurrent) blockers.add("当前模型草稿或已发布版本已变化，该发布版本不能作为当前首次安装目标");
             boolean sourceTablePresent = Boolean.TRUE.equals(jdbc.queryForObject("""
-                    SELECT to_regclass(format('%I.%I', current_schema(), ?)) IS NOT NULL
-                    """, Boolean.class, release.tableName()));
+                    SELECT to_regclass(format('%I.%I', ?, ?)) IS NOT NULL
+                    """, Boolean.class, environment.schemaName(), release.tableName()));
             if (sourceTablePresent) blockers.add("目标物理表或同名数据库对象已存在，首次安装必须 fail closed");
             for (DataModelDraftService.IndexDefinition index : indexes) {
                 String indexName = DataModelDraftService.physicalIndexName(modelCode, index.indexCode());
                 boolean indexNamePresent = Boolean.TRUE.equals(jdbc.queryForObject("""
-                        SELECT to_regclass(format('%I.%I', current_schema(), ?)) IS NOT NULL
-                        """, Boolean.class, indexName));
+                        SELECT to_regclass(format('%I.%I', ?, ?)) IS NOT NULL
+                        """, Boolean.class, environment.schemaName(), indexName));
                 if (indexNamePresent) blockers.add("目标索引名称已被当前 schema 中的其他对象占用：" + indexName);
             }
             Map<Long, List<DataModelDraftService.FieldDefinition>> targetFields = new LinkedHashMap<>();
@@ -144,8 +161,8 @@ public class ModelReleaseDdlManifestService {
                 boolean providedByPlan = targetId == modelId;
                 boolean physicalPresent = providedByPlan || (integrity
                         && Boolean.TRUE.equals(jdbc.queryForObject("""
-                                SELECT to_regclass(format('%I.%I', current_schema(), ?)) IS NOT NULL
-                                """, Boolean.class, targetTable)));
+                                SELECT to_regclass(format('%I.%I', ?, ?)) IS NOT NULL
+                                """, Boolean.class, environment.schemaName(), targetTable)));
                 dependencies.add(new Dependency(targetId, targetTable,
                         targetRelease == null ? null : targetRelease.releaseNumber(),
                         integrity, physicalPresent, providedByPlan));
@@ -165,6 +182,7 @@ public class ModelReleaseDdlManifestService {
                                     .equals(relation.targetFieldCode())).findFirst().orElse(null);
                     String expectedType = expectedPostgresType(relation.targetFieldCode(), targetField);
                     String physicalProblem = inspectPhysicalTargetField(
+                            environment.schemaName(),
                             DataModelDraftService.physicalTableName(targetModelCodes.get(relation.targetModelId())),
                             relation.targetFieldCode(), expectedType);
                     if (physicalProblem != null) blockers.add(physicalProblem + "：" + relation.relationCode());
@@ -172,11 +190,19 @@ public class ModelReleaseDdlManifestService {
             }
             blockers.add("当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单");
             return new ReleaseDdlPlan(modelId, release.releaseNumber(), release.tableName(),
-                    release.sqlSha256(), true, true, releaseCurrent, sourceTablePresent, List.copyOf(statements),
+                    release.sqlSha256(), environment.databaseName(), environment.schemaName(),
+                    environment.schemaCreatePrivilege(), true, true, releaseCurrent, sourceTablePresent, List.copyOf(statements),
                     List.copyOf(dependencies), List.copyOf(blockers), false);
         } catch (java.io.IOException invalidSnapshot) {
             throw new IllegalStateException("发布快照中的 DDL 元数据无法读取", invalidSnapshot);
         }
+    }
+
+    static boolean isSupportedDdlSchema(String schemaName) {
+        return schemaName != null && !schemaName.isBlank()
+                && !schemaName.equals("pg_catalog")
+                && !schemaName.equals("information_schema")
+                && !schemaName.startsWith("pg_");
     }
 
     static String expectedPostgresType(String fieldCode,
@@ -195,7 +221,7 @@ public class ModelReleaseDdlManifestService {
         };
     }
 
-    private String inspectPhysicalTargetField(String tableName, String fieldCode, String expectedType) {
+    private String inspectPhysicalTargetField(String schemaName, String tableName, String fieldCode, String expectedType) {
         PhysicalTargetField actual = jdbc.query("""
                 SELECT format_type(a.atttypid, a.atttypmod) AS physical_type,
                        EXISTS (
@@ -209,12 +235,12 @@ public class ModelReleaseDdlManifestService {
                   FROM pg_class c
                   JOIN pg_namespace n ON n.oid = c.relnamespace
                   JOIN pg_attribute a ON a.attrelid = c.oid
-                 WHERE n.nspname = current_schema()
+                 WHERE n.nspname = ?
                    AND c.relname = ? AND c.relkind IN ('r', 'p')
                    AND a.attname = ? AND a.attnum > 0 AND NOT a.attisdropped
                 """, rs -> rs.next() ? new PhysicalTargetField(
                         rs.getString("physical_type"), rs.getBoolean("single_column_unique")) : null,
-                tableName, fieldCode);
+                schemaName, tableName, fieldCode);
         if (actual == null) return "外键目标物理字段不存在";
         if (!expectedType.equals(actual.type())) return "外键目标物理字段类型与发布快照不一致";
         if (!actual.singleColumnUnique()) return "外键目标物理字段缺少有效的单列唯一索引";
@@ -381,6 +407,8 @@ public class ModelReleaseDdlManifestService {
     }
 
     private record ModelState(String modelCode, String status, int version, int publishedVersion) { }
+    private record DdlEnvironment(String databaseName, String schemaName, String executionRole,
+                                  boolean schemaCreatePrivilege) { }
     private record PhysicalTargetField(String type, boolean singleColumnUnique) { }
     private record RelationField(String type, Integer length, boolean unique, boolean required) { }
     private record Release(int releaseNumber, int sourceModelVersion, String tableName,
@@ -391,6 +419,7 @@ public class ModelReleaseDdlManifestService {
                              boolean providedByThisPlan) { }
 
     public record ReleaseDdlPlan(long modelId, int releaseNumber, String tableName, String sqlSha256,
+                                 String databaseName, String targetSchema, boolean schemaCreatePrivilege,
                                  boolean releaseIntegrityVerified, boolean canonicalSqlVerified,
                                  boolean releaseCurrent, boolean sourceTablePresent, List<String> statements,
                                  List<Dependency> dependencies, List<String> blockers,
