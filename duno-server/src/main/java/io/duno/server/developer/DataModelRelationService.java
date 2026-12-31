@@ -276,9 +276,14 @@ public class DataModelRelationService {
                 """, rs -> {
             if (!rs.next()) throw new IllegalArgumentException("数据模型不存在");
             long creatorId = rs.getLong("created_by");
-            if (rs.wasNull()) throw new io.duno.server.identity.IdentityAccessDeniedException(
-                    "数据模型缺少有效创建者，已拒绝访问");
-            dataScopes.requireUserWithinCurrentScope(creatorId);
+            if (rs.wasNull()) {
+                if (!dataScopes.currentUserScope().all()) {
+                    throw new io.duno.server.identity.IdentityAccessDeniedException(
+                            "数据模型缺少有效创建者，已拒绝访问");
+                }
+            } else {
+                dataScopes.requireUserWithinCurrentScope(creatorId);
+            }
             return rs.getString("model_code");
         }, id);
     }
