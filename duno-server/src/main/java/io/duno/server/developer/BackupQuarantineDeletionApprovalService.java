@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,18 +26,20 @@ import java.util.List;
 public class BackupQuarantineDeletionApprovalService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final BackupQuarantineService quarantine;
     private final Duration minimumQuarantineAge;
     private final Duration approvalCoolingPeriod;
     private final Duration integrityMaxAge;
 
     public BackupQuarantineDeletionApprovalService(JdbcTemplate jdbc,
-            PermissionAuthorizationService authorization, BackupQuarantineService quarantine,
-            @Value("${duno.backup.quarantine-minimum-age:PT30D}") Duration minimumQuarantineAge,
+            PermissionAuthorizationService authorization, UserDataScopeService dataScopes,
+            BackupQuarantineService quarantine, @Value("${duno.backup.quarantine-minimum-age:PT30D}") Duration minimumQuarantineAge,
             @Value("${duno.backup.quarantine-deletion-cooling-period:PT7D}") Duration approvalCoolingPeriod,
             @Value("${duno.backup.quarantine-integrity-max-age:PT24H}") Duration integrityMaxAge) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.quarantine = quarantine;
         this.minimumQuarantineAge = minimumQuarantineAge;
         this.approvalCoolingPeriod = approvalCoolingPeriod;
@@ -97,6 +100,7 @@ public class BackupQuarantineDeletionApprovalService {
         long actor = actorId();
         DeletionRequest current = find(requestId);
         if (!"PENDING".equals(current.status())) throw new IllegalStateException("删除申请不处于待审批状态");
+        requireArtifactWithinCurrentScope(current.artifactId());
         assertCurrentEvaluation(current);
         if (current.requestedBy() == actor) throw new IllegalStateException("物理删除申请人不能审批自己的申请");
         BackupQuarantineService.QuarantineRecord file = quarantine.verifyIntegrity(current.quarantineId());
@@ -122,6 +126,8 @@ public class BackupQuarantineDeletionApprovalService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (requestId < 1) throw new IllegalArgumentException("删除申请 ID 无效");
         long actor = actorId();
+        DeletionRequest current = find(requestId);
+        requireArtifactWithinCurrentScope(current.artifactId());
         int updated = jdbc.update("""
             UPDATE duno_backup_quarantine_deletion_request
                SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = CURRENT_TIMESTAMP
@@ -137,12 +143,28 @@ public class BackupQuarantineDeletionApprovalService {
     public List<DeletionRequest> list(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null) throw new IdentityAccessDeniedException("无法解析当前账户数据范围，已拒绝访问");
         return jdbc.query("""
-            SELECT id, quarantine_id, backup_artifact_id, evaluation_id, requested_by, requested_at,
-                   not_before, status, approved_by, approved_at, cancelled_by, cancelled_at, executed_at, executed_execution_id
-              FROM duno_backup_quarantine_deletion_request
-             ORDER BY id DESC LIMIT ?
-            """, MAPPER, limit);
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = ?
+                UNION
+                SELECT child.id FROM duno_department child
+                  JOIN actor_department_tree parent ON child.parent_id = parent.id
+                 WHERE child.status = 'ACTIVE'
+            )
+            SELECT dr.id, dr.quarantine_id, dr.backup_artifact_id, dr.evaluation_id,
+                   dr.requested_by, dr.requested_at, dr.not_before, dr.status, dr.approved_by,
+                   dr.approved_at, dr.cancelled_by, dr.cancelled_at, dr.executed_at, dr.executed_execution_id
+              FROM duno_backup_quarantine_deletion_request dr
+              JOIN duno_backup_artifact a ON a.id = dr.backup_artifact_id
+              JOIN duno_user owner ON owner.id = a.created_by
+             WHERE (? = TRUE OR owner.id = ?
+                    OR (? = TRUE AND owner.department_id = ?)
+                    OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
+             ORDER BY dr.id DESC LIMIT ?
+            """, MAPPER, scope.departmentId(), scope.all(), scope.actorId(),
+                scope.department(), scope.departmentId(), scope.departmentTree(), limit);
     }
 
     private DeletionRequest find(long id) {
@@ -155,6 +177,18 @@ public class BackupQuarantineDeletionApprovalService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("物理删除申请不存在");
         }
+    }
+
+    private void requireArtifactWithinCurrentScope(long artifactId) {
+        Long creatorId;
+        try {
+            creatorId = jdbc.queryForObject(
+                    "SELECT created_by FROM duno_backup_artifact WHERE id = ?", Long.class, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("备份记录不存在");
+        }
+        if (creatorId == null) throw new IdentityAccessDeniedException("备份记录缺少有效创建者，已拒绝访问");
+        dataScopes.requireUserWithinCurrentScope(creatorId);
     }
 
     private void assertCurrentEvaluation(DeletionRequest request) {
