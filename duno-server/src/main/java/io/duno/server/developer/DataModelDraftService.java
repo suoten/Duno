@@ -1317,6 +1317,9 @@ public class DataModelDraftService {
         try {
             var node = JSON.readTree(snapshot);
             return expectedPlanDigest.equals(node.path("planSha256").asText(null))
+                    && node.path("integrityVerified").asBoolean(false)
+                    && node.path("approvalValid").asBoolean(false)
+                    && node.path("draftCurrent").asBoolean(false)
                     && node.path("reviewReady").asBoolean(false)
                     && !node.path("executionEnabled").asBoolean(true);
         } catch (java.io.IOException invalidSnapshot) {
