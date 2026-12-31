@@ -64,10 +64,10 @@ public class AuditEventExportService {
         Timestamp fromTimestamp = from == null ? null : Timestamp.from(from);
         Timestamp toTimestamp = to == null ? null : Timestamp.from(to);
         List<AuditRow> rows = jdbc.query(EXPORT_SQL, rowMapper(),
-                scope.departmentId(), scope.all(), scope.actorId(), scope.department(), scope.departmentId(),
-                scope.departmentTree(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(),
-                type, type, actor, actor, subject, subject,
-                fromTimestamp, fromTimestamp, toTimestamp, toTimestamp, MAX_EXPORT_ROWS + 1);
+                scope.departmentId(), type, type, actor, actor, subject, subject,
+                fromTimestamp, fromTimestamp, toTimestamp, toTimestamp,
+                scope.all(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(),
+                scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), MAX_EXPORT_ROWS + 1);
         if (rows.size() > MAX_EXPORT_ROWS) {
             throw new IllegalArgumentException("单次最多导出10,000条审计记录，请缩小时间范围或增加筛选条件");
         }
