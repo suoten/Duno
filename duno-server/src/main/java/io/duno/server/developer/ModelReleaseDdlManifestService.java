@@ -211,14 +211,13 @@ public class ModelReleaseDdlManifestService {
     static String installManifestSha256(String databaseName, String schemaName,
                                         String releaseSqlSha256, List<String> statements) {
         if (databaseName == null || databaseName.isBlank()
-                || schemaName == null || schemaName.isBlank()
                 || releaseSqlSha256 == null || !releaseSqlSha256.matches("[0-9a-f]{64}")
                 || statements == null || statements.isEmpty()) {
             throw new IllegalArgumentException("DDL 安装清单摘要输入无效");
         }
         StringBuilder canonical = new StringBuilder("DUNO-INSTALL-MANIFEST-V1");
         appendDigestPart(canonical, databaseName);
-        appendDigestPart(canonical, schemaName);
+        appendNullableDigestPart(canonical, schemaName);
         appendDigestPart(canonical, releaseSqlSha256);
         canonical.append(statements.size()).append(':');
         for (String statement : statements) {
@@ -228,6 +227,14 @@ public class ModelReleaseDdlManifestService {
             appendDigestPart(canonical, statement);
         }
         return sha256(canonical.toString());
+    }
+
+    private static void appendNullableDigestPart(StringBuilder target, String value) {
+        if (value == null) {
+            target.append("-1:");
+        } else {
+            appendDigestPart(target, value);
+        }
     }
 
     private static void appendDigestPart(StringBuilder target, String value) {
