@@ -801,6 +801,9 @@ public class DataModelDraftService {
                        r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.recorded_by, r.target_draft_version, r.from_release, r.table_name AS record_table_name,
                        t.install_release_number, t.install_release_sha256, t.install_table_name,
+                       t.install_manifest_sha256, t.install_database_name, t.install_schema_name,
+                       t.install_manifest_bound_at,
+                       jsonb_array_length(t.install_manifest_snapshot->'statements') AS install_manifest_statement_count,
                        ir.sql_sha256 AS current_release_sha256,
                        ir.table_name AS current_release_table_name,
                        ir.snapshot::text AS install_release_snapshot,
@@ -1075,6 +1078,11 @@ public class DataModelDraftService {
                             taskCreatorIndependent, draftCurrent, executionEnabled, false,
                             (Integer) rs.getObject("install_release_number"),
                             rs.getString("install_release_sha256"), rs.getString("install_table_name"),
+                            rs.getString("install_manifest_sha256"), rs.getString("install_database_name"),
+                            rs.getString("install_schema_name"),
+                            rs.getTimestamp("install_manifest_bound_at") == null ? null
+                                    : rs.getTimestamp("install_manifest_bound_at").toInstant(),
+                            rs.getInt("install_manifest_statement_count"),
                             expiresAt, blockers);
                 }, taskId);
     }
@@ -1796,6 +1804,9 @@ public class DataModelDraftService {
                                            boolean taskCreatorIndependent, boolean draftCurrent, boolean executionEnabled,
                                            boolean executionAvailable, Integer installReleaseNumber,
                                            String installReleaseSha256, String installTableName,
+                                           String installManifestSha256, String installDatabaseName,
+                                           String installSchemaName, Instant installManifestBoundAt,
+                                           int installManifestStatementCount,
                                            Instant approvalExpiresAt, List<String> blockers) { }
     public record MigrationTaskEvent(long id, long taskId, String eventType,
                                      String fromStatus, String toStatus, long actorUserId,
