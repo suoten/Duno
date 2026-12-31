@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,21 +22,26 @@ public class BackupRetentionPolicyService {
     private static final Set<String> KINDS = Set.of("FULL", "INCREMENTAL", "SNAPSHOT");
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public BackupRetentionPolicyService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public BackupRetentionPolicyService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+            UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional(readOnly = true)
     public PolicyVersion current() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         return loadCurrent();
     }
 
     @Transactional(readOnly = true)
     public List<PolicyVersion> history(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         List<Long> versions = jdbc.query("""
             SELECT version FROM duno_backup_retention_policy_version
@@ -52,6 +58,7 @@ public class BackupRetentionPolicyService {
     @Transactional
     public PolicyVersion createVersion(List<PolicyRule> rules, String reason) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        requireAllScope();
         validate(rules, reason);
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(730202)", Object.class);
         long actor = actorId();
@@ -67,6 +74,13 @@ public class BackupRetentionPolicyService {
                 """, version, rule.backupKind(), rule.minimumAgeDays(), rule.retainLatestPerKind());
         }
         return load(version);
+    }
+
+    private void requireAllScope() {
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null || !scope.all()) {
+            throw new IdentityAccessDeniedException("全平台备份保留策略仅允许 ALL 数据范围账户访问");
+        }
     }
 
     private PolicyVersion loadCurrent() {
