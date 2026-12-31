@@ -20,10 +20,10 @@ class ModelReleaseDdlManifestServiceTest {
         assertEquals(1, statements.size());
         assertTrue(statements.get(0).startsWith("ALTER TABLE \""
                 + DataModelDraftService.physicalTableName("customer_profile") + "\""));
-        assertTrue(statements.getFirst().contains("FOREIGN KEY (\"account_id\")"));
-        assertTrue(statements.getFirst().contains("REFERENCES \""
+        assertTrue(statements.get(0).contains("FOREIGN KEY (\"account_id\")"));
+        assertTrue(statements.get(0).contains("REFERENCES \""
                 + DataModelDraftService.physicalTableName("account") + "\" (\"id\")"));
-        assertTrue(statements.getFirst().endsWith("ON DELETE RESTRICT ON UPDATE NO ACTION;"));
+        assertTrue(statements.get(0).endsWith("ON DELETE RESTRICT ON UPDATE NO ACTION;"));
     }
 
     @Test
