@@ -164,6 +164,7 @@ public class ModelReleaseDdlManifestService {
                 || !relation.sourceFieldCode().matches("[a-z][a-z0-9_]{0,62}")
                 || relation.targetFieldCode() == null
                 || !relation.targetFieldCode().matches("[a-z][a-z0-9_]{0,62}")
+                || relation.onDelete() == null || relation.onUpdate() == null
                 || !ACTIONS.contains(relation.onDelete()) || !ACTIONS.contains(relation.onUpdate())) {
             return "发布快照包含无效的外键关系定义";
         }
@@ -193,6 +194,7 @@ public class ModelReleaseDdlManifestService {
         List<String> statements = new ArrayList<>();
         for (var relation : relations) {
             if (relation == null || !targetModelCodes.containsKey(relation.targetModelId())
+                    || relation.onDelete() == null || relation.onUpdate() == null
                     || !ACTIONS.contains(relation.onDelete()) || !ACTIONS.contains(relation.onUpdate())
                     || relation.relationCode() == null
                     || !relation.relationCode().matches("[a-z][a-z0-9_]{0,47}")
