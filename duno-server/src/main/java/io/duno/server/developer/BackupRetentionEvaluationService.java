@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -26,15 +28,17 @@ public class BackupRetentionEvaluationService {
     private final BackupRetentionService retention;
     private final BackupRetentionPolicyService policies;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final ObjectMapper objectMapper;
 
     public BackupRetentionEvaluationService(JdbcTemplate jdbc, BackupRetentionService retention,
             BackupRetentionPolicyService policies, PermissionAuthorizationService authorization,
-            ObjectMapper objectMapper) {
+            UserDataScopeService dataScopes, ObjectMapper objectMapper) {
         this.jdbc = jdbc;
         this.retention = retention;
         this.policies = policies;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.objectMapper = objectMapper;
     }
 
@@ -123,6 +127,10 @@ public class BackupRetentionEvaluationService {
     public List<EvaluationRun> history(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null || !scope.all()) {
+            throw new IdentityAccessDeniedException("保留策略评估是全平台聚合证据，仅允许 ALL 数据范围账户查看");
+        }
         return jdbc.query("""
             SELECT id, status, minimum_age_days, retain_latest_per_kind, candidate_page_limit,
                    total_artifacts, database_eligible_candidate_count, database_eligible_bytes,
