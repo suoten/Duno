@@ -29,14 +29,16 @@ BEGIN
     -- resource/action pair.
     IF EXISTS (
         SELECT 1
-          FROM duno_permission p
-         WHERE p.permission_code IN (
-             'data.' || NEW.model_code || '.read',
-             'data.' || NEW.model_code || '.create',
-             'data.' || NEW.model_code || '.update')
-           AND p.resource_code <> model_resource
+          FROM (VALUES
+              ('data.' || NEW.model_code || '.read', 'read'),
+              ('data.' || NEW.model_code || '.create', 'create'),
+              ('data.' || NEW.model_code || '.update', 'update')
+          ) AS expected(permission_code, action_code)
+          JOIN duno_permission p USING (permission_code)
+         WHERE p.resource_code <> model_resource
+            OR p.action_code <> expected.action_code
     ) THEN
-        RAISE EXCEPTION 'model-scoped permission code is already bound to another resource'
+        RAISE EXCEPTION 'model-scoped permission code is already bound to another resource/action'
             USING ERRCODE = '23505';
     END IF;
 
@@ -59,6 +61,25 @@ SELECT 'data.' || m.model_code || '.' || actions.action_code,
      ('update', '更新业务数据')
  ) AS actions(action_code, permission_name)
 ON CONFLICT (permission_code) DO NOTHING;
+
+DO $model_permission_backfill$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+          FROM duno_data_model m
+          CROSS JOIN (VALUES
+              ('read', 'data.' || m.model_code || '.read'),
+              ('create', 'data.' || m.model_code || '.create'),
+              ('update', 'data.' || m.model_code || '.update')
+          ) AS expected(action_code, permission_code)
+          JOIN duno_permission p USING (permission_code)
+         WHERE p.resource_code <> 'duno_model_' || left(m.model_code, 40) || '_' || left(md5(m.model_code), 12)
+            OR p.action_code <> expected.action_code
+    ) THEN
+        RAISE EXCEPTION 'existing model permission code is bound to an unexpected resource/action';
+    END IF;
+END;
+$model_permission_backfill$;
 
 CREATE TRIGGER trg_duno_register_data_model_permissions
 AFTER INSERT ON duno_data_model
