@@ -1031,8 +1031,8 @@ type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: 
 type ModelMigrationPreflight = { recordId: number; modelId: number; planSha256: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; reviewReady: boolean; executionEnabled: boolean; blockers: string[] }
 type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
 type ModelMigrationTaskEvent = { id: number; taskId: number; eventType: string; fromStatus: string | null; toStatus: string; actorUserId: number; detail: string; occurredAt: string }
-type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; taskCreatorIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; installReleaseNumber: number | null; installReleaseSha256: string | null; installTableName: string | null; approvalExpiresAt: string | null; blockers: string[] }
-type ModelInstallManifestBinding = { taskId: number; modelId: number; releaseNumber: number; installManifestSha256: string; databaseName: string; targetSchema: string; statementCount: number; executionAvailable: boolean; newlyBound: boolean }
+type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; taskCreatorIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; installReleaseNumber: number | null; installReleaseSha256: string | null; installTableName: string | null; installManifestSha256: string | null; installDatabaseName: string | null; installSchemaName: string | null; installManifestBoundAt: string | null; installManifestStatementCount: number; approvalExpiresAt: string | null; blockers: string[] }
+type ModelInstallManifestBinding = { taskId: number; modelId: number; releaseNumber: number; installManifestSha256: string; databaseName: string; targetSchema: string | null; statementCount: number; executionAvailable: boolean; newlyBound: boolean }
 type ModelMigrationPlan = {
   fromRelease: number; draftVersion: number; tableName: string
   changes: { operation: string; fieldCode: string; previousType: string | null; nextType: string | null; risk: string; explanation: string }[]
@@ -1339,6 +1339,24 @@ async function inspectModelMigrationTask(taskId: number) {
     if (!response.ok || !body.success) throw new Error(body.message || '迁移任务检查失败。')
     modelMigrationTaskInspections.value = {
       ...modelMigrationTaskInspections.value, [taskId]: body.data,
+    }
+    if (body.data.installManifestSha256 && body.data.installDatabaseName) {
+      modelMigrationTaskManifestBindings.value = {
+        ...modelMigrationTaskManifestBindings.value,
+        [taskId]: {
+          taskId, modelId: body.data.modelId,
+          releaseNumber: body.data.installReleaseNumber || 0,
+          installManifestSha256: body.data.installManifestSha256,
+          databaseName: body.data.installDatabaseName,
+          targetSchema: body.data.installSchemaName,
+          statementCount: body.data.installManifestStatementCount,
+          executionAvailable: body.data.executionAvailable,
+          newlyBound: false,
+        },
+      }
+    } else {
+      const { [taskId]: _staleBinding, ...remainingBindings } = modelMigrationTaskManifestBindings.value
+      modelMigrationTaskManifestBindings.value = remainingBindings
     }
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '迁移任务检查失败。'
