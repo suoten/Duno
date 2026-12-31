@@ -143,7 +143,7 @@ public class ModelRecordQueryService {
         return new RelationRecord(relationCode, relation.targetModelId(), immutableRows(targetRows).get(0));
     }
 
-    private static void validateRelationFieldCompatibility(
+    static void validateRelationFieldCompatibility(
             DataModelDraftService.FieldDefinition sourceField, ReleaseContract targetContract,
             String targetFieldCode) {
         if ("id".equals(targetFieldCode)) {
