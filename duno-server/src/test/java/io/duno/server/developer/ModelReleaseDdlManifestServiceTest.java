@@ -10,6 +10,18 @@ import static org.junit.jupiter.api.Assertions.*;
 class ModelReleaseDdlManifestServiceTest {
 
     @Test
+    void ddlTargetSchemaMustBeExplicitNonSystemAndNonTemporary() {
+        assertTrue(ModelReleaseDdlManifestService.isSupportedDdlSchema("public"));
+        assertTrue(ModelReleaseDdlManifestService.isSupportedDdlSchema("duno_business"));
+        assertFalse(ModelReleaseDdlManifestService.isSupportedDdlSchema(null));
+        assertFalse(ModelReleaseDdlManifestService.isSupportedDdlSchema(""));
+        assertFalse(ModelReleaseDdlManifestService.isSupportedDdlSchema("pg_catalog"));
+        assertFalse(ModelReleaseDdlManifestService.isSupportedDdlSchema("pg_temp_12"));
+        assertFalse(ModelReleaseDdlManifestService.isSupportedDdlSchema("pg_toast"));
+        assertFalse(ModelReleaseDdlManifestService.isSupportedDdlSchema("information_schema"));
+    }
+
+    @Test
     void mapsReleaseFieldTypesToPostgresCatalogFormatTypeValues() {
         assertEquals("bigint", ModelReleaseDdlManifestService.expectedPostgresType("id", null));
         assertEquals("character varying(64)", ModelReleaseDdlManifestService.expectedPostgresType(
