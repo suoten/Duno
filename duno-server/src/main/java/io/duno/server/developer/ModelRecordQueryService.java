@@ -32,7 +32,7 @@ public class ModelRecordQueryService {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_PAGE = 1_000_000;
-    private static final Set<String> SYSTEM_COLUMNS = Set.of(
+    private static final List<String> SYSTEM_COLUMNS = List.of(
             "id", "created_by", "updated_by", "version", "created_at", "updated_at");
     private static final Set<String> RESERVED_FIELDS = Set.of(
             "id", "created_at", "updated_at", "created_by", "updated_by",
@@ -75,8 +75,7 @@ public class ModelRecordQueryService {
         }
         dataScopes.requireUserWithinCurrentScope(creator.longValue());
 
-        if (!"PUBLISHED".equals(stringValue(model.get("status")))
-                && !"ACTIVE".equals(stringValue(model.get("status")))) {
+        if ("ARCHIVED".equals(stringValue(model.get("status")))) {
             throw new IllegalStateException("模型当前状态不允许查询业务记录");
         }
         Object releaseValue = model.get("published_version");
