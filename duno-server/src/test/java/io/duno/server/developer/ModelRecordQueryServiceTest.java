@@ -81,7 +81,10 @@ class ModelRecordQueryServiceTest {
                 "fields", List.of(Map.of(
                         "fieldCode", "display_name", "fieldName", "Display name",
                         "fieldType", "STRING", "required", false, "uniqueValue", false,
-                        "lengthLimit", 120, "sortOrder", 0))));
+                        "lengthLimit", 120, "sortOrder", 0),
+                Map.of("fieldCode", "tax_identifier", "fieldName", "Tax identifier",
+                        "fieldType", "STRING", "required", false, "uniqueValue", false,
+                        "lengthLimit", 80, "sortOrder", 1, "sensitive", true))));
         when(jdbc.queryForMap(contains("SELECT model_code"), eq(9L))).thenReturn(Map.of(
                 "model_code", modelCode, "status", "DRAFT", "published_version", 1, "created_by", 2L));
         when(jdbc.queryForMap(contains("SELECT table_name"), eq(9L), eq(1))).thenReturn(Map.of(
@@ -99,7 +102,8 @@ class ModelRecordQueryServiceTest {
                 new DataModelDraftService.ActualColumn("version", "bigint", "int8", false, null, 64, 0, false, false),
                 new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
-                new DataModelDraftService.ActualColumn("display_name", "character varying", "varchar", true, 120, null, null, false, false)))
+                new DataModelDraftService.ActualColumn("display_name", "character varying", "varchar", true, 120, null, null, false, false),
+                new DataModelDraftService.ActualColumn("tax_identifier", "character varying", "varchar", true, 80, null, null, false, false)))
                 .when(jdbc).query(contains("SELECT column_name, data_type"), any(RowMapper.class), eq(table));
         when(jdbc.queryForObject(startsWith("SELECT COUNT(*)"), eq(Long.class), any(Object[].class)))
                 .thenReturn(1L);
@@ -114,11 +118,14 @@ class ModelRecordQueryServiceTest {
         assertEquals(1, result.records().size());
         assertEquals(42L, result.records().get(0).get("id"));
         assertEquals(digest, result.releaseSha256());
+        assertEquals(List.of("tax_identifier"), result.redactedFields());
+        assertFalse(result.records().get(0).containsKey("tax_identifier"));
         verify(authorization).requireDataModelPermission(modelCode, PermissionCodes.DataModel.Action.READ);
         verify(dataScopes).requireUserWithinCurrentScope(2L);
         verify(jdbc).queryForObject(contains("record_row.created_by = ?"), eq(Long.class),
                 any(Object[].class));
-        verify(jdbc).queryForList(contains("record_row.created_by = ?"), any(Object[].class));
+        verify(jdbc).queryForList(argThat(sql -> sql.contains("record_row.created_by = ?")
+                && !sql.contains("tax_identifier")), any(Object[].class));
     }
 
     @Test
