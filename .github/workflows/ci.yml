@@ -412,66 +412,66 @@ jobs:
           psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
           DO $model_task_release_contract$
           DECLARE
-            planner_id BIGINT;
-            approval_actor_id BIGINT;
-            task_actor_id BIGINT;
-            model_id BIGINT;
-            record_id BIGINT;
-            task_id BIGINT;
-            table_name TEXT := 'duno_biz_ci_release_contract_12345678';
-            release_digest CHAR(64) := repeat('e', 64);
+            v_planner_id BIGINT;
+            v_approval_actor_id BIGINT;
+            v_task_actor_id BIGINT;
+            v_model_id BIGINT;
+            v_record_id BIGINT;
+            v_task_id BIGINT;
+            v_table_name TEXT := 'duno_biz_ci_release_contract_12345678';
+            v_release_digest CHAR(64) := repeat('e', 64);
           BEGIN
             INSERT INTO duno_user (username, password_hash, display_name, status)
             VALUES ('ci_release_contract_planner', 'unused', 'CI release planner', 'ACTIVE')
-            RETURNING id INTO planner_id;
+            RETURNING id INTO v_planner_id;
             INSERT INTO duno_user (username, password_hash, display_name, status)
             VALUES ('ci_release_contract_approver', 'unused', 'CI release approver', 'ACTIVE')
-            RETURNING id INTO approval_actor_id;
+            RETURNING id INTO v_approval_actor_id;
             INSERT INTO duno_user (username, password_hash, display_name, status)
             VALUES ('ci_release_contract_executor', 'unused', 'CI release executor', 'ACTIVE')
-            RETURNING id INTO task_actor_id;
+            RETURNING id INTO v_task_actor_id;
             INSERT INTO duno_data_model (model_code, model_name)
             VALUES ('ci_release_contract', 'CI release contract')
-            RETURNING id INTO model_id;
-            UPDATE duno_data_model SET published_version = 1, version = 2 WHERE id = model_id;
+            RETURNING id INTO v_model_id;
+            UPDATE duno_data_model SET published_version = 1, version = 2 WHERE id = v_model_id;
 
             INSERT INTO duno_data_model_release
-                (model_id, release_number, source_model_version, table_name,
+                (v_model_id, release_number, source_model_version, v_table_name,
                  sql_sha256, snapshot, released_by)
-            VALUES (model_id, 1, 1, table_name, release_digest,
+            VALUES (v_model_id, 1, 1, v_table_name, v_release_digest,
                     jsonb_build_object('modelCode', 'ci_release_contract',
-                                       'tableName', table_name,
-                                       'sql', 'CREATE TABLE "' || table_name || '" ("id" BIGINT PRIMARY KEY);'),
-                    planner_id);
+                                       'tableName', v_table_name,
+                                       'sql', 'CREATE TABLE "' || v_table_name || '" ("id" BIGINT PRIMARY KEY);'),
+                    v_planner_id);
 
             INSERT INTO duno_data_model_migration_record
-                (model_id, from_release, target_draft_version, table_name,
+                (v_model_id, from_release, target_draft_version, v_table_name,
                  plan_sha256, plan_snapshot, recorded_by)
-            VALUES (model_id, 1, 2, table_name, repeat('f', 64),
-                    '{"fromRelease":1,"draftVersion":2}'::jsonb, planner_id)
-            RETURNING id INTO record_id;
+            VALUES (v_model_id, 1, 2, v_table_name, repeat('f', 64),
+                    '{"fromRelease":1,"draftVersion":2}'::jsonb, v_planner_id)
+            RETURNING id INTO v_record_id;
             INSERT INTO duno_data_model_migration_approval
                 (migration_record_id, plan_sha256, decision, decided_by, expires_at)
-            VALUES (record_id, repeat('f', 64), 'APPROVED', approval_actor_id,
+            VALUES (v_record_id, repeat('f', 64), 'APPROVED', v_approval_actor_id,
                     CURRENT_TIMESTAMP + INTERVAL '1 day');
 
             INSERT INTO duno_data_model_migration_task
-                (migration_record_id, model_id, plan_sha256, idempotency_key,
+                (migration_record_id, v_model_id, plan_sha256, idempotency_key,
                  status, execution_enabled, created_by, install_release_number,
                  install_release_sha256, install_table_name)
-            VALUES (record_id, model_id, repeat('f', 64), 'ci:release-contract-bound',
-                    'PREPARED', FALSE, task_actor_id, 1, release_digest, table_name)
-            RETURNING id INTO task_id;
+            VALUES (v_record_id, v_model_id, repeat('f', 64), 'ci:release-contract-bound',
+                    'PREPARED', FALSE, v_task_actor_id, 1, v_release_digest, v_table_name)
+            RETURNING id INTO v_task_id;
             INSERT INTO duno_data_model_migration_task_event
-                (task_id, event_type, from_status, to_status, actor_user_id, detail)
-            VALUES (task_id, 'TASK_PREPARED', NULL, 'PREPARED',
-                    task_actor_id, 'CI release contract binding');
+                (v_task_id, event_type, from_status, to_status, actor_user_id, detail)
+            VALUES (v_task_id, 'TASK_PREPARED', NULL, 'PREPARED',
+                    v_task_actor_id, 'CI release contract binding');
 
             IF NOT EXISTS (
                 SELECT 1 FROM duno_data_model_migration_task
-                 WHERE id = task_id AND install_release_number = 1
-                   AND install_release_sha256 = release_digest
-                   AND install_table_name = table_name
+                 WHERE id = v_task_id AND install_release_number = 1
+                   AND install_release_sha256 = v_release_digest
+                   AND install_table_name = v_table_name
             ) THEN
               RAISE EXCEPTION 'Migration task did not retain its exact release contract';
             END IF;
@@ -479,17 +479,17 @@ jobs:
             BEGIN
               UPDATE duno_data_model_migration_task
                  SET install_release_sha256 = repeat('a', 64)
-               WHERE id = task_id;
+               WHERE id = v_task_id;
               RAISE EXCEPTION 'Expected release contract binding to be immutable';
             EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
             END;
 
             BEGIN
               INSERT INTO duno_data_model_migration_task
-                  (migration_record_id, model_id, plan_sha256, idempotency_key,
+                  (migration_record_id, v_model_id, plan_sha256, idempotency_key,
                    status, execution_enabled, created_by)
-              VALUES (record_id, model_id, repeat('f', 64), 'ci:release-contract-missing',
-                      'PREPARED', FALSE, task_actor_id);
+              VALUES (v_record_id, v_model_id, repeat('f', 64), 'ci:release-contract-missing',
+                      'PREPARED', FALSE, v_task_actor_id);
               RAISE EXCEPTION 'Expected a released migration task to require a contract binding';
             EXCEPTION WHEN check_violation THEN NULL;
             END;
