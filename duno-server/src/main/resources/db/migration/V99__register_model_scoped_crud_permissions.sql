@@ -67,7 +67,7 @@ BEGIN
     IF EXISTS (
         SELECT 1
           FROM duno_data_model m
-          CROSS JOIN (VALUES
+          CROSS JOIN LATERAL (VALUES
               ('read', 'data.' || m.model_code || '.read'),
               ('create', 'data.' || m.model_code || '.create'),
               ('update', 'data.' || m.model_code || '.update')
