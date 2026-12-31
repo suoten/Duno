@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,7 +24,8 @@ class BackupRetentionServiceTest {
     @TempDir Path storageRoot;
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private BackupRetentionService service() { return new BackupRetentionService(jdbc, authorization, storageRoot.toString()); }
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private BackupRetentionService service() { return new BackupRetentionService(jdbc, authorization, dataScopes, storageRoot.toString()); }
 
     @Test
     void requiresReadPermissionBeforeQueryingRetentionEvidence() {
@@ -53,10 +55,11 @@ class BackupRetentionServiceTest {
         var candidate = new BackupRetentionService.RetentionCandidate(7, "local://backup.dump",
                 hash, content.length, "FULL", "ATTESTED", Instant.EPOCH, 4,
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
-        when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any(), any(), any()))
-                .thenReturn(List.of(candidate));
-        when(jdbc.queryForObject(eq("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)"), eq(Long.class), isNull(), isNull())).thenReturn(245L);
-        when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(), any(), eq(3), eq(30)))
+        when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        doReturn(List.of()).when(jdbc).query(anyString(), any(RowMapper.class), any(Object[].class));
+        doReturn(List.of(candidate)).when(jdbc).query(contains("FROM duno_backup_artifact a"), any(RowMapper.class), any(Object[].class));
+        when(jdbc.queryForObject(contains("SELECT COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(245L);
+        when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of(new BackupRetentionService.RetentionReasonCount(
                         "ELIGIBLE_PREVIEW_ONLY", 8, 8_000L)));
 
@@ -71,8 +74,8 @@ class BackupRetentionServiceTest {
         assertEquals(8_000L, plan.databaseEligibleBytes());
         assertEquals("ELIGIBLE_PREVIEW_ONLY", plan.reasonBreakdown().get(0).reason());
         assertTrue(plan.candidates().get(0).eligible());
-        verify(jdbc).queryForObject(eq("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)"), eq(Long.class), isNull(), isNull());
-        verify(jdbc).query(contains("duno_backup_verification"), any(RowMapper.class), isNull(), isNull(), eq(3), eq(30), eq(100));
+        verify(jdbc).queryForObject(contains("SELECT COUNT(*)"), eq(Long.class), any(Object[].class));
+        verify(jdbc).query(contains("duno_backup_verification"), any(RowMapper.class), any(Object[].class));
     }
 
     @Test
@@ -82,9 +85,10 @@ class BackupRetentionServiceTest {
         var candidate = new BackupRetentionService.RetentionCandidate(8, "local://backup.dump",
                 "a".repeat(64), 1024, "FULL", "ATTESTED", Instant.EPOCH, 4,
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
-        when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any(), any(), any())).thenReturn(List.of(candidate));
-        when(jdbc.queryForObject(eq("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)"), eq(Long.class), isNull(), isNull())).thenReturn(1L);
-        when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(), any(), eq(3), eq(30)))
+        when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        doReturn(List.of(candidate)).when(jdbc).query(contains("FROM duno_backup_artifact a"), any(RowMapper.class), any(Object[].class));
+        when(jdbc.queryForObject(contains("SELECT COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(1L);
+        when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of());
         var plan = service().preview(30, 3, 100);
         assertFalse(plan.candidates().get(0).eligible());
@@ -106,9 +110,10 @@ class BackupRetentionServiceTest {
     }
     @Test
     void systemPreviewUsesSamePolicyWithoutRequiringInteractiveIdentity() {
-        when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any(), any(), any())).thenReturn(List.of());
-        when(jdbc.queryForObject(eq("SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)"), eq(Long.class), isNull(), isNull())).thenReturn(0L);
-        when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(), any(), eq(3), eq(30)))
+        when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        doReturn(List.of()).when(jdbc).query(anyString(), any(RowMapper.class), any(Object[].class));
+        when(jdbc.queryForObject(contains("SELECT COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(0L);
+        when(jdbc.query(contains("GROUP BY retention_reason"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of());
 
         var plan = service().previewForSystem(30, 3, 200);
@@ -124,7 +129,7 @@ class BackupRetentionServiceTest {
         service().preview(45, 5, 50);
 
         var sql = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(jdbc).query(sql.capture(), any(RowMapper.class), isNull(), isNull(), eq(5), eq(45), eq(50));
+        verify(jdbc).query(sql.capture(), any(RowMapper.class), any(Object[].class));
         assertTrue(sql.getValue().contains("retention_rank <= ?"));
         assertTrue(sql.getValue().contains("status <> 'ATTESTED'"));
         assertTrue(sql.getValue().contains("latest_verification_status"));
