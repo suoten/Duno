@@ -1,7 +1,10 @@
 package io.duno.server.developer;
 
 import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.UserDataScopeService;
+import io.duno.server.identity.IdentityAccessDeniedException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -18,6 +21,13 @@ class BackupStorageCapacityServiceTest {
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+
+    @BeforeEach
+    void grantAllScopeForCapacityTests() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, true, false, false));
+    }
 
     @Test
     void reportsFilesystemAndRegisteredArtifactUsageSeparately() {
@@ -26,7 +36,7 @@ class BackupStorageCapacityServiceTest {
                         new BackupStorageCapacityService.ArtifactStatusUsage("ATTESTED", 3, 900L),
                         new BackupStorageCapacityService.ArtifactStatusUsage("REGISTERED", 2, 300L)));
 
-        var result = new BackupStorageCapacityService(jdbc, authorization, root.toString(),
+        var result = new BackupStorageCapacityService(jdbc, authorization, dataScopes, root.toString(),
                 1, 15).inspect();
 
         assertTrue(result.configured());
@@ -46,7 +56,7 @@ class BackupStorageCapacityServiceTest {
         when(jdbc.query(contains("GROUP BY status"), any(RowMapper.class)))
                 .thenReturn(List.of(new BackupStorageCapacityService.ArtifactStatusUsage("REGISTERED", 1, 42L)));
 
-        var result = new BackupStorageCapacityService(jdbc, authorization, "", 0, 15).inspect();
+        var result = new BackupStorageCapacityService(jdbc, authorization, dataScopes, "", 0, 15).inspect();
 
         assertEquals("UNCONFIGURED", result.status());
         assertEquals(1, result.registeredLocalArtifacts());
@@ -68,6 +78,24 @@ class BackupStorageCapacityServiceTest {
                 eq(result.filesystemUsedBytes()), eq(result.filesystemFreePercent()),
                 eq(1L), eq(64L), eq(1L), eq(64L), any(java.sql.Timestamp.class));
         verify(jdbc).update(contains("INTERVAL '90 days'"));
+    }
+
+    @Test
+    void capacityInspectionRequiresAllDataScopeBeforeReadingFilesystemOrDatabase() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        var service = new BackupStorageCapacityService(jdbc, authorization, dataScopes, root.toString(), 0, 15);
+        assertThrows(IdentityAccessDeniedException.class, service::inspect);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void capacityHistoryRequiresAllDataScopeBeforeQuery() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        var service = new BackupStorageCapacityService(jdbc, authorization, dataScopes, root.toString(), 0, 15);
+        assertThrows(IdentityAccessDeniedException.class, () -> service.history(20));
+        verifyNoInteractions(jdbc);
     }
 
     @Test
