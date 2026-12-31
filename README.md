@@ -44,7 +44,7 @@ Duno 的目标不是提供一套只能展示的管理模板，而是让开发者
 - `duno-core`：通用响应与核心基础类型
 - `duno-server`：Spring Boot 应用、API、数据库迁移和领域服务
 - `duno-web`：Vue 3 + TypeScript 管理端
-- `docs`：架构、安全边界、开发和交付文档
+- `docs`：架构、安全边界、开发和交付文档（含 [全项目路线图](docs/PROJECT-ROADMAP.md)、[MFA 安全设计](docs/SECURITY-MFA.md) 和 [登录会话管理](docs/SECURITY-SESSIONS.md)）
 - `.github/workflows`：后端和前端持续集成
 
 后续按领域拆分 `duno-auth`、`duno-identity`、`duno-datascope`、`duno-crypto`、`duno-audit`、`duno-report`、工作流、示范业务和独立核验 CLI。
