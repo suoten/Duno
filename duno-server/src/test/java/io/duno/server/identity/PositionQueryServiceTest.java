@@ -9,7 +9,8 @@ import static org.mockito.Mockito.*;
 class PositionQueryServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final PositionQueryService service = new PositionQueryService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final PositionQueryService service = new PositionQueryService(jdbc, authorization, dataScopes);
 
     @Test
     void requiresPositionReadPermissionBeforeQueryingDirectory() {
