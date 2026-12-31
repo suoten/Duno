@@ -49,6 +49,26 @@ class UserSessionRegistryServiceTest {
     }
 
     @Test
+    void purgesOnlyOneBoundedBatchUsingConcurrentSafeRowLocks() {
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(4);
+
+        assertEquals(4, service.purgeExpired(90, 500));
+
+        verify(jdbc).update(argThat((String sql) -> sql.contains("FOR UPDATE SKIP LOCKED")
+                && sql.contains("expires_at < CURRENT_TIMESTAMP")
+                && sql.contains("revoked_at IS NOT NULL")), eq(90), eq(90), eq(500));
+    }
+
+    @Test
+    void rejectsUnsafeSessionRetentionAndBatchConfiguration() {
+        assertThrows(IllegalArgumentException.class, () -> service.purgeExpired(0, 100));
+        assertThrows(IllegalArgumentException.class, () -> service.purgeExpired(3651, 100));
+        assertThrows(IllegalArgumentException.class, () -> service.purgeExpired(90, 0));
+        assertThrows(IllegalArgumentException.class, () -> service.purgeExpired(90, 5001));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void revocationIsAccountScopedAndCreatesAnAuditEvent() {
         when(jdbc.update(contains("UPDATE duno_user_session"), any(Object[].class))).thenReturn(1);
 
