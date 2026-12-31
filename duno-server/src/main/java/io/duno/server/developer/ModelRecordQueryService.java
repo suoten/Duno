@@ -402,7 +402,7 @@ public class ModelRecordQueryService {
                     .filter(field -> relation.sourceFieldCode().equals(field.fieldCode()))
                     .findFirst().orElseThrow(() -> new IllegalStateException(
                             "关联源字段不在当前发布版本中，已阻止写入"));
-            validateRelationFieldCompatibility(sourceField, target.contract(), relation.targetFieldCode());
+            validateRelationFieldCompatibility(sourceField, target.contract().fields(), relation.targetFieldCode());
             ModelRecordDataScopeSql.SqlPredicate predicate =
                     ModelRecordDataScopeSql.forAlias("target_row", target.scope());
             String sql = "SELECT 1 FROM \"" + target.contract().tableName() + "\" target_row"
