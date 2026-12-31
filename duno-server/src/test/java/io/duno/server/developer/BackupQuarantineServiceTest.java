@@ -97,6 +97,29 @@ class BackupQuarantineServiceTest {
     }
 
     @Test
+    void historyQueryIsRestrictedToArtifactOwnersInCurrentScope() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        doReturn(java.util.List.of()).when(jdbc).query(anyString(),
+                any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+
+        assertTrue(service().list(20).isEmpty());
+
+        var sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+        assertTrue(sql.getValue().contains("JOIN duno_backup_artifact"));
+        assertTrue(sql.getValue().contains("owner.id = ?"));
+        assertTrue(sql.getValue().contains("actor_department_tree"));
+    }
+
+    @Test
+    void historyFailsClosedWhenCurrentScopeCannotBeResolved() {
+        when(dataScopes.currentUserScope()).thenReturn(null);
+        assertThrows(IdentityAccessDeniedException.class, () -> service().list(20));
+        verify(jdbc, never()).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+    }
+
+    @Test
     void historyLimitIsBoundedAfterAuthorization() {
         assertThrows(IllegalArgumentException.class, () -> service().list(201));
         verifyNoInteractions(jdbc);
