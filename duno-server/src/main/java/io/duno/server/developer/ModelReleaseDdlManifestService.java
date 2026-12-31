@@ -264,9 +264,11 @@ public class ModelReleaseDdlManifestService {
             Map<Long, String> targetCodes = new LinkedHashMap<>();
             for (var relation : relations) {
                 if (relation == null || relation.targetModelId() < 1) return false;
-                targetCodes.computeIfAbsent(relation.targetModelId(), targetId ->
-                        jdbc.queryForObject("SELECT model_code FROM duno_data_model WHERE id = ?",
-                                String.class, targetId));
+                targetCodes.computeIfAbsent(relation.targetModelId(), targetId -> {
+                    requireModelWithinCurrentScope(targetId);
+                    return jdbc.queryForObject("SELECT model_code FROM duno_data_model WHERE id = ?",
+                            String.class, targetId);
+                });
             }
             var summary = new DataModelDraftService.ModelSummary(modelId, modelCode,
                     root.path("modelName").asText(""), root.path("description").asText(""),
