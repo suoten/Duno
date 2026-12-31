@@ -1379,6 +1379,7 @@ public class DataModelDraftService {
             return expectedPlanDigest.equals(node.path("planSha256").asText(null))
                     && node.path("recordId").asLong(-1) == expectedRecordId
                     && node.path("modelId").asLong(-1) == expectedModelId
+                    && node.path("integrityVerified").asBoolean(false)
                     && !node.path("executionEnabled").asBoolean(true);
         } catch (java.io.IOException invalidSnapshot) {
             return false;
