@@ -1028,7 +1028,7 @@ type DataModelDetail = { model: DataModelSummary; fields: DataModelField[] }
 type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
 type ModelMigrationRecord = { id: number; modelId: number; fromRelease: number; targetDraftVersion: number; tableName: string; planSha256: string; integrityVerified: boolean; created: boolean; snapshot: string }
 type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: number; planSha256: string; decision: 'APPROVED' | 'REJECTED'; decidedBy: number; decidedAt: string; expiresAt: string | null; decisionNote: string; valid: boolean }
-type ModelMigrationPreflight = { recordId: number; modelId: number; planSha256: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; reviewReady: boolean; executionEnabled: boolean; blockers: string[] }
+type ModelMigrationPreflight = { id: number; migrationRecordId: number; modelId: number; planSha256: string; preflightSha256: string; reviewReady: boolean; recordedAt: string; expiresAt: string; snapshot: string }
 type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
 type ModelMigrationTaskEvent = { id: number; taskId: number; eventType: string; fromStatus: string | null; toStatus: string; actorUserId: number; detail: string; occurredAt: string }
 type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; taskCreatorIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; installReleaseNumber: number | null; installReleaseSha256: string | null; installTableName: string | null; installManifestSha256: string | null; installManifestBound: boolean; installManifestIntegrityVerified: boolean; installDatabaseName: string | null; installSchemaName: string | null; installManifestBoundAt: string | null; installManifestStatementCount: number; approvalExpiresAt: string | null; blockers: string[] }
@@ -1437,12 +1437,16 @@ async function preflightModelMigration(recordId: number) {
   modelMigrationPreflightBusy.value = recordId
   dataModelError.value = ''
   try {
+    const headers = await csrfHeaders()
     const response = await fetch('/api/v1/developer/models/migration-records/' + recordId + '/preflight', {
-      credentials: 'same-origin', headers: { Accept: 'application/json' },
+      method: 'POST', credentials: 'same-origin', headers,
     })
     const body = await response.json() as ApiEnvelope<ModelMigrationPreflight>
     if (!response.ok || !body.success) throw new Error(body.message || '迁移预检失败。')
     modelMigrationPreflights.value = { ...modelMigrationPreflights.value, [recordId]: body.data }
+    dataModelMessage.value = body.data.reviewReady
+      ? '预检证据已保存，有效期至 ' + new Date(body.data.expiresAt).toLocaleString() + '。'
+      : '预检证据已保存，但当前存在阻断项，不能准备迁移任务。'
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '迁移预检失败。'
   } finally {
