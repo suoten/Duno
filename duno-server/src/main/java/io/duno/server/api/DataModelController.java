@@ -4,6 +4,7 @@ import io.duno.core.api.ApiResponse;
 import io.duno.server.developer.DataModelDraftService;
 import io.duno.server.developer.DataModelDraftService.FieldDefinition;
 import io.duno.server.developer.DataModelRelationService;
+import io.duno.server.developer.ModelReleaseDdlManifestService;
 import io.duno.server.developer.DataModelRelationService.RelationDefinition;
 import io.duno.server.developer.DataModelRelationService.RelationSqlPreview;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,10 +26,13 @@ import java.util.List;
 public class DataModelController {
     private final DataModelDraftService models;
     private final DataModelRelationService relations;
+    private final ModelReleaseDdlManifestService releaseDdlManifests;
 
-    public DataModelController(DataModelDraftService models, DataModelRelationService relations) {
+    public DataModelController(DataModelDraftService models, DataModelRelationService relations,
+                               ModelReleaseDdlManifestService releaseDdlManifests) {
         this.models = models;
         this.relations = relations;
+        this.releaseDdlManifests = releaseDdlManifests;
     }
 
     @GetMapping
@@ -93,6 +97,12 @@ public class DataModelController {
             @PathVariable long modelId, @Valid @RequestBody PublishRequest body,
             HttpServletRequest request) {
         return ApiResponse.ok(models.publish(modelId, body.expectedVersion()), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/releases/{releaseNumber}/ddl-plan")
+    public ApiResponse<ModelReleaseDdlManifestService.ReleaseDdlPlan> releaseDdlPlan(
+            @PathVariable long modelId, @PathVariable int releaseNumber, HttpServletRequest request) {
+        return ApiResponse.ok(releaseDdlManifests.preview(modelId, releaseNumber), traceId(request));
     }
 
     @GetMapping("/{modelId}/migration-records")
