@@ -1406,6 +1406,7 @@ public class DataModelDraftService {
             throw new IllegalArgumentException("数据模型不存在");
         }
         if (creatorId == null) {
+            if (dataScopes.currentUserScope().all()) return;
             throw new IdentityAccessDeniedException("数据模型缺少有效创建者，已拒绝访问");
         }
         dataScopes.requireUserWithinCurrentScope(creatorId);
