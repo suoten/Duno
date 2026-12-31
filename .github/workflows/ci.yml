@@ -1018,6 +1018,82 @@ jobs:
             END;
           END $model_task_release_contract$;
           SQL
+      - name: Verify blocked migration execution attempt audit
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $blocked_execution_attempt$
+          DECLARE
+            v_task_id BIGINT;
+            v_actor_id BIGINT;
+            v_attempt_id BIGINT;
+          BEGIN
+            SELECT t.id, t.created_by
+              INTO v_task_id, v_actor_id
+              FROM duno_data_model_migration_task t
+              JOIN duno_data_model m ON m.id = t.model_id
+             WHERE m.model_code = 'ci_release_contract'
+               AND t.idempotency_key = 'ci:release-contract-bound';
+            IF v_task_id IS NULL THEN
+              RAISE EXCEPTION 'Expected immutable release-contract task fixture';
+            END IF;
+
+            INSERT INTO duno_data_model_migration_execution_attempt
+                (task_id, idempotency_key, requested_operation, outcome, reason, actor_user_id)
+            VALUES (v_task_id, 'ci:blocked-attempt-0001', 'EXECUTE',
+                    'BLOCKED_EXECUTION_DISABLED',
+                    'DDL execution is disabled for this product release', v_actor_id)
+            RETURNING id INTO v_attempt_id;
+
+            INSERT INTO duno_data_model_migration_execution_attempt
+                (task_id, idempotency_key, requested_operation, outcome, reason, actor_user_id)
+            VALUES (v_task_id, 'ci:blocked-attempt-0001', 'EXECUTE',
+                    'BLOCKED_EXECUTION_DISABLED',
+                    'DDL execution is disabled for this product release', v_actor_id)
+            ON CONFLICT (task_id, idempotency_key) DO NOTHING;
+
+            IF (SELECT COUNT(*) FROM duno_data_model_migration_execution_attempt
+                 WHERE task_id = v_task_id AND idempotency_key = 'ci:blocked-attempt-0001') <> 1 THEN
+              RAISE EXCEPTION 'Execution attempt idempotency did not collapse duplicate requests';
+            END IF;
+            IF NOT EXISTS (
+                SELECT 1 FROM duno_data_model_migration_execution_attempt
+                 WHERE id = v_attempt_id AND outcome = 'BLOCKED_EXECUTION_DISABLED'
+                   AND requested_operation = 'EXECUTE'
+            ) THEN
+              RAISE EXCEPTION 'Execution attempt was not retained as blocked';
+            END IF;
+
+            BEGIN
+              INSERT INTO duno_data_model_migration_execution_attempt
+                  (task_id, idempotency_key, requested_operation, outcome, reason, actor_user_id)
+              VALUES (v_task_id, 'ci:attempt-executed-0001', 'EXECUTE',
+                      'EXECUTED', 'must never be accepted', v_actor_id);
+              RAISE EXCEPTION 'Expected executed outcome to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+
+            BEGIN
+              UPDATE duno_data_model_migration_execution_attempt
+                 SET outcome = 'EXECUTED' WHERE id = v_attempt_id;
+              RAISE EXCEPTION 'Expected execution attempt update to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+            BEGIN
+              DELETE FROM duno_data_model_migration_execution_attempt WHERE id = v_attempt_id;
+              RAISE EXCEPTION 'Expected execution attempt delete to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+            BEGIN
+              TRUNCATE TABLE duno_data_model_migration_execution_attempt;
+              RAISE EXCEPTION 'Expected execution attempt truncate to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+          END $blocked_execution_attempt$;
+          SQL
+
       - name: Verify PostgreSQL DDL schema privilege detection
         env:
           PGPASSWORD: duno_ci_only
