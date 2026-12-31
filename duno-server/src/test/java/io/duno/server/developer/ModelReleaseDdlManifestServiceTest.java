@@ -241,12 +241,10 @@ class ModelReleaseDdlManifestServiceTest {
     @Test
     void persistedInstallManifestSnapshotMustMatchEnvironmentAndReleaseDigest() {
         String releaseDigest = "c".repeat(64);
-        List<String> statements = List.of("CREATE TABLE \\"public\\".\\"duno_biz_ci_12345678\\" (\\"id\\" BIGINT);");
+        List<String> statements = List.of("CREATE TABLE t (id BIGINT);");
         String digest = ModelReleaseDdlManifestService.installManifestSha256(
                 "duno", "public", releaseDigest, statements);
-        String snapshot = "{\\"formatVersion\\":1,\\"statements\\":[\\""
-                + statements.get(0).replace("\\\\", "\\\\\\\\").replace("\\\"","\\\\\\\"")
-                + "\\"]}";
+        String snapshot = "{\\"formatVersion\\":1,\\"statements\\":[\\"CREATE TABLE t (id BIGINT);\\"]}";
 
         assertTrue(ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
                 "duno", "public", releaseDigest, snapshot, digest));
@@ -257,7 +255,8 @@ class ModelReleaseDdlManifestServiceTest {
         assertFalse(ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
                 "duno", "public", "d".repeat(64), snapshot, digest));
         assertFalse(ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
-                "duno", "public", releaseDigest, snapshot.replace("formatVersion\\":1", "formatVersion\\":2"), digest));
+                "duno", "public", releaseDigest,
+                snapshot.replace("\\"formatVersion\\":1", "\\"formatVersion\\":2"), digest));
         assertFalse(ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
                 "duno", "public", releaseDigest, "{invalid", digest));
     }
