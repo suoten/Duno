@@ -42,7 +42,7 @@ class UserSessionRegistryServiceTest {
 
     @Test
     void returnsFalseWhenConcurrentRevocationWinsTheRegistrationRace() {
-        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq("alice"))).thenReturn(7);
+        when(jdbc.queryForObject(anyString(), eq(Long.class), eq("alice"))).thenReturn(7L);
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
 
         assertFalse(service.touch("alice", "raw-session-id", 900, "192.0.2.10", "Duno Browser"));
