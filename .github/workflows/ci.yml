@@ -487,6 +487,54 @@ jobs:
               RAISE EXCEPTION 'Migration task did not retain its exact release contract';
             END IF;
 
+            UPDATE duno_data_model_migration_task
+               SET install_manifest_sha256 = repeat('a', 64),
+                   install_database_name = current_database(),
+                   install_schema_name = 'public',
+                   install_manifest_snapshot = jsonb_build_object(
+                       'formatVersion', 1,
+                       'statements', jsonb_build_array(
+                           'CREATE TABLE "public"."duno_biz_ci_release_contract_12345678" ("id" BIGINT PRIMARY KEY);'
+                       )
+                   ),
+                   install_manifest_bound_at = CURRENT_TIMESTAMP
+             WHERE id = v_task_id;
+            IF NOT EXISTS (
+                SELECT 1 FROM duno_data_model_migration_task
+                 WHERE id = v_task_id
+                   AND install_manifest_sha256 = repeat('a', 64)
+                   AND install_database_name = current_database()
+                   AND install_schema_name = 'public'
+                   AND jsonb_array_length(install_manifest_snapshot->'statements') = 1
+                   AND install_manifest_bound_at IS NOT NULL
+            ) THEN
+              RAISE EXCEPTION 'Migration task did not retain its immutable install manifest';
+            END IF;
+
+            BEGIN
+              UPDATE duno_data_model_migration_task
+                 SET install_manifest_sha256 = repeat('b', 64)
+               WHERE id = v_task_id;
+              RAISE EXCEPTION 'Expected install manifest digest mutation to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+
+            BEGIN
+              UPDATE duno_data_model_migration_task
+                 SET install_schema_name = 'another_schema'
+               WHERE id = v_task_id;
+              RAISE EXCEPTION 'Expected install manifest schema mutation to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+
+            BEGIN
+              UPDATE duno_data_model_migration_task
+                 SET install_manifest_snapshot = NULL
+               WHERE id = v_task_id;
+              RAISE EXCEPTION 'Expected install manifest snapshot removal to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+
             BEGIN
               UPDATE duno_data_model_migration_task
                  SET install_release_sha256 = repeat('a', 64)
