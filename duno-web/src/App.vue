@@ -1355,7 +1355,8 @@ async function inspectModelMigrationTask(taskId: number) {
         },
       }
     } else {
-      const { [taskId]: _staleBinding, ...remainingBindings } = modelMigrationTaskManifestBindings.value
+      const remainingBindings = { ...modelMigrationTaskManifestBindings.value }
+      delete remainingBindings[taskId]
       modelMigrationTaskManifestBindings.value = remainingBindings
     }
   } catch (cause) {
