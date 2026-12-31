@@ -19,12 +19,13 @@ class PostgresBackupExecutionServiceTest {
  @Test void executionHistoryUsesActorDepartmentDataScope() {
   when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(7L, 20L, false, false, true));
   PostgresBackupExecutionService service = serviceForReconciliation();
-  doReturn(java.util.List.of()).when(jdbc).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class),
-    anyLong(), anyBoolean(), anyLong(), anyBoolean(), any(), anyBoolean(), anyInt());
+  doReturn(java.util.List.of()).when(jdbc).query(anyString(),
+    any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
   service.listExecutions(20);
   org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
-  verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class),
-    eq(20L), eq(false), eq(7L), eq(false), eq(20L), eq(true), eq(20));
+  org.mockito.ArgumentCaptor<Object[]> args = org.mockito.ArgumentCaptor.forClass(Object[].class);
+  verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), args.capture());
+  assertArrayEquals(new Object[]{20L, false, 7L, false, 20L, true, 20}, args.getValue());
   assertTrue(sql.getValue().contains("e.started_by = ?"));
   assertTrue(sql.getValue().contains("actor_user.department_id IN (SELECT id FROM actor_department_tree)"));
  }
