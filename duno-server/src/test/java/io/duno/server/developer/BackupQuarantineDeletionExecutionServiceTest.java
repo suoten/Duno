@@ -48,6 +48,22 @@ class BackupQuarantineDeletionExecutionServiceTest {
     }
 
     @Test
+    void executionHistoryFiltersByArtifactOwnerScope() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        doReturn(java.util.List.of()).when(jdbc).query(contains("actor_department_tree"),
+                any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+
+        assertTrue(service().list(20).isEmpty());
+
+        var sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+        assertTrue(sql.getValue().contains("JOIN duno_backup_artifact"));
+        assertTrue(sql.getValue().contains("JOIN duno_user owner"));
+        assertTrue(sql.getValue().contains("owner.department_id IN (SELECT id FROM actor_department_tree)"));
+    }
+
+    @Test
     void listingLimitIsBounded() {
         assertThrows(IllegalArgumentException.class, () -> service().list(201));
         verifyNoInteractions(jdbc);
@@ -226,6 +242,14 @@ class BackupQuarantineDeletionExecutionServiceTest {
     }
 
     @Test
+    void reconciliationHistoryRequiresAllScopeEvenWithReadPermission() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, true, false));
+        assertThrows(IdentityAccessDeniedException.class, () -> service().listReconciliationRuns(20));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void reconciliationHistoryRejectsInvalidOutcomesAndNegativeDurations() {
         assertThrows(IllegalArgumentException.class,
                 () -> service().recordReconciliationRun(null, -1, "FAILED", "RECONCILIATION_FAILED"));
@@ -243,6 +267,14 @@ class BackupQuarantineDeletionExecutionServiceTest {
 
         assertThrows(IdentityAccessDeniedException.class, () -> service().reconciliationStatus());
 
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void reconciliationStatusRequiresAllScopeEvenWithReadPermission() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        assertThrows(IdentityAccessDeniedException.class, () -> service().reconciliationStatus());
         verifyNoInteractions(jdbc);
     }
 
