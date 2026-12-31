@@ -232,6 +232,23 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void migrationTaskInspectionRejectsOutOfScopeModelOwner() {
+        when(jdbc.queryForObject(
+                "SELECT model_id FROM duno_data_model_migration_task WHERE id = ?", Long.class, 7L))
+                .thenReturn(1L);
+        when(jdbc.queryForObject(
+                "SELECT created_by FROM duno_data_model WHERE id = ?", Long.class, 1L))
+                .thenReturn(99L);
+        doThrow(new IdentityAccessDeniedException("out of scope"))
+                .when(dataScopes).requireUserWithinCurrentScope(99L);
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.inspectMigrationTask(7L));
+        verify(dataScopes).requireUserWithinCurrentScope(99L);
+        verify(jdbc, never()).query(contains("FROM duno_data_model_migration_task t"),
+                any(org.springframework.jdbc.core.ResultSetExtractor.class), any(Object[].class));
+    }
+
+    @Test
     void modelListUsesServerResolvedCreatorDepartmentScope() {
         when(dataScopes.currentUserScope()).thenReturn(
                 new UserDataScopeService.UserScope(7L, 20L, false, false, true));
