@@ -304,6 +304,8 @@ jobs:
             expired_record_id BIGINT;
             stale_record_id BIGINT;
             missing_event_record_id BIGINT;
+            no_preflight_record_id BIGINT;
+            v_preflight_snapshot JSONB;
             v_task_id BIGINT;
           BEGIN
             INSERT INTO duno_user (username, password_hash, display_name, status)
@@ -361,6 +363,51 @@ jobs:
                 (migration_record_id, plan_sha256, decision, decided_by, expires_at)
             VALUES (missing_event_record_id, repeat('d', 64), 'APPROVED', approval_actor_id,
                     CURRENT_TIMESTAMP + INTERVAL '1 day');
+
+            v_preflight_snapshot := jsonb_build_object(
+                'planSha256', repeat('a', 64), 'integrityVerified', TRUE,
+                'approvalValid', TRUE, 'draftCurrent', TRUE, 'reviewReady', TRUE,
+                'executionEnabled', FALSE);
+            INSERT INTO duno_data_model_migration_preflight
+                (migration_record_id, model_id, plan_sha256, preflight_sha256,
+                 preflight_snapshot, review_ready, recorded_by, recorded_at, expires_at)
+            VALUES (record_id, model_id, repeat('a', 64),
+                    encode(digest(convert_to(v_preflight_snapshot::text, 'UTF8'), 'sha256'), 'hex'),
+                    v_preflight_snapshot, TRUE, task_actor_id,
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '10 minutes');
+
+            v_preflight_snapshot := jsonb_build_object(
+                'planSha256', repeat('d', 64), 'integrityVerified', TRUE,
+                'approvalValid', TRUE, 'draftCurrent', TRUE, 'reviewReady', TRUE,
+                'executionEnabled', FALSE);
+            INSERT INTO duno_data_model_migration_preflight
+                (migration_record_id, model_id, plan_sha256, preflight_sha256,
+                 preflight_snapshot, review_ready, recorded_by, recorded_at, expires_at)
+            VALUES (missing_event_record_id, model_id, repeat('d', 64),
+                    encode(digest(convert_to(v_preflight_snapshot::text, 'UTF8'), 'sha256'), 'hex'),
+                    v_preflight_snapshot, TRUE, task_actor_id,
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '10 minutes');
+
+            INSERT INTO duno_data_model_migration_record
+                (model_id, from_release, target_draft_version, table_name,
+                 plan_sha256, plan_snapshot, recorded_by)
+            VALUES (model_id, 0, 1, 'duno_biz_ci_model_task_no_preflight_12345678',
+                    repeat('e', 64), '{}'::jsonb, planner_id)
+            RETURNING id INTO no_preflight_record_id;
+            INSERT INTO duno_data_model_migration_approval
+                (migration_record_id, plan_sha256, decision, decided_by, expires_at)
+            VALUES (no_preflight_record_id, repeat('e', 64), 'APPROVED', approval_actor_id,
+                    CURRENT_TIMESTAMP + INTERVAL '1 day');
+
+            BEGIN
+              INSERT INTO duno_data_model_migration_task
+                  (migration_record_id, model_id, plan_sha256, idempotency_key,
+                   status, execution_enabled, created_by)
+              VALUES (no_preflight_record_id, model_id, repeat('e', 64),
+                      'ci:model-task-no-preflight', 'PREPARED', FALSE, task_actor_id);
+              RAISE EXCEPTION 'Expected task without persisted preflight to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
 
             BEGIN
               INSERT INTO duno_data_model_migration_task
@@ -510,6 +557,7 @@ jobs:
             v_task_id BIGINT;
             v_second_record_id BIGINT;
             v_second_task_id BIGINT;
+            v_preflight_snapshot JSONB;
             v_table_name TEXT := 'duno_biz_ci_release_contract_12345678';
             v_release_digest CHAR(64) := repeat('e', 64);
           BEGIN
@@ -546,6 +594,18 @@ jobs:
                 (migration_record_id, plan_sha256, decision, decided_by, expires_at)
             VALUES (v_record_id, repeat('f', 64), 'APPROVED', v_approval_actor_id,
                     CURRENT_TIMESTAMP + INTERVAL '1 day');
+
+            v_preflight_snapshot := jsonb_build_object(
+                'planSha256', repeat('f', 64), 'integrityVerified', TRUE,
+                'approvalValid', TRUE, 'draftCurrent', TRUE, 'reviewReady', TRUE,
+                'executionEnabled', FALSE);
+            INSERT INTO duno_data_model_migration_preflight
+                (migration_record_id, model_id, plan_sha256, preflight_sha256,
+                 preflight_snapshot, review_ready, recorded_by, recorded_at, expires_at)
+            VALUES (v_record_id, v_model_id, repeat('f', 64),
+                    encode(digest(convert_to(v_preflight_snapshot::text, 'UTF8'), 'sha256'), 'hex'),
+                    v_preflight_snapshot, TRUE, v_task_actor_id,
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '10 minutes');
 
             INSERT INTO duno_data_model_migration_task
                 (migration_record_id, model_id, plan_sha256, idempotency_key,
@@ -666,6 +726,17 @@ jobs:
                 (migration_record_id, plan_sha256, decision, decided_by, expires_at)
             VALUES (v_second_record_id, repeat('d', 64), 'APPROVED', v_approval_actor_id,
                     CURRENT_TIMESTAMP + INTERVAL '1 day');
+            v_preflight_snapshot := jsonb_build_object(
+                'planSha256', repeat('d', 64), 'integrityVerified', TRUE,
+                'approvalValid', TRUE, 'draftCurrent', TRUE, 'reviewReady', TRUE,
+                'executionEnabled', FALSE);
+            INSERT INTO duno_data_model_migration_preflight
+                (migration_record_id, model_id, plan_sha256, preflight_sha256,
+                 preflight_snapshot, review_ready, recorded_by, recorded_at, expires_at)
+            VALUES (v_second_record_id, v_model_id, repeat('d', 64),
+                    encode(digest(convert_to(v_preflight_snapshot::text, 'UTF8'), 'sha256'), 'hex'),
+                    v_preflight_snapshot, TRUE, v_task_actor_id,
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '10 minutes');
             INSERT INTO duno_data_model_migration_task
                 (migration_record_id, model_id, plan_sha256, idempotency_key,
                  status, execution_enabled, created_by, install_release_number,
