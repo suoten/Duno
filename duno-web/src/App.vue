@@ -1049,6 +1049,11 @@ type ModelCrudContract = {
   relations: { relationCode: string; targetModelId: number; sourceFieldCode: string; targetFieldCode: string; onDelete: string; onUpdate: string }[]
   notes: string[]
 }
+type ModelCrudSourcePreview = {
+  modelId: number; modelCode: string; releaseNumber: number; releaseSha256: string
+  files: { fileName: string; language: string; sha256: string; content: string }[]
+  notes: string[]
+}
 type ModelReleaseDdlPlan = {
   modelId: number; releaseNumber: number; tableName: string; sqlSha256: string; installManifestSha256: string
   databaseName: string; targetSchema: string | null; schemaCreatePrivilege: boolean
@@ -1102,6 +1107,8 @@ const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
 const modelReleaseDdlPlanLoading = ref<number | null>(null)
 const modelCrudContract = ref<ModelCrudContract | null>(null)
 const modelCrudContractLoading = ref<number | null>(null)
+const modelCrudSourcePreview = ref<ModelCrudSourcePreview | null>(null)
+const modelCrudSourcePreviewLoading = ref<number | null>(null)
 const fieldTypeOptions = [
   { value: 'STRING', label: '短文本' }, { value: 'TEXT', label: '长文本' },
   { value: 'INTEGER', label: '整数' }, { value: 'DECIMAL', label: '小数' },
@@ -1136,6 +1143,8 @@ function resetModelDraft() {
   modelReleaseDdlPlanLoading.value = null
   modelCrudContract.value = null
   modelCrudContractLoading.value = null
+  modelCrudSourcePreview.value = null
+  modelCrudSourcePreviewLoading.value = null
   modelDraftId.value = null
   modelDraftCode.value = ''
   modelDraftName.value = ''
@@ -1233,6 +1242,25 @@ async function loadModelCrudContract(releaseNumber: number) {
     dataModelError.value = cause instanceof Error ? cause.message : 'CRUD API 契约暂时不可用。'
   } finally {
     modelCrudContractLoading.value = null
+  }
+}
+async function loadModelCrudSourcePreview(releaseNumber: number) {
+  if (modelDraftId.value === null || modelCrudSourcePreviewLoading.value !== null) return
+  const modelId = modelDraftId.value
+  modelCrudSourcePreviewLoading.value = releaseNumber
+  modelCrudSourcePreview.value = null
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/releases/' + releaseNumber + '/source-preview', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelCrudSourcePreview>
+    if (!response.ok || !body.success) throw new Error(body.message || 'CRUD 源码预览生成失败。')
+    if (modelDraftId.value === modelId) modelCrudSourcePreview.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : 'CRUD 源码预览暂时不可用。'
+  } finally {
+    modelCrudSourcePreviewLoading.value = null
   }
 }
 async function loadModelReleaseDdlPlan(releaseNumber: number) {
@@ -2719,6 +2747,11 @@ watch(securityTab, (tab) => {
                     {{ modelCrudContractLoading === release.releaseNumber ? '生成中…' : 'CRUD API 契约' }}
                   </button>
                   <button class="text-button" type="button"
+                    :disabled="modelCrudSourcePreviewLoading !== null || !release.integrityVerified"
+                    @click="loadModelCrudSourcePreview(release.releaseNumber)">
+                    {{ modelCrudSourcePreviewLoading === release.releaseNumber ? '生成中…' : '源码生成预览' }}
+                  </button>
+                  <button class="text-button" type="button"
                     :disabled="modelReleaseDdlPlanLoading !== null || !release.integrityVerified"
                     @click="loadModelReleaseDdlPlan(release.releaseNumber)">
                     {{ modelReleaseDdlPlanLoading === release.releaseNumber ? '检查中…' : 'DDL 安装预检' }}
@@ -2768,6 +2801,30 @@ watch(securityTab, (tab) => {
               <p v-else class="security-note">此发布版本没有关联关系。</p>
               <div class="model-migration-warning">
                 <p v-for="note in modelCrudContract.notes" :key="note">{{ note }}</p>
+              </div>
+            </section>
+          </div>
+          <div v-if="modelCrudSourcePreview" class="model-preview-backdrop" role="presentation" @click.self="modelCrudSourcePreview = null">
+            <section class="model-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="model-crud-source-title">
+              <div class="model-preview-heading">
+                <div><span class="detail-kicker">DETERMINISTIC SOURCE SCAFFOLD</span>
+                  <h2 id="model-crud-source-title">CRUD 源码生成预览</h2>
+                  <p>{{ modelCrudSourcePreview.modelCode }} · 发布版本 v{{ modelCrudSourcePreview.releaseNumber }}</p>
+                </div>
+                <button class="text-button" type="button" aria-label="关闭 CRUD 源码预览" @click="modelCrudSourcePreview = null">关闭</button>
+              </div>
+              <p class="security-note">以下文件由不可变发布快照确定性生成，可审阅后自行集成。不会写入仓库、覆盖现有文件或注册运行时 API。</p>
+              <div class="model-migration-change">
+                <strong>源版本指纹</strong>
+                <small>{{ modelCrudSourcePreview.releaseSha256 }}</small>
+              </div>
+              <div v-for="source in modelCrudSourcePreview.files" :key="source.fileName" class="model-migration-change">
+                <strong>{{ source.fileName }} · {{ source.language }}</strong>
+                <small>SHA-256：{{ source.sha256 }}</small>
+                <pre class="generated-source-code"><code>{{ source.content }}</code></pre>
+              </div>
+              <div class="model-migration-warning">
+                <p v-for="note in modelCrudSourcePreview.notes" :key="note">{{ note }}</p>
               </div>
             </section>
           </div>
