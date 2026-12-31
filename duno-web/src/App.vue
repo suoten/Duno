@@ -1041,6 +1041,14 @@ type ModelMigrationPlan = {
   safeSqlSuggestions: string[]; manualReviewRequired: boolean; notes: string[]
 }
 type ModelRelease = { releaseNumber: number; sourceModelVersion: number; tableName: string; sqlSha256: string; snapshot: string; releasedAt: string; integrityVerified: boolean }
+type ModelCrudContract = {
+  modelId: number; modelCode: string; modelName: string; releaseNumber: number
+  tableName: string; releaseSha256: string; basePath: string
+  operations: { operation: string; method: string; path: string; behavior: string; requiredPermission: string }[]
+  fields: { fieldCode: string; fieldName: string; sourceType: string; jsonType: string; requiredOnCreate: boolean; maxLength: number | null; unique: boolean; format: string | null }[]
+  relations: { relationCode: string; targetModelId: number; sourceFieldCode: string; targetFieldCode: string; onDelete: string; onUpdate: string }[]
+  notes: string[]
+}
 type ModelReleaseDdlPlan = {
   modelId: number; releaseNumber: number; tableName: string; sqlSha256: string; installManifestSha256: string
   databaseName: string; targetSchema: string | null; schemaCreatePrivilege: boolean
@@ -1092,6 +1100,8 @@ const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
 const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
 const modelReleaseDdlPlanLoading = ref<number | null>(null)
+const modelCrudContract = ref<ModelCrudContract | null>(null)
+const modelCrudContractLoading = ref<number | null>(null)
 const fieldTypeOptions = [
   { value: 'STRING', label: '短文本' }, { value: 'TEXT', label: '长文本' },
   { value: 'INTEGER', label: '整数' }, { value: 'DECIMAL', label: '小数' },
@@ -1124,6 +1134,8 @@ function resetModelDraft() {
   modelReleases.value = []
   modelReleaseDdlPlan.value = null
   modelReleaseDdlPlanLoading.value = null
+  modelCrudContract.value = null
+  modelCrudContractLoading.value = null
   modelDraftId.value = null
   modelDraftCode.value = ''
   modelDraftName.value = ''
@@ -1202,6 +1214,25 @@ async function loadModelReleases(modelId: number) {
   } catch (cause) {
     modelReleases.value = []
     dataModelError.value = cause instanceof Error ? cause.message : '模型发布历史暂时不可用。'
+  }
+}
+async function loadModelCrudContract(releaseNumber: number) {
+  if (modelDraftId.value === null || modelCrudContractLoading.value !== null) return
+  const modelId = modelDraftId.value
+  modelCrudContractLoading.value = releaseNumber
+  modelCrudContract.value = null
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/releases/' + releaseNumber + '/crud-contract', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelCrudContract>
+    if (!response.ok || !body.success) throw new Error(body.message || 'CRUD API 契约生成失败。')
+    if (modelDraftId.value === modelId) modelCrudContract.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : 'CRUD API 契约暂时不可用。'
+  } finally {
+    modelCrudContractLoading.value = null
   }
 }
 async function loadModelReleaseDdlPlan(releaseNumber: number) {
@@ -2683,12 +2714,60 @@ watch(securityTab, (tab) => {
                   <div><strong>版本 v{{ release.releaseNumber }}</strong><small>源草稿 v{{ release.sourceModelVersion }} · {{ new Date(release.releasedAt).toLocaleString() }}</small></div>
                   <div class="model-release-integrity"><span :class="release.integrityVerified ? 'integrity-valid' : 'integrity-invalid'">{{ release.integrityVerified ? '摘要校验通过' : '完整性异常' }}</span><code :title="release.sqlSha256">{{ release.sqlSha256.slice(0, 16) }}…</code></div>
                   <button class="text-button" type="button"
+                    :disabled="modelCrudContractLoading !== null || !release.integrityVerified"
+                    @click="loadModelCrudContract(release.releaseNumber)">
+                    {{ modelCrudContractLoading === release.releaseNumber ? '生成中…' : 'CRUD API 契约' }}
+                  </button>
+                  <button class="text-button" type="button"
                     :disabled="modelReleaseDdlPlanLoading !== null || !release.integrityVerified"
                     @click="loadModelReleaseDdlPlan(release.releaseNumber)">
                     {{ modelReleaseDdlPlanLoading === release.releaseNumber ? '检查中…' : 'DDL 安装预检' }}
                   </button>
                 </div>
                 <p class="security-note">发布记录保存完整字段定义与 SQL 摘要，可用于后续迁移审查；发布不会直接创建物理业务表。</p>
+              </div>
+            </section>
+          </div>
+          <div v-if="modelCrudContract" class="model-preview-backdrop" role="presentation" @click.self="modelCrudContract = null">
+            <section class="model-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="model-crud-contract-title">
+              <div class="model-preview-heading">
+                <div><span class="detail-kicker">READ-ONLY CRUD API CONTRACT</span>
+                  <h2 id="model-crud-contract-title">CRUD API 契约预览</h2>
+                  <p>{{ modelCrudContract.modelName }} · 发布版本 v{{ modelCrudContract.releaseNumber }}</p>
+                </div>
+                <button class="text-button" type="button" aria-label="关闭 CRUD API 契约" @click="modelCrudContract = null">关闭</button>
+              </div>
+              <p class="security-note">此契约来自完整性校验通过的不可变发布快照。当前仅生成接口与字段规范，不会注册运行时 API，也不会读写业务表。</p>
+              <div class="model-migration-change">
+                <strong>API 基础路径</strong><span>{{ modelCrudContract.basePath }}</span>
+                <small>发布 SQL SHA-256：{{ modelCrudContract.releaseSha256 }}</small>
+              </div>
+              <h3 class="model-migration-subtitle">接口定义</h3>
+              <div class="model-migration-changes">
+                <div v-for="operation in modelCrudContract.operations" :key="operation.operation" class="model-migration-change">
+                  <strong>{{ operation.method }} {{ operation.path }} · {{ operation.operation }}</strong>
+                  <span>{{ operation.behavior }}</span><small>权限要求：{{ operation.requiredPermission }}</small>
+                </div>
+              </div>
+              <h3 class="model-migration-subtitle">字段与校验</h3>
+              <div class="model-migration-changes">
+                <div v-for="field in modelCrudContract.fields" :key="field.fieldCode" class="model-migration-change">
+                  <strong>{{ field.fieldName }} · {{ field.fieldCode }}</strong>
+                  <span>{{ field.sourceType }} → {{ field.jsonType }} · {{ field.requiredOnCreate ? '创建必填' : '创建可选' }}</span>
+                  <small>最大长度：{{ field.maxLength ?? '不适用' }} · 唯一性：{{ field.unique ? '是' : '否' }} · 格式：{{ field.format || '无' }}</small>
+                </div>
+              </div>
+              <h3 class="model-migration-subtitle">关联定义</h3>
+              <div v-if="modelCrudContract.relations.length" class="model-migration-changes">
+                <div v-for="relation in modelCrudContract.relations" :key="relation.relationCode" class="model-migration-change">
+                  <strong>{{ relation.relationCode }}</strong>
+                  <span>{{ relation.sourceFieldCode }} → 模型 #{{ relation.targetModelId }}.{{ relation.targetFieldCode }}</span>
+                  <small>删除：{{ relation.onDelete }} · 更新：{{ relation.onUpdate }}</small>
+                </div>
+              </div>
+              <p v-else class="security-note">此发布版本没有关联关系。</p>
+              <div class="model-migration-warning">
+                <p v-for="note in modelCrudContract.notes" :key="note">{{ note }}</p>
               </div>
             </section>
           </div>
