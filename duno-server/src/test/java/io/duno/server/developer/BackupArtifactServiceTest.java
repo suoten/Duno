@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -12,7 +13,8 @@ import static org.mockito.Mockito.*;
 class BackupArtifactServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final BackupArtifactService service = new BackupArtifactService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final BackupArtifactService service = new BackupArtifactService(jdbc, authorization, dataScopes);
 
     @Test
     void registrationRequiresManagePermissionBeforeDatabaseAccess() {
@@ -41,6 +43,23 @@ class BackupArtifactServiceTest {
                 "s3://bucket/path/backup-01.dump", "b".repeat(64), 1024, "FULL"));
         assertDoesNotThrow(() -> BackupArtifactService.validateManifest(
                 "vault://cluster/snapshot_02", "c".repeat(64), 2048, "INCREMENTAL"));
+    }
+
+    @Test
+    void listingFiltersArtifactsByCreatorDataScope() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        doReturn(java.util.List.of()).when(jdbc).query(
+                anyString(), any(org.springframework.jdbc.core.RowMapper.class),
+                anyLong(), anyBoolean(), anyLong(), anyBoolean(), any(), anyBoolean(), anyInt());
+
+        service.list(50);
+
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class),
+                eq(20L), eq(false), eq(7L), eq(false), eq(20L), eq(true), eq(50));
+        assertTrue(sql.getValue().contains("a.created_by = ?"));
+        assertTrue(sql.getValue().contains("creator_user.department_id IN (SELECT id FROM actor_department_tree)"));
     }
 
     @Test
