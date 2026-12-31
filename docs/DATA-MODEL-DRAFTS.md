@@ -2,7 +2,7 @@
 
 ## Scope in this release
 
-The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Drafts now include declarative index definitions (single/composite and unique/non-unique); index identifiers and referenced fields are validated against the draft field catalog. Publishing records fields, index metadata, generated table/index SQL and its SHA-256 digest in the immutable release snapshot. This remains a metadata and preview capability: it does not create physical business tables, execute user-authored SQL, generate CRUD endpoints, or generate application source code.
+The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Drafts now include declarative index definitions (single/composite and unique/non-unique); index identifiers and referenced fields are validated against the draft field catalog. Publishing records fields, index metadata, generated table/index SQL and its SHA-256 digest in the immutable release snapshot. This remains a metadata and preview capability: it does not create physical business tables, execute user-authored SQL, register runtime CRUD endpoints, or generate standalone application source code. An integrity-checked CRUD API contract preview is available for immutable releases; it describes future routes and validation but is not a live API.
 
 ## API
 
@@ -18,6 +18,7 @@ All endpoints require an authenticated session and check a database-backed permi
 | GET | /api/v1/developer/models/{id}/schema-drift | developer.model.read | Compare the latest immutable release contract with the current PostgreSQL table (read-only) |
 | GET | /api/v1/developer/models/{id}/migration-plan | developer.model.read | Compare the current draft with the latest release and classify schema risks |
 | GET | /api/v1/developer/models/{id}/releases | developer.model.read | List immutable published schema snapshots |
+| GET | /api/v1/developer/models/{id}/releases/{releaseNumber}/crud-contract | developer.model.read | Preview CRUD route, field-validation and relation contracts from an integrity-verified immutable release (no runtime routes are registered) |
 | GET | /api/v1/developer/models/{id}/migration-records | developer.model.read | List immutable migration-plan audit records |
 | POST | /api/v1/developer/models/{id}/migration-records | developer.model.manage | Persist a deduplicated migration-plan snapshot (does not execute DDL) |
 | GET | /api/v1/developer/models/{id}/migration-approvals | developer.model.read | List approval decisions and validity |
@@ -55,6 +56,12 @@ The preview maps the supported metadata types to PostgreSQL types and generates 
 ## Versioned releases
 
 Publishing locks the draft row, verifies the editor's expected version, and stores an immutable JSONB snapshot containing the field contract and generated DDL. Each release records the source draft version, deterministic physical table name, SHA-256 digest and actor. Release rows reject UPDATE and DELETE at the database layer. Release-history reads verify that each snapshot's embedded table name matches its indexed table name and that the SHA-256 digest matches the embedded SQL. Migration planning refuses to proceed if the latest release fails this integrity check. Publishing increments the model version and published release number atomically. This is a metadata release only: it does not execute DDL or provision a physical table.
+
+## CRUD API contract preview
+
+The release history offers a read-only CRUD API contract preview for each integrity-verified immutable release. The service reads the indexed table name, SQL digest and JSONB snapshot together, verifies that the embedded table name and SQL digest still match, and derives a stable contract from the snapshot's fields and relations rather than the mutable draft.
+
+The preview currently describes paginated LIST, single-record READ, CREATE and partial UPDATE operations, JSON field types, create-time required flags, length/uniqueness metadata, date formats, relation targets and intended permission codes. DELETE is intentionally omitted because the model metadata does not yet define a safe soft-delete/retention policy. The contract is not an executable route registry: no business table is queried, no CRUD controller is generated, and no write operation is exposed. Runtime generation remains future work and must implement server-side operation permissions, row-level data scope, relation-scope checks, validation, concurrency control and audit events.
 
 ## Physical schema drift inspection
 
