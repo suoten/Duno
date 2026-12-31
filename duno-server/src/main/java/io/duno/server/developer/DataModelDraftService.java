@@ -794,6 +794,13 @@ public class DataModelDraftService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         if (recordId < 1) throw new IllegalArgumentException("迁移记录ID必须大于0");
         requireMigrationRecordWithinCurrentScope(recordId);
+        Long preparationModelId = jdbc.queryForObject(
+                "SELECT model_id FROM duno_data_model_migration_record WHERE id = ?",
+                Long.class, recordId);
+        if (preparationModelId == null) throw new IllegalArgumentException("迁移记录不存在");
+        // Acquire the model lock before touching task, record or approval rows. The
+        // same order is used by preflight recording and the PostgreSQL task trigger.
+        lockStatus(preparationModelId);
         long actor = actorId();
         MigrationTask existing = jdbc.query("""
                 SELECT t.id, t.migration_record_id, t.model_id, t.plan_sha256, t.status,
@@ -862,13 +869,6 @@ public class DataModelDraftService {
                             rs.getBoolean("execution_enabled"), false);
                 }, recordId);
         if (existing != null) return existing;
-        Long preparationModelId = jdbc.queryForObject(
-                "SELECT model_id FROM duno_data_model_migration_record WHERE id = ?",
-                Long.class, recordId);
-        if (preparationModelId == null) throw new IllegalArgumentException("迁移记录不存在");
-        // Use the same model-first lock order as preflight recording. This serializes
-        // evidence refresh and task creation without a record/model lock inversion.
-        lockStatus(preparationModelId);
         MigrationTaskCandidate candidate = jdbc.query("""
                 SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release, r.recorded_by,
