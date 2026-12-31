@@ -381,6 +381,7 @@ public class ModelRecordQueryService {
                     || relation.targetFieldCode() == null
                     || !("id".equals(relation.targetFieldCode())
                     || relation.targetFieldCode().matches("[a-z][a-z0-9_]{0,62}"))
+                    || relation.onDelete() == null || relation.onUpdate() == null
                     || !Set.of("NO ACTION", "RESTRICT", "CASCADE", "SET NULL").contains(relation.onDelete())
                     || !Set.of("NO ACTION", "RESTRICT", "CASCADE", "SET NULL").contains(relation.onUpdate())) {
                 throw new IllegalStateException("发布关系快照包含无效映射，已阻止业务数据访问");
