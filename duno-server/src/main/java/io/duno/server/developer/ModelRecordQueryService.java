@@ -96,6 +96,73 @@ public class ModelRecordQueryService {
         return immutableRows(rows).get(0);
     }
 
+    @Transactional(readOnly = true)
+    public RelationRecord getRelation(long modelId, long recordId, String relationCode) {
+        validateRecordIds(modelId, recordId);
+        if (relationCode == null || !relationCode.matches("[a-z][a-z0-9_]{0,47}")) {
+            throw new IllegalArgumentException("关联编码无效");
+        }
+        ModelContext source = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
+        DataModelRelationService.RelationDefinition relation = source.contract().relations().stream()
+                .filter(item -> relationCode.equals(item.relationCode()))
+                .findFirst().orElseThrow(ModelRecordNotFoundException::new);
+        DataModelDraftService.FieldDefinition sourceField = source.contract().fields().stream()
+                .filter(field -> relation.sourceFieldCode().equals(field.fieldCode()))
+                .findFirst().orElseThrow(() -> new IllegalStateException(
+                        "关联源字段不在当前发布版本中，已阻止读取"));
+
+        ModelRecordDataScopeSql.SqlPredicate sourceScope =
+                ModelRecordDataScopeSql.forAlias("source_row", source.scope());
+        String sourceSql = "SELECT source_row.\"" + sourceField.fieldCode() + "\" FROM \""
+                + source.contract().tableName() + "\" source_row"
+                + " WHERE source_row.\"id\" = ? AND " + sourceScope.sql();
+        List<Object> sourceParameters = new ArrayList<>();
+        sourceParameters.add(recordId);
+        sourceParameters.addAll(sourceScope.parameters());
+        List<Object> sourceValues = jdbc.query(sourceSql,
+                (rs, rowNum) -> rs.getObject(1), sourceParameters.toArray());
+        if (sourceValues.isEmpty()) throw new ModelRecordNotFoundException();
+        Object targetValue = sourceValues.get(0);
+        if (targetValue == null) {
+            return new RelationRecord(relationCode, relation.targetModelId(), null);
+        }
+
+        ModelContext target = resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
+        validateRelationFieldCompatibility(sourceField, target.contract(), relation.targetFieldCode());
+        ModelRecordDataScopeSql.SqlPredicate targetScope =
+                ModelRecordDataScopeSql.forAlias("target_row", target.scope());
+        String targetSql = "SELECT " + selectedColumns(target.contract().fields())
+                + " FROM \"" + target.contract().tableName() + "\" target_row"
+                + " WHERE target_row.\"" + relation.targetFieldCode() + "\" = ? AND "
+                + targetScope.sql() + " LIMIT 1";
+        List<Object> targetParameters = new ArrayList<>();
+        targetParameters.add(targetValue);
+        targetParameters.addAll(targetScope.parameters());
+        List<Map<String, Object>> targetRows = jdbc.queryForList(targetSql, targetParameters.toArray());
+        if (targetRows.isEmpty()) throw new ModelRecordRelationTargetNotFoundException();
+        return new RelationRecord(relationCode, relation.targetModelId(), immutableRows(targetRows).get(0));
+    }
+
+    private static void validateRelationFieldCompatibility(
+            DataModelDraftService.FieldDefinition sourceField, ReleaseContract targetContract,
+            String targetFieldCode) {
+        if ("id".equals(targetFieldCode)) {
+            if (!Set.of("INTEGER", "LONG").contains(sourceField.fieldType())) {
+                throw new IllegalStateException("关联源字段与目标 ID 类型不兼容，已阻止读取");
+            }
+            return;
+        }
+        DataModelDraftService.FieldDefinition targetField = targetContract.fields().stream()
+                .filter(field -> targetFieldCode.equals(field.fieldCode()))
+                .findFirst().orElseThrow(() -> new IllegalStateException(
+                        "关联目标字段已不在目标模型最新发布版本中，已阻止读取"));
+        if (!targetField.uniqueValue()
+                || !sourceField.fieldType().equals(targetField.fieldType())
+                || !java.util.Objects.equals(sourceField.lengthLimit(), targetField.lengthLimit())) {
+            throw new IllegalStateException("关联源/目标字段发布契约不兼容，已阻止读取");
+        }
+    }
+
     @Transactional
     public CreatedRecord create(long modelId, Map<String, Object> values) {
         validateModelId(modelId);
@@ -335,19 +402,7 @@ public class ModelRecordQueryService {
                     .filter(field -> relation.sourceFieldCode().equals(field.fieldCode()))
                     .findFirst().orElseThrow(() -> new IllegalStateException(
                             "关联源字段不在当前发布版本中，已阻止写入"));
-            if (!"id".equals(relation.targetFieldCode())) {
-                DataModelDraftService.FieldDefinition targetField = target.contract().fields().stream()
-                        .filter(field -> relation.targetFieldCode().equals(field.fieldCode()))
-                        .findFirst().orElseThrow(() -> new IllegalStateException(
-                                "关联目标字段已不在目标模型最新发布版本中，已阻止写入"));
-                if (!targetField.uniqueValue()) {
-                    throw new IllegalStateException("关联目标字段不再具有唯一性，已阻止写入");
-                }
-                if (!sourceField.fieldType().equals(targetField.fieldType())
-                        || !java.util.Objects.equals(sourceField.lengthLimit(), targetField.lengthLimit())) {
-                    throw new IllegalStateException("关联源/目标字段发布类型已不兼容，已阻止写入");
-                }
-            }
+            validateRelationFieldCompatibility(sourceField, target.contract(), relation.targetFieldCode());
             ModelRecordDataScopeSql.SqlPredicate predicate =
                     ModelRecordDataScopeSql.forAlias("target_row", target.scope());
             String sql = "SELECT 1 FROM \"" + target.contract().tableName() + "\" target_row"
@@ -566,6 +621,6 @@ public class ModelRecordQueryService {
             records = List.copyOf(records);
         }
     }
-    public record CreatedRecord(long recordId, long version) { }
+    public record CreatedRecord(long recordId, long version) { }\n    public record RelationRecord(String relationCode, long targetModelId, Map<String, Object> targetRecord) { }
     public record UpdatedRecord(long recordId, long version) { }
 }
