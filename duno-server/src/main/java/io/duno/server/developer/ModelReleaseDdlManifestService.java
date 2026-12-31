@@ -174,16 +174,16 @@ public class ModelReleaseDdlManifestService {
 
     static String expectedPostgresType(String fieldCode,
                                         DataModelDraftService.FieldDefinition field) {
-        if ("id".equals(fieldCode)) return "BIGINT";
+        if ("id".equals(fieldCode)) return "bigint";
         if (field == null) throw new IllegalArgumentException("外键目标字段不存在");
         return switch (field.fieldType()) {
-            case "STRING" -> "VARCHAR(" + (field.lengthLimit() == null ? 255 : field.lengthLimit()) + ")";
-            case "TEXT" -> "TEXT";
-            case "INTEGER" -> "INTEGER";
-            case "DECIMAL" -> "NUMERIC(18,4)";
-            case "BOOLEAN" -> "BOOLEAN";
-            case "DATE" -> "DATE";
-            case "DATETIME" -> "TIMESTAMP WITH TIME ZONE";
+            case "STRING" -> "character varying(" + (field.lengthLimit() == null ? 255 : field.lengthLimit()) + ")";
+            case "TEXT" -> "text";
+            case "INTEGER" -> "integer";
+            case "DECIMAL" -> "numeric(18,4)";
+            case "BOOLEAN" -> "boolean";
+            case "DATE" -> "date";
+            case "DATETIME" -> "timestamp with time zone";
             default -> throw new IllegalArgumentException("不支持的外键目标字段类型");
         };
     }
