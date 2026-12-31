@@ -11,9 +11,9 @@ ALTER TABLE duno_data_model_migration_task
     ADD CONSTRAINT ck_duno_model_migration_task_release_binding CHECK (
         (install_release_number IS NULL AND install_release_sha256 IS NULL AND install_table_name IS NULL)
         OR
-        (install_release_number > 0
-         AND install_release_sha256 ~ '^[0-9a-f]{64}$'
-         AND install_table_name ~ '^duno_biz_[a-z][a-z0-9_]*_[0-9a-f]{8}$')
+        (install_release_number IS NOT NULL AND install_release_number > 0
+         AND install_release_sha256 IS NOT NULL AND install_release_sha256 ~ '^[0-9a-f]{64}$'
+         AND install_table_name IS NOT NULL AND install_table_name ~ '^duno_biz_[a-z][a-z0-9_]*_[0-9a-f]{8}$')
     ),
     ADD CONSTRAINT fk_duno_model_migration_task_release_contract
         FOREIGN KEY (model_id, install_release_number, install_release_sha256, install_table_name)
