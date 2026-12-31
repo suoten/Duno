@@ -177,6 +177,8 @@ class ModelRecordQueryServiceTest {
                 () -> ModelRecordQueryService.normalizeValues(fields, Map.of("active", "true"), false));
         assertThrows(IllegalArgumentException.class,
                 () -> ModelRecordQueryService.normalizeValues(fields, Map.of("amount", "123456789012345.12345"), false));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields, Map.of("amount", "100000000000000000000"), false));
 
         var normalized = ModelRecordQueryService.normalizeValues(fields,
                 Map.of("age", 12, "amount", "99.125", "active", false), false);
