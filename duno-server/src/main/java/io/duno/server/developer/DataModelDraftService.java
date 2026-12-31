@@ -1134,6 +1134,49 @@ public class DataModelDraftService {
     public MigrationPreflight migrationPreflight(long recordId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         requireMigrationRecordWithinCurrentScope(recordId);
+        return loadMigrationPreflight(recordId);
+    }
+
+    @Transactional
+    public MigrationPreflightEvidence recordMigrationPreflight(long recordId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        requireMigrationRecordWithinCurrentScope(recordId);
+        Long modelId = jdbc.queryForObject(
+                "SELECT model_id FROM duno_data_model_migration_record WHERE id = ?",
+                Long.class, recordId);
+        if (modelId == null) throw new IllegalArgumentException("迁移记录不存在");
+        lockStatus(modelId);
+        long actor = actorId();
+        MigrationPreflight preflight = loadMigrationPreflight(recordId);
+        Instant recordedAt = Instant.now();
+        Instant expiresAt = recordedAt.plusSeconds(900);
+        PreflightEvidenceSnapshot evidence = new PreflightEvidenceSnapshot(
+                recordId, modelId, preflight.planSha256(), preflight.integrityVerified(),
+                preflight.approvalValid(), preflight.draftCurrent(), preflight.reviewReady(),
+                false, recordedAt, expiresAt, preflight.blockers());
+        try {
+            String snapshot = JSON.writeValueAsString(evidence);
+            snapshot = jdbc.queryForObject("SELECT ?::jsonb::text", String.class, snapshot);
+            String digest = sha256(snapshot);
+            Long id = jdbc.query("""
+                    INSERT INTO duno_data_model_migration_preflight
+                        (migration_record_id, model_id, plan_sha256, preflight_sha256,
+                         preflight_snapshot, review_ready, recorded_by, recorded_at, expires_at)
+                    VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?)
+                    RETURNING id
+                    """, rs -> rs.next() ? rs.getLong(1) : null,
+                    recordId, modelId, preflight.planSha256(), digest, snapshot,
+                    preflight.reviewReady(), actor, recordedAt, expiresAt);
+            if (id == null) throw new IllegalStateException("迁移预检证据未能持久化");
+            audit(actor, modelId, "DATA_MODEL_MIGRATION_PREFLIGHT_RECORDED");
+            return new MigrationPreflightEvidence(id, recordId, modelId, preflight.planSha256(),
+                    digest, preflight.reviewReady(), recordedAt, expiresAt, snapshot);
+        } catch (java.io.IOException serializationFailure) {
+            throw new IllegalStateException("迁移预检证据无法安全序列化，未创建记录", serializationFailure);
+        }
+    }
+
+    private MigrationPreflight loadMigrationPreflight(long recordId) {
         return jdbc.query("""
                 SELECT r.id, r.model_id, r.plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release, r.recorded_by,
@@ -1831,6 +1874,15 @@ public class DataModelDraftService {
                                      String detail, Instant occurredAt) { }
     public record MigrationTask(long id, long migrationRecordId, long modelId, String planSha256,
                                 String status, boolean executionEnabled, boolean created) { }
+    public record MigrationPreflightEvidence(long id, long migrationRecordId, long modelId,
+                                             String planSha256, String preflightSha256,
+                                             boolean reviewReady, Instant recordedAt,
+                                             Instant expiresAt, String snapshot) { }
+    public record PreflightEvidenceSnapshot(long recordId, long modelId, String planSha256,
+                                            boolean integrityVerified, boolean approvalValid,
+                                            boolean draftCurrent, boolean reviewReady,
+                                            boolean executionEnabled, Instant recordedAt,
+                                            Instant expiresAt, List<String> blockers) { }
     public record MigrationPreflight(long recordId, long modelId, String planSha256,
                                      boolean integrityVerified, boolean approvalValid,
                                      boolean draftCurrent, boolean reviewReady,
