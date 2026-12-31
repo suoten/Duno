@@ -464,6 +464,8 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                 long artifactId = executionId + 20;
                 long evaluationId = executionId + 30;
                 String expectedDigest = "b".repeat(64);
+                jdbc.update("INSERT INTO pg_temp.duno_backup_artifact(id, created_by) VALUES (?, ?)",
+                        artifactId, requester);
                 jdbc.update("INSERT INTO pg_temp.duno_backup_quarantine VALUES (?, ?)",
                         retryQuarantineId, ".duno-quarantine/retry-" + suffix);
                 jdbc.update("""
