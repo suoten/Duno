@@ -331,6 +331,10 @@ public class ModelRecordQueryService {
             if (targetValue == null) continue;
 
             ModelContext target = resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
+            DataModelDraftService.FieldDefinition sourceField = sourceContract.fields().stream()
+                    .filter(field -> relation.sourceFieldCode().equals(field.fieldCode()))
+                    .findFirst().orElseThrow(() -> new IllegalStateException(
+                            "关联源字段不在当前发布版本中，已阻止写入"));
             if (!"id".equals(relation.targetFieldCode())) {
                 DataModelDraftService.FieldDefinition targetField = target.contract().fields().stream()
                         .filter(field -> relation.targetFieldCode().equals(field.fieldCode()))
@@ -338,6 +342,10 @@ public class ModelRecordQueryService {
                                 "关联目标字段已不在目标模型最新发布版本中，已阻止写入"));
                 if (!targetField.uniqueValue()) {
                     throw new IllegalStateException("关联目标字段不再具有唯一性，已阻止写入");
+                }
+                if (!sourceField.fieldType().equals(targetField.fieldType())
+                        || !java.util.Objects.equals(sourceField.lengthLimit(), targetField.lengthLimit())) {
+                    throw new IllegalStateException("关联源/目标字段发布类型已不兼容，已阻止写入");
                 }
             }
             ModelRecordDataScopeSql.SqlPredicate predicate =
