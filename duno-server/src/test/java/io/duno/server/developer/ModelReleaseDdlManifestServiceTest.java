@@ -73,7 +73,9 @@ class ModelReleaseDdlManifestServiceTest {
                 new DataModelDraftService.FieldDefinition("id", "编号", "INTEGER",
                         true, true, null, 0),
                 new DataModelDraftService.FieldDefinition("external_ref", "外部编号", "STRING",
-                        false, true, 64, 1));
+                        false, true, 64, 1),
+                new DataModelDraftService.FieldDefinition("account_id", "账户编号", "INTEGER",
+                        false, false, null, 2));
 
         var toId = new DataModelDraftService.ModelRelationDefinition(
                 "account_ref", 7L, "id", "id", "NO ACTION", "NO ACTION", 0);
