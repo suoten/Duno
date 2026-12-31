@@ -157,7 +157,7 @@ public class PostgresRestoreExecutionService {
             }
         } catch(InterruptedException interrupted) {
             Thread.currentThread().interrupt(); detail="数据库恢复被中断，目标数据库事务已终止";
-        } catch(IOException | NoSuchAlgorithmException failure) {
+        } catch(IOException failure) {
             detail="备份文件不可用或 PostgreSQL 恢复工具无法启动";
         } catch(RuntimeException failure) {
             detail=safeDetail(failure);
