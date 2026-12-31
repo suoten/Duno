@@ -307,6 +307,7 @@ jobs:
             no_preflight_record_id BIGINT;
             expired_preflight_record_id BIGINT;
             tampered_preflight_record_id BIGINT;
+            failed_latest_preflight_record_id BIGINT;
             v_preflight_snapshot JSONB;
             v_task_id BIGINT;
           BEGIN
@@ -470,6 +471,49 @@ jobs:
               VALUES (tampered_preflight_record_id, model_id, repeat('2', 64),
                       'ci:model-task-tampered-preflight', 'PREPARED', FALSE, task_actor_id);
               RAISE EXCEPTION 'Expected tampered preflight digest to be rejected';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+
+            INSERT INTO duno_data_model_migration_record
+                (model_id, from_release, target_draft_version, table_name,
+                 plan_sha256, plan_snapshot, recorded_by)
+            VALUES (model_id, 0, 1, 'duno_biz_ci_model_task_latest_preflight_12345678',
+                    repeat('3', 64), '{}'::jsonb, planner_id)
+            RETURNING id INTO failed_latest_preflight_record_id;
+            INSERT INTO duno_data_model_migration_approval
+                (migration_record_id, plan_sha256, decision, decided_by, expires_at)
+            VALUES (failed_latest_preflight_record_id, repeat('3', 64), 'APPROVED', approval_actor_id,
+                    CURRENT_TIMESTAMP + INTERVAL '1 day');
+            v_preflight_snapshot := jsonb_build_object(
+                'planSha256', repeat('3', 64), 'integrityVerified', TRUE,
+                'approvalValid', TRUE, 'draftCurrent', TRUE, 'reviewReady', TRUE,
+                'executionEnabled', FALSE);
+            INSERT INTO duno_data_model_migration_preflight
+                (migration_record_id, model_id, plan_sha256, preflight_sha256,
+                 preflight_snapshot, review_ready, recorded_by, recorded_at, expires_at)
+            VALUES (failed_latest_preflight_record_id, model_id, repeat('3', 64),
+                    encode(digest(convert_to(v_preflight_snapshot::text, 'UTF8'), 'sha256'), 'hex'),
+                    v_preflight_snapshot, TRUE, task_actor_id,
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '10 minutes');
+            v_preflight_snapshot := jsonb_build_object(
+                'planSha256', repeat('3', 64), 'integrityVerified', TRUE,
+                'approvalValid', TRUE, 'draftCurrent', TRUE, 'reviewReady', FALSE,
+                'executionEnabled', FALSE);
+            INSERT INTO duno_data_model_migration_preflight
+                (migration_record_id, model_id, plan_sha256, preflight_sha256,
+                 preflight_snapshot, review_ready, recorded_by, recorded_at, expires_at)
+            VALUES (failed_latest_preflight_record_id, model_id, repeat('3', 64),
+                    encode(digest(convert_to(v_preflight_snapshot::text, 'UTF8'), 'sha256'), 'hex'),
+                    v_preflight_snapshot, FALSE, task_actor_id,
+                    CURRENT_TIMESTAMP + INTERVAL '1 second',
+                    CURRENT_TIMESTAMP + INTERVAL '10 minutes');
+            BEGIN
+              INSERT INTO duno_data_model_migration_task
+                  (migration_record_id, model_id, plan_sha256, idempotency_key,
+                   status, execution_enabled, created_by)
+              VALUES (failed_latest_preflight_record_id, model_id, repeat('3', 64),
+                      'ci:model-task-latest-failed-preflight', 'PREPARED', FALSE, task_actor_id);
+              RAISE EXCEPTION 'Expected latest failed preflight to supersede older passing evidence';
             EXCEPTION WHEN check_violation THEN NULL;
             END;
 
