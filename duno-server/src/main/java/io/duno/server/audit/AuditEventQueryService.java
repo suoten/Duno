@@ -55,7 +55,7 @@ public class AuditEventQueryService {
                    AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at >= CAST(? AS timestamptz))
                    AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at <= CAST(? AS timestamptz))
                    AND (? = TRUE OR (e.actor_user_id IS NOT NULL AND (e.actor_user_id = ? OR (? = TRUE AND actor.department_id = ?) OR (? = TRUE AND actor.department_id IN (SELECT id FROM actor_department_tree))) AND (e.subject_user_id IS NULL OR subject.id = ? OR (? = TRUE AND subject.department_id = ?) OR (? = TRUE AND subject.department_id IN (SELECT id FROM actor_department_tree)))))
-                """, Long.class, scope.departmentId(), scope.all(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), normalizedType, normalizedType, normalizedActor, normalizedActor, normalizedSubject, normalizedSubject, fromTimestamp, fromTimestamp, toTimestamp, toTimestamp);
+                """, Long.class, scope.departmentId(), normalizedType, normalizedType, normalizedActor, normalizedActor, normalizedSubject, normalizedSubject, fromTimestamp, fromTimestamp, toTimestamp, toTimestamp, scope.all(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree());
         List<AuditEvent> events = jdbc.query("""
                 WITH RECURSIVE actor_department_tree(id) AS (SELECT id FROM duno_department WHERE id = ? UNION SELECT child.id FROM duno_department child JOIN actor_department_tree parent ON child.parent_id = parent.id WHERE child.status = 'ACTIVE') SELECT e.id, e.event_type, e.actor_user_id, e.subject_user_id,
                        actor.username AS actor_username, actor.display_name AS actor_display_name,
@@ -82,7 +82,7 @@ public class AuditEventQueryService {
                     actor, rs.getString("actor_username"), rs.getString("actor_display_name"),
                     subject, rs.getString("subject_username"), rs.getString("subject_display_name"),
                     rs.getString("detail_json"), occurredAt == null ? null : occurredAt.toInstant());
-        }, scope.departmentId(), scope.all(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), normalizedType, normalizedType, normalizedActor, normalizedActor, normalizedSubject, normalizedSubject, fromTimestamp, fromTimestamp, toTimestamp, toTimestamp, size, Math.multiplyExact((long) page, size));
+        }, scope.departmentId(), normalizedType, normalizedType, normalizedActor, normalizedActor, normalizedSubject, normalizedSubject, fromTimestamp, fromTimestamp, toTimestamp, toTimestamp, scope.all(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), size, Math.multiplyExact((long) page, size));
         return new AuditPage(events, total == null ? 0 : total, page, size);
     }
 
