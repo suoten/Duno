@@ -249,14 +249,60 @@ public class ModelRecordQueryService {
         if (tableCount == null || tableCount != 1) {
             throw new IllegalStateException("已发布业务表不存在，已阻止访问");
         }
-        Set<String> actualColumns = new LinkedHashSet<>(jdbc.queryForList("""
-                SELECT column_name FROM information_schema.columns
+        Set<String> uniqueColumns = new LinkedHashSet<>(jdbc.query("""
+                SELECT kcu.column_name
+                  FROM information_schema.table_constraints tc
+                  JOIN information_schema.key_column_usage kcu
+                    ON kcu.constraint_catalog = tc.constraint_catalog
+                   AND kcu.constraint_schema = tc.constraint_schema
+                   AND kcu.constraint_name = tc.constraint_name
+                   AND kcu.table_schema = tc.table_schema
+                   AND kcu.table_name = tc.table_name
+                 WHERE tc.constraint_type = 'UNIQUE'
+                   AND tc.table_schema = current_schema() AND tc.table_name = ?
+                   AND (SELECT COUNT(*) FROM information_schema.key_column_usage k2
+                         WHERE k2.constraint_catalog = tc.constraint_catalog
+                           AND k2.constraint_schema = tc.constraint_schema
+                           AND k2.constraint_name = tc.constraint_name
+                           AND k2.table_schema = tc.table_schema
+                           AND k2.table_name = tc.table_name) = 1
+                """, (rs, rowNum) -> rs.getString("column_name"), contract.tableName()));
+        Set<String> primaryKeyColumns = new LinkedHashSet<>(jdbc.query("""
+                SELECT kcu.column_name
+                  FROM information_schema.table_constraints tc
+                  JOIN information_schema.key_column_usage kcu
+                    ON kcu.constraint_catalog = tc.constraint_catalog
+                   AND kcu.constraint_schema = tc.constraint_schema
+                   AND kcu.constraint_name = tc.constraint_name
+                   AND kcu.table_schema = tc.table_schema
+                   AND kcu.table_name = tc.table_name
+                 WHERE tc.constraint_type = 'PRIMARY KEY'
+                   AND tc.table_schema = current_schema() AND tc.table_name = ?
+                   AND (SELECT COUNT(*) FROM information_schema.key_column_usage k2
+                         WHERE k2.constraint_catalog = tc.constraint_catalog
+                           AND k2.constraint_schema = tc.constraint_schema
+                           AND k2.constraint_name = tc.constraint_name
+                           AND k2.table_schema = tc.table_schema
+                           AND k2.table_name = tc.table_name) = 1
+                """, (rs, rowNum) -> rs.getString("column_name"), contract.tableName()));
+        List<DataModelDraftService.ActualColumn> actualColumns = jdbc.query("""
+                SELECT column_name, data_type, udt_name, is_nullable,
+                       character_maximum_length, numeric_precision, numeric_scale
+                  FROM information_schema.columns
                  WHERE table_schema = current_schema() AND table_name = ?
-                """, String.class, contract.tableName()));
-        Set<String> expectedColumns = new LinkedHashSet<>(SYSTEM_COLUMNS);
-        contract.fields().forEach(field -> expectedColumns.add(field.fieldCode()));
-        if (!actualColumns.containsAll(expectedColumns)) {
-            throw new IllegalStateException("业务表缺少发布契约字段，已阻止访问");
+                 ORDER BY ordinal_position
+                """, (rs, rowNum) -> new DataModelDraftService.ActualColumn(
+                rs.getString("column_name"), rs.getString("data_type"), rs.getString("udt_name"),
+                "YES".equals(rs.getString("is_nullable")),
+                (Integer) rs.getObject("character_maximum_length"),
+                (Integer) rs.getObject("numeric_precision"),
+                (Integer) rs.getObject("numeric_scale"),
+                uniqueColumns.contains(rs.getString("column_name")),
+                primaryKeyColumns.contains(rs.getString("column_name"))), contract.tableName());
+        List<DataModelDraftService.SchemaColumnDrift> columnDrift =
+                DataModelDraftService.comparePhysicalColumns(contract.fields(), actualColumns);
+        if (!columnDrift.isEmpty()) {
+            throw new IllegalStateException("业务表物理字段与发布契约不一致，已阻止读写");
         }
     }
 
