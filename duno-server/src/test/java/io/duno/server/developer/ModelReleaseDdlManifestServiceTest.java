@@ -22,6 +22,34 @@ class ModelReleaseDdlManifestServiceTest {
     }
 
     @Test
+    void schemaQualifiesEveryGeneratedDdlObjectWithoutChangingCanonicalSql() {
+        List<String> statements = List.of(
+                "CREATE TABLE \"duno_biz_customer_12345678\" (\"id\" BIGINT NOT NULL);",
+                "CREATE UNIQUE INDEX \"duno_ix_123456789012345678901234\" ON \"duno_biz_customer_12345678\" (\"email\");",
+                "ALTER TABLE \"duno_biz_customer_12345678\" ADD CONSTRAINT \"duno_fk_123456789012345678901234\" "
+                        + "FOREIGN KEY (\"account_id\") REFERENCES \"duno_biz_account_12345678\" (\"id\") "
+                        + "ON DELETE RESTRICT ON UPDATE NO ACTION;"
+        );
+
+        List<String> qualified = ModelReleaseDdlManifestService.qualifyInstallStatements("tenant_data", statements);
+
+        assertEquals(3, qualified.size());
+        assertTrue(qualified.get(0).startsWith("CREATE TABLE \"tenant_data\".\"duno_biz_customer_"));
+        assertTrue(qualified.get(1).contains("INDEX \"tenant_data\".\"duno_ix_"));
+        assertTrue(qualified.get(1).contains(" ON \"tenant_data\".\"duno_biz_customer_"));
+        assertTrue(qualified.get(2).startsWith("ALTER TABLE \"tenant_data\".\"duno_biz_customer_"));
+        assertTrue(qualified.get(2).contains("REFERENCES \"tenant_data\".\"duno_biz_account_"));
+        assertFalse(qualified.stream().anyMatch(sql -> sql.contains("tenant_data\".\"tenant_data")));
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelReleaseDdlManifestService.qualifyInstallStatements("pg_catalog", statements));
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelReleaseDdlManifestService.qualifyInstallStatements("tenant_data",
+                        List.of("DROP TABLE \"anything\";")));
+        assertEquals(statements.get(0), "CREATE TABLE \"duno_biz_customer_12345678\" (\"id\" BIGINT NOT NULL);",
+                "Canonical release SQL remains schema-independent and immutable");
+    }
+
+    @Test
     void mapsReleaseFieldTypesToPostgresCatalogFormatTypeValues() {
         assertEquals("bigint", ModelReleaseDdlManifestService.expectedPostgresType("id", null));
         assertEquals("character varying(64)", ModelReleaseDdlManifestService.expectedPostgresType(
