@@ -1139,6 +1139,56 @@ public class DataModelDraftService {
     }
 
     @Transactional(readOnly = true)
+    public List<MigrationPreflightHistoryItem> listMigrationPreflightHistory(
+            long recordId, long afterId, int limit) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (!isMigrationPreflightHistoryPageValid(afterId, limit)) {
+            throw new IllegalArgumentException("预检历史游标不能小于0，分页大小必须在1到200之间");
+        }
+        requireMigrationRecordWithinCurrentScope(recordId);
+        return jdbc.query("""
+                SELECT p.id, p.migration_record_id, p.model_id, p.plan_sha256,
+                       p.preflight_sha256, p.preflight_snapshot::text AS preflight_snapshot,
+                       p.review_ready, p.recorded_at, p.expires_at,
+                       p.id = (SELECT latest.id
+                                 FROM duno_data_model_migration_preflight latest
+                                WHERE latest.migration_record_id = p.migration_record_id
+                                ORDER BY latest.recorded_at DESC, latest.id DESC
+                                LIMIT 1) AS latest
+                  FROM duno_data_model_migration_preflight p
+                 WHERE p.migration_record_id = ? AND p.id > ?
+                 ORDER BY p.id
+                 LIMIT ?
+                """, (rs, rowNum) -> {
+            String snapshot = rs.getString("preflight_snapshot");
+            String planDigest = rs.getString("plan_sha256");
+            String digest = rs.getString("preflight_sha256");
+            Instant recordedAt = rs.getTimestamp("recorded_at").toInstant();
+            Instant expiresAt = rs.getTimestamp("expires_at").toInstant();
+            boolean integrityVerified = verifyMigrationPreflightSnapshot(
+                    snapshot, digest, planDigest);
+            boolean reviewReady = rs.getBoolean("review_ready");
+            Instant now = Instant.now();
+            List<String> blockers = new ArrayList<>();
+            try {
+                var node = JSON.readTree(snapshot);
+                var blockerNodes = node.path("blockers");
+                if (blockerNodes.isArray()) {
+                    blockerNodes.forEach(value -> blockers.add(value.asText()));
+                }
+            } catch (java.io.IOException invalidSnapshot) {
+                blockers.add("预检快照无法解析");
+            }
+            return new MigrationPreflightHistoryItem(
+                    rs.getLong("id"), rs.getLong("migration_record_id"), rs.getLong("model_id"),
+                    planDigest, digest, integrityVerified, reviewReady,
+                    rs.getBoolean("latest"), recordedAt, expiresAt,
+                    !recordedAt.isAfter(now) && expiresAt.isAfter(now),
+                    blockers, snapshot);
+        }, recordId, afterId, limit);
+    }
+
+    @Transactional(readOnly = true)
     public MigrationPreflight migrationPreflight(long recordId) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         requireMigrationRecordWithinCurrentScope(recordId);
@@ -1832,6 +1882,10 @@ public class DataModelDraftService {
         return afterId >= 0 && limit >= 1 && limit <= 200;
     }
 
+    static boolean isMigrationPreflightHistoryPageValid(long afterId, int limit) {
+        return afterId >= 0 && limit >= 1 && limit <= 200;
+    }
+
     static boolean isMigrationTaskCancellationAllowed(String status, boolean executionEnabled) {
         return "PREPARED".equals(status) && !executionEnabled;
     }
@@ -1939,6 +1993,12 @@ public class DataModelDraftService {
                                              boolean draftCurrent, boolean reviewReady,
                                              boolean executionEnabled, List<String> blockers,
                                              Instant recordedAt, Instant expiresAt, String snapshot) { }
+    public record MigrationPreflightHistoryItem(long id, long migrationRecordId, long modelId,
+                                                String planSha256, String preflightSha256,
+                                                boolean integrityVerified, boolean reviewReady,
+                                                boolean latest, Instant recordedAt, Instant expiresAt,
+                                                boolean withinValidityWindow, List<String> blockers,
+                                                String snapshot) { }
     public record PreflightEvidenceSnapshot(long recordId, long modelId, String planSha256,
                                             boolean integrityVerified, boolean approvalValid,
                                             boolean draftCurrent, boolean reviewReady,
