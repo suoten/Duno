@@ -19,6 +19,12 @@ spring:
     locations: classpath:db/migration
 
 duno:
+  security:
+    sessions:
+      retention-days: ${DUNO_SESSION_RETENTION_DAYS:90}
+      cleanup-batch-size: ${DUNO_SESSION_CLEANUP_BATCH_SIZE:500}
+      cleanup-interval-ms: ${DUNO_SESSION_CLEANUP_INTERVAL_MS:86400000}
+      cleanup-initial-delay-ms: ${DUNO_SESSION_CLEANUP_INITIAL_DELAY_MS:120000}
   backup:
     local-storage-root: ${DUNO_BACKUP_LOCAL_STORAGE_ROOT:}
     upload-max-bytes: ${DUNO_BACKUP_UPLOAD_MAX_BYTES:10737418240}
