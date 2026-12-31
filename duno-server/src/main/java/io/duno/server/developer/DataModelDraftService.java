@@ -461,10 +461,12 @@ public class DataModelDraftService {
                 addQueryParameter(parameters, "size", "page size (maximum 200)", 20, 1, 200);
                 addJsonResponse(method, "200", "Page of records", "RecordPage");
             } else {
-                var parameters = method.putArray("parameters");
-                var id = parameters.addObject();
-                id.put("name", "id").put("in", "path").put("required", true);
-                id.putObject("schema").put("type", "integer").put("format", "int64");
+                if (operation.operation().equals("READ") || operation.operation().equals("UPDATE")) {
+                    var parameters = method.putArray("parameters");
+                    var id = parameters.addObject();
+                    id.put("name", "id").put("in", "path").put("required", true);
+                    id.putObject("schema").put("type", "integer").put("format", "int64");
+                }
                 if (operation.operation().equals("READ")) {
                     addJsonResponse(method, "200", "Record", "Record");
                 } else if (operation.operation().equals("CREATE")) {
