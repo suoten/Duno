@@ -181,6 +181,8 @@ public class DataModelDraftService {
                     SELECT idx.relname AS index_name,
                            ix.indisunique AS unique_value,
                            ix.indisvalid AS valid_value,
+                           ix.indisready AS ready_value,
+                           ix.indislive AS live_value,
                            bool_or(ix.indpred IS NOT NULL) AS has_predicate,
                            bool_or(ix.indexprs IS NOT NULL) AS has_expression,
                            ix.indnatts <> ix.indnkeyatts AS has_include_columns,
@@ -199,12 +201,13 @@ public class DataModelDraftService {
                        AND NOT EXISTS (SELECT 1 FROM pg_constraint con
                                         WHERE con.conindid = ix.indexrelid)
                      GROUP BY idx.relname, ix.indisunique, ix.indisvalid,
-                              ix.indnatts, ix.indnkeyatts
+                              ix.indisready, ix.indislive, ix.indnatts, ix.indnkeyatts
                     """, (rs2, rowNum) -> {
                 String codes = rs2.getString("field_codes");
                 return new ActualIndex(rs2.getString("index_name"),
                         codes == null || codes.isBlank() ? List.of() : List.of(codes.split(",", -1)),
                         rs2.getBoolean("unique_value"), rs2.getBoolean("valid_value"),
+                        rs2.getBoolean("ready_value"), rs2.getBoolean("live_value"),
                         rs2.getBoolean("has_predicate"), rs2.getBoolean("has_expression"),
                         rs2.getBoolean("has_include_columns"));
             }, table);
@@ -254,7 +257,8 @@ public class DataModelDraftService {
                         expected.fieldCodes(), null, expected.uniqueValue(), null));
                 continue;
             }
-            boolean supportedShape = actualIndex.valid() && !actualIndex.hasPredicate()
+            boolean supportedShape = actualIndex.valid() && actualIndex.ready() && actualIndex.live()
+                    && !actualIndex.hasPredicate()
                     && !actualIndex.hasExpression() && !actualIndex.hasIncludeColumns();
             boolean matches = supportedShape
                     && expected.fieldCodes().equals(actualIndex.fieldCodes())
@@ -1606,8 +1610,8 @@ public class DataModelDraftService {
                                    List<String> expectedFieldCodes, List<String> actualFieldCodes,
                                    Boolean expectedUnique, Boolean actualUnique) { }
     record ActualIndex(String name, List<String> fieldCodes, boolean unique,
-                       boolean valid, boolean hasPredicate, boolean hasExpression,
-                       boolean hasIncludeColumns) { }
+                       boolean valid, boolean ready, boolean live, boolean hasPredicate,
+                       boolean hasExpression, boolean hasIncludeColumns) { }
     public record SchemaColumnDrift(String columnName, String status, String expectedType,
                                     String actualType, Boolean expectedNullable,
                                     Boolean actualNullable, Integer expectedLength,
