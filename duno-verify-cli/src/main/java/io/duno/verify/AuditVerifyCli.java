@@ -11,6 +11,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.regex.Pattern;
 
 /**
  * Independent, read-only SHA-256 verifier for Duno's PostgreSQL audit chain.
@@ -18,6 +19,11 @@ import java.util.HexFormat;
  */
 public final class AuditVerifyCli {
     private static final String GENESIS = "0".repeat(64);
+    private static final Pattern INLINE_JDBC_CREDENTIALS = Pattern.compile(
+            "(?i)(?:[?&;](?:user|password|sslpassword)=)|//[^/@:]+:[^/@]+@");
+    private static final Pattern URL_PASSWORD_VALUE = Pattern.compile(
+            "(?i)(password|sslpassword)=([^&\\s]+)");
+    private static final Pattern URL_USER_INFO = Pattern.compile("//([^:/@]+):([^/@]+)@");
 
     private AuditVerifyCli() { }
 
@@ -146,6 +152,9 @@ public final class AuditVerifyCli {
         if (url == null || !url.startsWith("jdbc:postgresql:")) {
             throw new IllegalArgumentException("必须提供 PostgreSQL JDBC URL：--url jdbc:postgresql://host:5432/database");
         }
+        if (INLINE_JDBC_CREDENTIALS.matcher(url).find()) {
+            throw new IllegalArgumentException("JDBC URL 不得内嵌用户名或密码；请使用 DUNO_DB_USER/DUNO_DB_PASSWORD");
+        }
         if (checkpointPath != null && checkpointOut != null) {
             throw new IllegalArgumentException("--checkpoint 与 --checkpoint-out 不能同时使用");
         }
@@ -192,10 +201,12 @@ public final class AuditVerifyCli {
         return value == null ? "" : value.trim();
     }
 
-    private static String safeMessage(Exception failure) {
+    static String safeMessage(Exception failure) {
         String message = failure.getMessage();
-        return message == null ? failure.getClass().getSimpleName()
-                : message.replaceAll("[\\r\\n]+", " ");
+        if (message == null) return failure.getClass().getSimpleName();
+        String sanitized = URL_USER_INFO.matcher(message).replaceAll("$1:<redacted>@");
+        sanitized = URL_PASSWORD_VALUE.matcher(sanitized).replaceAll("$1=<redacted>");
+        return sanitized.replaceAll("[\\r\\n]+", " ");
     }
 
     private static void usage(String error) {
