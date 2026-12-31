@@ -1,7 +1,10 @@
 package io.duno.server.developer;
 
 import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.UserDataScopeService;
+import io.duno.server.identity.IdentityAccessDeniedException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
@@ -13,10 +16,17 @@ import static org.mockito.Mockito.*;
 class BackupRetentionPolicyServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+
+    @BeforeEach
+    void grantAllScopeForPolicyTests() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, true, false, false));
+    }
 
     @Test
     void rejectsMissingDuplicateOrOutOfRangeKindRulesBeforeWriting() {
-        var service = new BackupRetentionPolicyService(jdbc, authorization);
+        var service = new BackupRetentionPolicyService(jdbc, authorization, dataScopes);
         assertThrows(IllegalArgumentException.class, () -> service.createVersion(
                 List.of(new BackupRetentionPolicyService.PolicyRule("FULL", 30, 3)), "change"));
         assertThrows(IllegalArgumentException.class, () -> service.createVersion(List.of(
@@ -41,6 +51,27 @@ class BackupRetentionPolicyServiceTest {
                 .requireCurrentUserPermission(io.duno.server.identity.PermissionCodes.Developer.MODEL_READ);
         var service = new BackupRetentionPolicyService(jdbc, authorization);
         assertThrows(io.duno.server.identity.IdentityAccessDeniedException.class, () -> service.history(10));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void currentPolicyRequiresAllScopeBeforeDatabaseAccess() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        var service = new BackupRetentionPolicyService(jdbc, authorization, dataScopes);
+        assertThrows(IdentityAccessDeniedException.class, service::current);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void policyChangesRequireAllScopeBeforeDatabaseAccess() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        var service = new BackupRetentionPolicyService(jdbc, authorization, dataScopes);
+        assertThrows(IdentityAccessDeniedException.class, () -> service.createVersion(List.of(
+                new BackupRetentionPolicyService.PolicyRule("FULL", 30, 3),
+                new BackupRetentionPolicyService.PolicyRule("INCREMENTAL", 14, 5),
+                new BackupRetentionPolicyService.PolicyRule("SNAPSHOT", 7, 10)), "change"));
         verifyNoInteractions(jdbc);
     }
 
