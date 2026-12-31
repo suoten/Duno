@@ -10,6 +10,21 @@ import static org.junit.jupiter.api.Assertions.*;
 class ModelReleaseDdlManifestServiceTest {
 
     @Test
+    void releaseTableIdentityMustMatchBothSnapshotAndModelCode() {
+        String expected = DataModelDraftService.physicalTableName("customer_profile");
+        assertTrue(ModelReleaseDdlManifestService.snapshotIdentityMatches(
+                "customer_profile", expected, expected));
+        assertFalse(ModelReleaseDdlManifestService.snapshotIdentityMatches(
+                "customer_profile", "duno_biz_other_12345678", expected));
+        assertFalse(ModelReleaseDdlManifestService.snapshotIdentityMatches(
+                "another_model", expected, expected));
+        assertFalse(ModelReleaseDdlManifestService.snapshotIdentityMatches(
+                "customer_profile", expected, "unexpected_table"));
+        assertFalse(ModelReleaseDdlManifestService.snapshotIdentityMatches(
+                null, expected, expected));
+    }
+
+    @Test
     void onlyCurrentUnmodifiedDraftReleaseCanBeUsedAsFirstInstallTarget() {
         assertTrue(ModelReleaseDdlManifestService.isReleaseCurrent("DRAFT", 5, 2, 2, 4));
         assertFalse(ModelReleaseDdlManifestService.isReleaseCurrent("DRAFT", 6, 2, 2, 4),
