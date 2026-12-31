@@ -64,8 +64,8 @@ public class BackupOperationalAlertService {
 
     @Transactional
     public Alert acknowledge(long alertId, String note) {
-        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        requireAllScope();
         if (alertId < 1) throw new IllegalArgumentException("告警 ID 无效");
         String reason = normalizeNote(note, "确认说明");
         long actor = actorId();
@@ -90,8 +90,8 @@ public class BackupOperationalAlertService {
 
     @Transactional
     public Alert resolveManually(long alertId, String reason) {
-        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        requireAllScope();
         if (alertId < 1) throw new IllegalArgumentException("告警 ID 无效");
         String note = normalizeNote(reason, "关闭原因");
         long actor = actorId();
@@ -116,8 +116,8 @@ public class BackupOperationalAlertService {
 
     @Transactional
     public Alert assign(long alertId, long targetUserId, String note) {
-        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        requireAllScope();
         if (alertId < 1 || targetUserId < 1) throw new IllegalArgumentException("告警或负责人 ID 无效");
         String reason = normalizeNote(note, "分派说明");
         long actor = actorId();
