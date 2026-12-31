@@ -68,7 +68,7 @@ public class ModelReleaseDdlManifestService {
             String modelCode = root.path("modelCode").asText(null);
             String storedSql = root.path("sql").asText(null);
             if (modelCode == null || !modelCode.equals(currentModelCode)
-                    || !release.tableName().equals(DataModelDraftService.physicalTableName(modelCode))
+                    || !snapshotIdentityMatches(modelCode, root.path("tableName").asText(null), release.tableName())
                     || storedSql == null) {
                 throw new IllegalStateException("发布快照模型身份或目标表不一致");
             }
@@ -154,6 +154,13 @@ public class ModelReleaseDdlManifestService {
         }
     }
 
+    static boolean snapshotIdentityMatches(String modelCode, String snapshotTableName,
+                                            String releaseTableName) {
+        return modelCode != null && snapshotTableName != null && releaseTableName != null
+                && snapshotTableName.equals(releaseTableName)
+                && releaseTableName.equals(DataModelDraftService.physicalTableName(modelCode));
+    }
+
     static boolean isReleaseCurrent(String status, int modelVersion, int publishedVersion,
                                     int releaseNumber, int sourceModelVersion) {
         return "DRAFT".equals(status) && modelVersion == sourceModelVersion + 1
@@ -168,7 +175,7 @@ public class ModelReleaseDdlManifestService {
         try {
             var root = JSON.readTree(release.snapshot());
             if (!modelCode.equals(root.path("modelCode").asText(null))
-                    || !expectedTable.equals(DataModelDraftService.physicalTableName(modelCode))) return false;
+                    || !snapshotIdentityMatches(modelCode, root.path("tableName").asText(null), expectedTable)) return false;
             List<DataModelDraftService.FieldDefinition> fields = readFields(release.snapshot());
             List<DataModelDraftService.IndexDefinition> indexes = root.has("indexes")
                     ? JSON.readValue(root.path("indexes").toString(),
