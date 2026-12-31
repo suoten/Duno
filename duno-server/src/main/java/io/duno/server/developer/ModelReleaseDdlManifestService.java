@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,10 +30,13 @@ public class ModelReleaseDdlManifestService {
 
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public ModelReleaseDdlManifestService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public ModelReleaseDdlManifestService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                          UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional(readOnly = true)
@@ -48,6 +52,7 @@ public class ModelReleaseDdlManifestService {
                 rs.getString("status"), rs.getInt("version"), rs.getInt("published_version")) : null,
                 modelId);
         if (modelState == null) throw new IllegalArgumentException("模型不存在");
+        requireModelWithinCurrentScope(modelId);
         String currentModelCode = modelState.modelCode();
         Release release = jdbc.query("""
                 SELECT release_number, source_model_version, table_name, sql_sha256,
@@ -89,9 +94,11 @@ public class ModelReleaseDdlManifestService {
                 if (relation == null || relation.targetModelId() < 1) {
                     throw new IllegalStateException("发布快照包含无效关系目标");
                 }
-                targetModelCodes.computeIfAbsent(relation.targetModelId(), targetId ->
-                        jdbc.queryForObject("SELECT model_code FROM duno_data_model WHERE id = ?",
-                                String.class, targetId));
+                targetModelCodes.computeIfAbsent(relation.targetModelId(), targetId -> {
+                    requireModelWithinCurrentScope(targetId);
+                    return jdbc.queryForObject("SELECT model_code FROM duno_data_model WHERE id = ?",
+                            String.class, targetId);
+                });
             }
 
             var summary = new DataModelDraftService.ModelSummary(modelId, modelCode,
@@ -358,6 +365,16 @@ public class ModelReleaseDdlManifestService {
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    private void requireModelWithinCurrentScope(long modelId) {
+        Long creatorId = jdbc.queryForObject(
+                "SELECT created_by FROM duno_data_model WHERE id = ?", Long.class, modelId);
+        if (creatorId == null) {
+            throw new io.duno.server.identity.IdentityAccessDeniedException(
+                    "数据模型缺少有效创建者，已拒绝访问");
+        }
+        dataScopes.requireUserWithinCurrentScope(creatorId);
     }
 
     private record ModelState(String modelCode, String status, int version, int publishedVersion) { }
