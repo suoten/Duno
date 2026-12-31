@@ -16,7 +16,7 @@
 - 重复准备请求复用既有任务前，服务端会重新锁定任务、迁移记录、审批和模型，并复核迁移计划摘要、发布契约摘要/表名/版本、审批有效期、三方职责分离、草稿/发布版本及任务状态；不能仅凭任务记录存在就直接返回。
 - 服务端 `inspectMigrationTask` 目前始终返回 `executionEnabled=false`，并将“平台尚未开放真实 DDL 执行”列为阻断项。
 - 当前模型发布（`POST /api/v1/developer/models/{id}/releases`）只记录元数据快照，不创建物理表。不能把发布成功理解为数据库表已创建。
-- 新增只读接口 `GET /api/v1/developer/models/{id}/releases/{releaseNumber}/ddl-plan`：从不可变发布快照重建表/索引/外键语句，要求重建 SQL 与已摘要校验的 `snapshot.sql` 完全一致，并检查外键目标发布契约、目标物理表、物理字段类型及有效、就绪且存活的单列唯一索引；同时检查当前 schema 中是否已有对象占用待创建的索引名。现在还会在同一只读事务中固定读取 `current_database()`、`current_schema()` 和 schema `CREATE` 权限，并将目标表、索引和外键依赖的 catalog 查询统一限定到该 schema；缺少 schema、落在 PostgreSQL 系统/临时 schema 或当前角色没有 `CREATE` 权限时均加入阻断项。接口会将数据库名、目标 schema 和权限结果返回给管理界面。返回的执行清单在先验证不可变快照中的规范 SQL 摘要后，再将表、索引所属表和外键两端表转换为显式 schema 限定名称，避免未来执行器依赖 `search_path`；遵循 PostgreSQL 语法，索引名称本身不加 schema 前缀（索引继承所属表的 schema）。该接口只返回执行清单和阻断原因，`executionAvailable` 始终为 `false`。 外键目标模型还必须仍处于有效草稿生命周期，当前草稿版本与最新发布版本保持一致，`published_version` 指向被核验的最新发布；归档、发布版本漂移或模型身份变化都会阻断依赖。 清单还会复核模型仍处于 DRAFT、当前草稿版本仍是该发布快照发布后产生的版本、`published_version` 仍指向所请求发布；任何后续草稿编辑、新发布或归档都会作为阻断项，避免把历史发布误当作当前首次安装目标。同时要求快照内 `modelCode`、`tableName` 与发布记录表名及确定性物理表名三者一致。
+- 新增只读接口 `GET /api/v1/developer/models/{id}/releases/{releaseNumber}/ddl-plan`：从不可变发布快照重建表/索引/外键语句，要求重建 SQL 与已摘要校验的 `snapshot.sql` 完全一致，并检查外键目标发布契约、目标物理表、物理字段类型及有效、就绪且存活的单列唯一索引；同时检查当前 schema 中是否已有对象占用待创建的索引名。现在还会在同一只读事务中固定读取 `current_database()`、`current_schema()` 和 schema `CREATE` 权限，并将目标表、索引和外键依赖的 catalog 查询统一限定到该 schema；输出清单中的表和外键引用均显式限定 schema，索引名称遵循 PostgreSQL 语法不带 schema 前缀、由所属表确定 schema；缺少 schema、落在 PostgreSQL 系统/临时 schema 或当前角色没有 `CREATE` 权限时均加入阻断项。接口会将数据库名、目标 schema 和权限结果返回给管理界面。返回的执行清单在先验证不可变快照中的规范 SQL 摘要后，再将表、索引所属表和外键两端表转换为显式 schema 限定名称，避免未来执行器依赖 `search_path`；遵循 PostgreSQL 语法，索引名称本身不加 schema 前缀（索引继承所属表的 schema）。该接口只返回执行清单和阻断原因，`executionAvailable` 始终为 `false`。 外键目标模型还必须仍处于有效草稿生命周期，当前草稿版本与最新发布版本保持一致，`published_version` 指向被核验的最新发布；归档、发布版本漂移或模型身份变化都会阻断依赖。 清单还会复核模型仍处于 DRAFT、当前草稿版本仍是该发布快照发布后产生的版本、`published_version` 仍指向所请求发布；任何后续草稿编辑、新发布或归档都会作为阻断项，避免把历史发布误当作当前首次安装目标。同时要求快照内 `modelCode`、`tableName` 与发布记录表名及确定性物理表名三者一致。
 
 因此，启用执行必须同时变更数据库状态机、服务端执行器、API、审计事件和 PostgreSQL 集成测试；只删除某个 Java 检查或打开布尔开关是不安全且不完整的。
 
@@ -82,7 +82,7 @@ PostgreSQL 16 集成测试至少覆盖：
 8. 在创建索引或外键时注入失败，验证事务回滚且没有残留表/索引/约束。
 9. 执行事件不可修改/删除，非法状态迁移由 PostgreSQL 拒绝。
 10. 任务的发布契约绑定必须在 PostgreSQL 层不可变，且任务引用的 release/version/hash/table 必须精确匹配；服务端重复准备和任务检查必须重新验证该绑定。
-11. DDL 预检必须固定目标数据库/schema，排除系统和临时 schema，并确认执行数据库角色具备 schema CREATE 权限；所有对象冲突和依赖检查必须使用同一目标 schema。
+11. DDL 预检必须固定目标数据库/schema，排除系统和临时 schema，并确认执行数据库角色具备 schema CREATE 权限；所有对象冲突和依赖检查必须使用同一目标 schema。生成的 CREATE TABLE、CREATE INDEX 所属表、ALTER TABLE 和 REFERENCES 必须显式指向该 schema，并由 PostgreSQL 16 集成测试验证实际语法和 catalog 归属。
 12. 执行后对比物理列、索引、外键，验证所有覆盖维度 IN_SYNC。
 
 ## 后续阶段
