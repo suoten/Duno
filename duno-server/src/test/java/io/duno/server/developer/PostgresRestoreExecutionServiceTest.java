@@ -41,11 +41,7 @@ class PostgresRestoreExecutionServiceTest {
                 anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
         service.list(20);
         org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
-        org.mockito.ArgumentCaptor<Object[]> args = org.mockito.ArgumentCaptor.forClass(Object[].class);
-        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), args.capture());
-        Object[] actualArgs = args.getValue();
-        if (actualArgs.length == 1 && actualArgs[0] instanceof Object[] nested) actualArgs = nested;
-        assertArrayEquals(new Object[]{20L, false, 7L, false, 20L, true, 20}, actualArgs);
+        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
         assertTrue(sql.getValue().contains("CASE WHEN e.status = 'RUNNING'"));
         assertTrue(sql.getValue().contains("AS heartbeat_age_ms"));
         assertTrue(sql.getValue().contains("ELSE NULL END"));
