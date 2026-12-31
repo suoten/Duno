@@ -1,0 +1,90 @@
+package io.duno.server.developer;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ModelReleaseDdlManifestServiceTest {
+
+    @Test
+    void rendersDeterministicForeignKeyStatementsFromValidatedMetadata() {
+        var relation = new DataModelDraftService.ModelRelationDefinition(
+                "account_ref", 7L, "account_id", "id", "RESTRICT", "NO ACTION", 0);
+
+        var statements = ModelReleaseDdlManifestService.renderRelationStatements(
+                "customer_profile", List.of(relation), Map.of(7L, "account"));
+
+        assertEquals(1, statements.size());
+        assertTrue(statements.getFirst().startsWith("ALTER TABLE \""
+                + DataModelDraftService.physicalTableName("customer_profile") + "\""));
+        assertTrue(statements.getFirst().contains("FOREIGN KEY (\"account_id\")"));
+        assertTrue(statements.getFirst().contains("REFERENCES \""
+                + DataModelDraftService.physicalTableName("account") + "\" (\"id\")"));
+        assertTrue(statements.getFirst().endsWith("ON DELETE RESTRICT ON UPDATE NO ACTION;"));
+    }
+
+    @Test
+    void rejectsUnsafeForeignKeyActionsAndMissingTargetCodes() {
+        var invalidAction = new DataModelDraftService.ModelRelationDefinition(
+                "account_ref", 7L, "account_id", "id", "CASCADE; DROP TABLE users", "NO ACTION", 0);
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelReleaseDdlManifestService.renderRelationStatements(
+                        "customer_profile", List.of(invalidAction), Map.of(7L, "account")));
+
+        var missingTarget = new DataModelDraftService.ModelRelationDefinition(
+                "account_ref", 7L, "account_id", "id", "RESTRICT", "NO ACTION", 0);
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelReleaseDdlManifestService.renderRelationStatements(
+                        "customer_profile", List.of(missingTarget), Map.of()));
+    }
+
+    @Test
+    void releaseRelationValidationChecksFieldExistenceUniquenessAndTypeCompatibility() {
+        var source = List.of(
+                new DataModelDraftService.FieldDefinition("account_id", "账户", "INTEGER",
+                        false, false, null, 0),
+                new DataModelDraftService.FieldDefinition("external_ref", "外部编号", "STRING",
+                        false, false, 64, 1));
+        var compatibleTarget = List.of(
+                new DataModelDraftService.FieldDefinition("id", "编号", "INTEGER",
+                        true, true, null, 0),
+                new DataModelDraftService.FieldDefinition("external_ref", "外部编号", "STRING",
+                        false, true, 64, 1));
+
+        var toId = new DataModelDraftService.ModelRelationDefinition(
+                "account_ref", 7L, "account_id", "id", "NO ACTION", "NO ACTION", 0);
+        assertNull(ModelReleaseDdlManifestService.validateRelation(source, toId, compatibleTarget));
+
+        var toUniqueField = new DataModelDraftService.ModelRelationDefinition(
+                "external_ref", 7L, "external_ref", "external_ref", "NO ACTION", "NO ACTION", 0);
+        assertNull(ModelReleaseDdlManifestService.validateRelation(source, toUniqueField, compatibleTarget));
+
+        var toNonUnique = new DataModelDraftService.ModelRelationDefinition(
+                "external_ref", 7L, "external_ref", "account_id", "NO ACTION", "NO ACTION", 0);
+        assertTrue(ModelReleaseDdlManifestService.validateRelation(source, toNonUnique, compatibleTarget)
+                .contains("单列唯一性"));
+
+        var mismatchedType = new DataModelDraftService.ModelRelationDefinition(
+                "external_ref", 7L, "external_ref", "id", "NO ACTION", "NO ACTION", 0);
+        assertTrue(ModelReleaseDdlManifestService.validateRelation(source, mismatchedType, compatibleTarget)
+                .contains("类型或长度不兼容"));
+
+        var missingSource = new DataModelDraftService.ModelRelationDefinition(
+                "missing_ref", 7L, "missing", "id", "NO ACTION", "NO ACTION", 0);
+        assertTrue(ModelReleaseDdlManifestService.validateRelation(source, missingSource, compatibleTarget)
+                .contains("不存在的字段"));
+    }
+
+    @Test
+    void rejectsNullOrMalformedRelationContracts() {
+        assertTrue(ModelReleaseDdlManifestService.validateRelation(List.of(), null, List.of())
+                .contains("无效"));
+        var malformed = new DataModelDraftService.ModelRelationDefinition(
+                "bad;code", 7L, "account_id", "id", "NO ACTION", "NO ACTION", 0);
+        assertTrue(ModelReleaseDdlManifestService.validateRelation(List.of(), malformed, List.of())
+                .contains("无效"));
+    }
+}
