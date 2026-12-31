@@ -66,6 +66,7 @@ public class UserSessionRegistryService {
         return list(userId(username), currentSessionId);
     }
 
+    @Transactional
     public boolean revoke(String username, String sessionHash) {
         return revoke(userId(username), sessionHash);
     }
