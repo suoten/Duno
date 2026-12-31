@@ -23,10 +23,11 @@ Duno 使用 Spring Security 的服务端 HTTP Session。V89 增加共享 Postgre
 - IP 取 Servlet 容器提供的 remote address，不直接信任客户端传入的 `X-Forwarded-For`。
 - User-Agent 截断为最多 512 个字符。
 - 会话清单仅查询当前用户，不能通过参数读取其他账户的会话。
+- 后台维护任务默认每天运行一次，启动后延迟 2 分钟首次执行；仅清理已过期或已撤销超过保留期限的记录，默认保留 90 天。每轮最多删除 500 条，并使用 `FOR UPDATE SKIP LOCKED`，允许多实例并发执行而不争抢同一批记录。
 - 撤销操作写入 `duno_security_event`，审计详情只保留摘要前缀。
 
 ## 验证与边界
 
 单元测试覆盖摘要生成、MFA 完成会话登记、挑战会话排除、撤销与登记并发竞争、撤销审计和会话失效。Flyway V89 建立会话表及索引。
 
-安全中心已提供会话清单、当前会话标记、手动刷新和会话撤销 UI。仍未提供设备指纹、地理位置推断、主动推送式跨节点失效通知或定期清理历史过期记录；跨节点撤销依赖目标会话下一次请求触发过滤器。代理环境下的真实客户端 IP 需要在受信任反向代理和 Spring ForwardedHeader 策略配置后另行验收。
+安全中心已提供会话清单、当前会话标记、手动刷新和会话撤销 UI。仍未提供设备指纹、地理位置推断、主动推送式跨节点失效通知或主动推送式跨节点失效通知；历史会话元数据按默认 90 天保留期限定期清理，清理参数可通过 `DUNO_SESSION_RETENTION_DAYS`、`DUNO_SESSION_CLEANUP_BATCH_SIZE`、`DUNO_SESSION_CLEANUP_INTERVAL_MS` 和 `DUNO_SESSION_CLEANUP_INITIAL_DELAY_MS` 调整；跨节点撤销依赖目标会话下一次请求触发过滤器。代理环境下的真实客户端 IP 需要在受信任反向代理和 Spring ForwardedHeader 策略配置后另行验收。
