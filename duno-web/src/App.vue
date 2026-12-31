@@ -1029,7 +1029,7 @@ type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
 type ModelMigrationRecord = { id: number; modelId: number; fromRelease: number; targetDraftVersion: number; tableName: string; planSha256: string; integrityVerified: boolean; created: boolean; snapshot: string }
 type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: number; planSha256: string; decision: 'APPROVED' | 'REJECTED'; decidedBy: number; decidedAt: string; expiresAt: string | null; decisionNote: string; valid: boolean }
 type ModelMigrationPreflight = { id: number; migrationRecordId: number; modelId: number; planSha256: string; preflightSha256: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; reviewReady: boolean; executionEnabled: boolean; blockers: string[]; recordedAt: string; expiresAt: string; snapshot: string }
-type ModelMigrationPreflightHistoryItem = { id: number; migrationRecordId: number; modelId: number; planSha256: string; preflightSha256: string; integrityVerified: boolean; reviewReady: boolean; latest: boolean; recordedAt: string; expiresAt: string; withinValidityWindow: boolean; blockers: string[]; snapshot: string }
+type ModelMigrationPreflightHistoryItem = { id: number; migrationRecordId: number; modelId: number; planSha256: string; preflightSha256: string; integrityVerified: boolean; reviewReady: boolean; latest: boolean; recordedBy: number; recordedAt: string; expiresAt: string; withinValidityWindow: boolean; blockers: string[]; snapshot: string }
 type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
 type ModelMigrationTaskEvent = { id: number; taskId: number; eventType: string; fromStatus: string | null; toStatus: string; actorUserId: number; detail: string; occurredAt: string }
 type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; taskCreatorIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; installReleaseNumber: number | null; installReleaseSha256: string | null; installTableName: string | null; installManifestSha256: string | null; installManifestBound: boolean; installManifestIntegrityVerified: boolean; installDatabaseName: string | null; installSchemaName: string | null; installManifestBoundAt: string | null; installManifestStatementCount: number; approvalExpiresAt: string | null; blockers: string[] }
@@ -2725,7 +2725,8 @@ watch(securityTab, (tab) => {
                     <div v-for="evidence in modelMigrationPreflightHistory[record.id]" :key="evidence.id" class="model-migration-change">
                       <strong>预检 #{{ evidence.id }} · {{ evidence.latest ? '最新记录' : '历史记录' }}</strong>
                       <span>{{ evidence.reviewReady ? '预检通过' : '存在阻断项' }} · {{ evidence.integrityVerified ? '快照摘要有效' : '快照完整性异常' }} · {{ evidence.withinValidityWindow ? '记录时间有效' : '已过期或时间异常' }}</span>
-                      <small>记录时间：{{ new Date(evidence.recordedAt).toLocaleString() }} · 到期：{{ new Date(evidence.expiresAt).toLocaleString() }}</small>
+                      <small>记录人用户 ID：{{ evidence.recordedBy }} · 记录时间：{{ new Date(evidence.recordedAt).toLocaleString() }}</small>
+                      <small>到期：{{ new Date(evidence.expiresAt).toLocaleString() }}</small>
                       <small>SHA-256：{{ evidence.preflightSha256 }}</small>
                       <small v-if="evidence.blockers.length">{{ evidence.blockers.join('；') }}</small>
                     </div>
