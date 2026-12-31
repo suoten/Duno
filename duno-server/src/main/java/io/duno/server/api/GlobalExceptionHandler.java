@@ -7,6 +7,8 @@ import io.duno.server.identity.UsernameAlreadyExistsException;
 import io.duno.server.developer.DataModelVersionConflictException;
 import io.duno.server.developer.ModelRecordNotFoundException;
 import io.duno.server.developer.ModelRecordVersionConflictException;
+import io.duno.server.developer.ModelRecordRelationTargetNotFoundException;
+import io.duno.server.developer.ModelRecordUniqueConflictException;
 import io.duno.server.security.MfaAuthenticationException;
 import io.duno.server.security.MfaChallengeRequiredException;
 import io.duno.server.security.MfaEnrollmentRateLimitException;
@@ -57,6 +59,20 @@ public class GlobalExceptionHandler {
             ModelRecordNotFoundException exception, HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.failure(
                 "MODEL_RECORD_NOT_FOUND", exception.getMessage(), traceId(request)));
+    }
+
+    @ExceptionHandler(ModelRecordRelationTargetNotFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleModelRecordRelationTargetNotFound(
+            ModelRecordRelationTargetNotFoundException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.failure(
+                "MODEL_RECORD_RELATION_TARGET_NOT_FOUND", exception.getMessage(), traceId(request)));
+    }
+
+    @ExceptionHandler(ModelRecordUniqueConflictException.class)
+    public ResponseEntity<ApiResponse<Void>> handleModelRecordUniqueConflict(
+            ModelRecordUniqueConflictException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.failure(
+                "MODEL_RECORD_UNIQUE_CONFLICT", exception.getMessage(), traceId(request)));
     }
 
     @ExceptionHandler(ModelRecordVersionConflictException.class)
