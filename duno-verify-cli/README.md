@@ -8,7 +8,18 @@
 - PostgreSQL 数据库连接
 - 具备 `duno_security_event` 表 SELECT 权限的专用数据库账号
 
-建议创建只读核验账号，并通过环境变量注入凭据。不要把密码写入命令行参数、脚本或版本库。
+建议创建专用只读核验账号，并仅授予审计事件表的 SELECT 权限；不要使用应用写入账号、数据库所有者或超级用户运行核验。最小权限示例（请由 DBA 在目标数据库执行，并通过密钥管理系统设置强密码）：
+
+```sql
+CREATE ROLE duno_audit_reader LOGIN PASSWORD '<由密钥管理系统生成的强密码>';
+GRANT CONNECT ON DATABASE duno TO duno_audit_reader;
+GRANT USAGE ON SCHEMA public TO duno_audit_reader;
+GRANT SELECT ON TABLE public.duno_security_event TO duno_audit_reader;
+```
+
+不要授予该账号 INSERT、UPDATE、DELETE、DDL、表所有权或 `pg_read_all_data` 等宽泛权限。CI 会使用独立只读账号实际运行检查点导出/比对，并验证其无法写入、修改或删除审计事件。
+
+通过环境变量注入凭据。不要把密码写入命令行参数、脚本或版本库。
 
 ## 构建
 
