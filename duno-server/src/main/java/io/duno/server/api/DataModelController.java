@@ -168,6 +168,16 @@ public class DataModelController {
         return ApiResponse.ok(models.migrationPreflight(recordId), traceId(request));
     }
 
+    @GetMapping("/migration-records/{recordId}/preflight-evidence")
+    public ApiResponse<List<DataModelDraftService.MigrationPreflightHistoryItem>> migrationPreflightHistory(
+            @PathVariable long recordId,
+            @RequestParam(defaultValue = "0") long afterId,
+            @RequestParam(defaultValue = "50") int limit,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.listMigrationPreflightHistory(recordId, afterId, limit),
+                traceId(request));
+    }
+
     @PostMapping("/migration-records/{recordId}/preflight")
     public ApiResponse<DataModelDraftService.MigrationPreflightEvidence> recordMigrationPreflight(
             @PathVariable long recordId, HttpServletRequest request) {
