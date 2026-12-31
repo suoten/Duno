@@ -373,10 +373,11 @@ public class DataModelController {
             boolean required,
             boolean uniqueValue,
             @Min(1) @Max(4000) Integer lengthLimit,
-            @Min(0) int sortOrder) {
+            @Min(0) int sortOrder,
+            boolean sensitive) {
         FieldDefinition toDefinition() {
             return new FieldDefinition(fieldCode, fieldName, fieldType, required,
-                    uniqueValue, lengthLimit, sortOrder);
+                    uniqueValue, lengthLimit, sortOrder, sensitive);
         }
     }
 }
