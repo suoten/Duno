@@ -8,7 +8,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.sql.Timestamp;
 import java.util.HexFormat;
 import java.util.List;
 
@@ -36,11 +35,11 @@ public class UserSessionRegistryService {
     @Transactional
     public boolean touch(String username, String sessionId, int maxInactiveSeconds,
                          String remoteAddress, String userAgent) {
-        Integer userId;
+        Long userId;
         try {
             userId = jdbc.queryForObject(
                     "SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
-                    Integer.class, username);
+                    Long.class, username);
         } catch (EmptyResultDataAccessException missing) {
             return false;
         }
