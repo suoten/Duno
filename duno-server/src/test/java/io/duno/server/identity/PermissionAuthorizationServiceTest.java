@@ -103,13 +103,15 @@ class PermissionAuthorizationServiceTest {
     void fieldPermissionLookupReturnsGrantStateWithoutWeakeningRequiredChecks() {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("alice", "n/a", List.of()));
+        String readPermission = PermissionCodes.DataModel.fieldReadPermissionCode("customer_profile", "tax_identifier");
+        String writePermission = PermissionCodes.DataModel.fieldWritePermissionCode("customer_profile", "tax_identifier");
         when(jdbc.queryForObject(anyString(), eq(Integer.class),
-                eq("alice"), eq("data.customer_profile.field.tax_identifier_ab12cd34ef56.read"))).thenReturn(1);
+                eq("alice"), eq(readPermission))).thenReturn(1);
         when(jdbc.queryForObject(anyString(), eq(Integer.class),
-                eq("alice"), eq("data.customer_profile.field.tax_identifier_ab12cd34.write"))).thenReturn(0);
+                eq("alice"), eq(writePermission))).thenReturn(0);
 
-        assertTrue(service.hasCurrentUserPermission("data.customer_profile.field.tax_identifier_ab12cd34.read"));
-        assertFalse(service.hasCurrentUserPermission("data.customer_profile.field.tax_identifier_ab12cd34.write"));
+        assertTrue(service.hasCurrentUserPermission(readPermission));
+        assertFalse(service.hasCurrentUserPermission(writePermission));
     }
 
     @Test
