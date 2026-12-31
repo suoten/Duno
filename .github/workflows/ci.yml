@@ -487,6 +487,15 @@ jobs:
               RAISE EXCEPTION 'Migration task did not retain its exact release contract';
             END IF;
 
+            BEGIN
+              INSERT INTO duno_data_model_migration_task_event
+                  (task_id, event_type, from_status, to_status, actor_user_id, detail)
+              VALUES (v_task_id, 'TASK_INSTALL_MANIFEST_BOUND', 'PREPARED', 'PREPARED',
+                      v_task_actor_id, 'must not precede persisted manifest');
+              RAISE EXCEPTION 'Expected install manifest event to require a persisted binding';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+
             UPDATE duno_data_model_migration_task
                SET install_manifest_sha256 = repeat('a', 64),
                    install_database_name = current_database(),
@@ -509,6 +518,19 @@ jobs:
                    AND install_manifest_bound_at IS NOT NULL
             ) THEN
               RAISE EXCEPTION 'Migration task did not retain its immutable install manifest';
+            END IF;
+
+            INSERT INTO duno_data_model_migration_task_event
+                (task_id, event_type, from_status, to_status, actor_user_id, detail)
+            VALUES (v_task_id, 'TASK_INSTALL_MANIFEST_BOUND', 'PREPARED', 'PREPARED',
+                    v_task_actor_id, 'CI persisted install manifest binding');
+            IF NOT EXISTS (
+                SELECT 1 FROM duno_data_model_migration_task_event
+                 WHERE task_id = v_task_id
+                   AND event_type = 'TASK_INSTALL_MANIFEST_BOUND'
+                   AND from_status = 'PREPARED' AND to_status = 'PREPARED'
+            ) THEN
+              RAISE EXCEPTION 'Expected append-only install manifest binding event';
             END IF;
 
             BEGIN
