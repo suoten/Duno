@@ -1020,6 +1020,63 @@ class DataModelDraftServiceTest {
                 () -> DataModelDraftService.buildCrudSourcePreview(invalid));
     }
 
+    @Test
+    void openApiPreviewExportsReleaseBoundOpenApi31SchemasAndPermissions() throws Exception {
+        var model = new DataModelDraftService.ModelSummary(
+                9L, "customer_profile", "Customer profile", null, "DRAFT", 3, 2,
+                java.time.Instant.parse("2026-12-31T00:00:00Z"));
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition(
+                        "display_name", "Display name", "STRING", true, false, 120, 0),
+                new DataModelDraftService.FieldDefinition(
+                        "is_active", "Active", "BOOLEAN", false, false, null, 1),
+                new DataModelDraftService.FieldDefinition(
+                        "registered_on", "Registered on", "DATE", false, false, null, 2));
+        var contract = DataModelDraftService.buildCrudContract(
+                model, 2, "duno_biz_customer_profile_a1b2c3d4",
+                "a".repeat(64), fields, List.of());
+
+        var first = DataModelDraftService.buildOpenApiPreview(contract);
+        var second = DataModelDraftService.buildOpenApiPreview(contract);
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(first.document());
+
+        assertEquals("3.1.0", json.path("openapi").asText());
+        assertEquals("release-2", json.path("info").path("version").asText());
+        assertEquals("data.customer_profile.read",
+                json.path("paths").path("/api/v1/data/customer_profile")
+                        .path("get").path("x-duno-required-permission").asText());
+        assertEquals(0, json.path("paths").path("/api/v1/data/customer_profile")
+                .path("get").path("parameters").get(0).path("schema").path("minimum").asInt());
+        assertEquals("CreateRecord",
+                json.path("paths").path("/api/v1/data/customer_profile")
+                        .path("post").path("requestBody").path("content")
+                        .path("application/json").path("schema").path("$ref").asText()
+                        .replace("#/components/schemas/", ""));
+        assertTrue(json.path("paths").path("/api/v1/data/customer_profile")
+                .path("post").path("parameters").isMissingNode());
+        assertEquals("int64", json.path("paths").path("/api/v1/data/customer_profile/{id}")
+                .path("get").path("parameters").get(0).path("schema").path("format").asText());
+        assertTrue(json.path("components").path("schemas").path("CreateRecord")
+                .path("required").toString().contains("display_name"));
+        assertEquals(120, json.path("components").path("schemas").path("CreateRecord")
+                .path("properties").path("display_name").path("maxLength").asInt());
+        assertEquals("date", json.path("components").path("schemas").path("CreateRecord")
+                .path("properties").path("registered_on").path("format").asText());
+        assertFalse(first.document().contains("\"delete\""));
+        assertEquals(first.document(), second.document());
+        assertEquals(sha256ForTest(first.document()), first.documentSha256());
+        assertEquals("a".repeat(64), first.releaseSha256());
+    }
+
+    @Test
+    void openApiPreviewRejectsInvalidModelIdentifier() {
+        var invalid = new DataModelDraftService.CrudContract(
+                9L, "Invalid-Model", "Invalid", 1, "table", "a".repeat(64), "/api",
+                List.of(), List.of(), List.of(), List.of());
+        assertThrows(IllegalArgumentException.class,
+                () -> DataModelDraftService.buildOpenApiPreview(invalid));
+    }
+
     private static String sha256ForTest(String value) {
         try {
             return java.util.HexFormat.of().formatHex(
