@@ -22,6 +22,7 @@ All endpoints require an authenticated session and check a database-backed permi
 | POST | /api/v1/developer/models/{id}/migration-records | developer.model.manage | Persist a deduplicated migration-plan snapshot (does not execute DDL) |
 | GET | /api/v1/developer/models/{id}/migration-approvals | developer.model.read | List approval decisions and validity |
 | GET | /api/v1/developer/models/migration-records/{recordId}/preflight | developer.model.read | Check snapshot integrity, approval expiry and current draft/release versions (read-only) |
+| GET | /api/v1/developer/models/migration-records/{recordId}/preflight-evidence?afterId={cursor}&limit={size} | developer.model.read | Read immutable persisted preflight evidence history in bounded pages (default 50, maximum 200) |
 | POST | /api/v1/developer/models/migration-records/{recordId}/tasks | developer.model.manage | Create or return an idempotent PREPARED task after locking and rechecking the approved plan |
 | GET | /api/v1/developer/models/{id}/migration-tasks | developer.model.read | List migration tasks and current status |
 | GET | /api/v1/developer/models/migration-tasks/{taskId}/inspection | developer.model.read | Recheck task/plan integrity, approval expiry, draft versions and fail-closed execution availability |
