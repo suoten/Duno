@@ -2,6 +2,7 @@ package io.duno.server.developer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -56,6 +57,16 @@ class BackupRetentionEvaluationServiceTest {
         verify(jdbc).queryForObject(contains("INSERT INTO duno_backup_retention_evaluation"),
                 any(RowMapper.class), eq(7), eq(3), eq(200), eq(300L), eq(6L), eq(120L), eq(3L),
                 anyString(), anyString(), anyString(), anyString(), eq(1L), anyString());
+    }
+
+    @Test
+    void globalEvaluationHistoryIsHiddenFromNonAllScopeAccounts() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        var service = new BackupRetentionEvaluationService(jdbc, retention, policies, authorization, dataScopes, mapper);
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.history(20));
+        verifyNoInteractions(jdbc);
     }
 
     @Test
