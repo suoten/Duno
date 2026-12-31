@@ -150,6 +150,23 @@ public class DataModelController {
         return ApiResponse.ok(models.listMigrationTaskEvents(taskId, afterId, limit), traceId(request));
     }
 
+    @PostMapping("/migration-tasks/{taskId}/execution-attempts")
+    public ApiResponse<DataModelDraftService.MigrationExecutionAttempt> recordBlockedExecutionAttempt(
+            @PathVariable long taskId, @Valid @RequestBody ExecutionAttemptRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.recordBlockedMigrationExecutionAttempt(taskId, body.idempotencyKey()),
+                traceId(request));
+    }
+
+    @GetMapping("/migration-tasks/{taskId}/execution-attempts")
+    public ApiResponse<List<DataModelDraftService.MigrationExecutionAttempt>> migrationExecutionAttempts(
+            @PathVariable long taskId,
+            @RequestParam(defaultValue = "0") long afterId,
+            @RequestParam(defaultValue = "100") int limit,
+            HttpServletRequest request) {
+        return ApiResponse.ok(models.listMigrationExecutionAttempts(taskId, afterId, limit), traceId(request));
+    }
+
     @PostMapping("/migration-tasks/{taskId}/cancel")
     public ApiResponse<DataModelDraftService.MigrationTask> cancelMigrationTask(
             @PathVariable long taskId, HttpServletRequest request) {
@@ -252,6 +269,8 @@ public class DataModelController {
 
     public record PublishRequest(@Min(1) int expectedVersion) { }
     public record MigrationDecisionRequest(@Size(max = 1000) String note) { }
+    public record ExecutionAttemptRequest(
+            @NotBlank @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._:-]{7,127}") String idempotencyKey) { }
 
     public record ModelDraftRequest(
             @NotBlank @Pattern(regexp = "[a-z][a-z0-9_]{1,62}") String modelCode,
