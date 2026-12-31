@@ -2,7 +2,7 @@
 
 ## Scope in this release
 
-The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Drafts now include declarative index definitions (single/composite and unique/non-unique); index identifiers and referenced fields are validated against the draft field catalog. Publishing records fields, index metadata, generated table/index SQL and its SHA-256 digest in the immutable release snapshot. This remains a metadata and preview capability: it does not create physical business tables, execute user-authored SQL, register runtime CRUD endpoints, or generate standalone application source code. An integrity-checked CRUD API contract preview is available for immutable releases; it describes future routes and validation but is not a live API. Migration V99 registers model-scoped `read`, `create` and `update` permission catalog entries for existing and newly created models. These permissions are not granted automatically; administrators must assign them to ordinary roles through the existing audited role-permission workflow. Runtime CRUD routes remain disabled.
+The developer workspace stores data-model metadata and immutable release contracts. It supports model draft creation, listing, detail retrieval, draft updates, archival, read-only SQL preview, and versioned release snapshots. Drafts include declarative index and relation definitions. Publishing records field security metadata, indexes, relations, generated table/index SQL and its SHA-256 digest in the immutable release snapshot. The runtime now provides LIST/READ/CREATE/UPDATE operations through the developer records API, including model-level grants, row-data scope, optimistic concurrency, write auditing and scoped relation reads. This still does not create physical business tables, execute user-authored SQL, register generated /api/v1/data/{modelCode} routes or generate files into a project. CRUD contract/source/OpenAPI previews remain release-bound descriptions and scaffolds. Migration V99 registers model-scoped CRUD permission catalog entries; migration V100 adds opt-in sensitive-field metadata and separate field READ/WRITE permission catalog entries. Neither migration grants these permissions to ordinary roles; administrators must assign them through the existing audited role-permission workflow. DDL execution remains disabled.
 
 ## API
 
@@ -56,7 +56,7 @@ The endpoint always uses the model's latest published release; clients cannot ch
 
 The query selects only the immutable release's allow-listed fields plus `id`, `created_by`, `updated_by`, `version`, `created_at` and `updated_at`; it never uses `SELECT *`. Ordering is fixed to descending record ID. Page size is limited to 100 and values are bound parameters.
 
-This is the first live business-record read path, not a complete CRUD runtime. CREATE and UPDATE are not exposed; DELETE is not exposed; relation traversal, column-level permission filtering, tenant isolation, soft delete, and write auditing remain outstanding. The query does not create tables or execute DDL. A model with no physical table matching its latest published contract fails closed.
+LIST and READ are live business-record operations. CREATE and UPDATE are also exposed through the same release-bound service with field validation, unique-conflict handling, optimistic concurrency and transactional write audit. DELETE remains unavailable. Sensitive fields are excluded from SELECT projections unless the caller has the field-specific read grant; list and relation responses report redactedFields. Writes to submitted sensitive fields require a separate field-specific write grant. Ordinary fields preserve the previous model-level permission behavior. The query does not create tables or execute DDL. A model with no physical table matching its latest published contract fails closed.
 
 ## Read, create and optimistic update runtime operations
 
@@ -72,13 +72,13 @@ STRING/TEXT/INTEGER/DECIMAL/BOOLEAN/DATE/DATETIME values are type checked; numer
 
 When a write supplies a relation field, the service loads the relation only from the integrity-verified source release snapshot, resolves the target model's latest integrity-verified release, requires target-model READ permission, applies the target creator/data-row scope in the existence query, and verifies that the target field is still present, unique and type-compatible. Missing and out-of-scope targets share HTTP 404 (`MODEL_RECORD_RELATION_TARGET_NOT_FOUND`). Database unique violations during CREATE/UPDATE return HTTP 409 (`MODEL_RECORD_UNIQUE_CONFLICT`) rather than an opaque 500.
 
-These APIs do not create or alter physical tables. Because the platform's DDL executor remains disabled, a model without an already-existing physical table matching its latest published release still fails closed. Relation traversal, column-level permission filtering, tenant isolation, soft delete, and full read-access audit remain outstanding; this is not yet a production-complete CRUD runtime.
+These APIs do not create or alter physical tables. Because the platform's DDL executor remains disabled, a model without an already-existing physical table matching its latest published release still fails closed. Single-level relation reads now enforce READ permission and row scope independently on source and target models. Field-level sensitive read/write controls are available, but tenant isolation, soft delete, multi-hop relation traversal, and a complete read-access audit remain outstanding; this is not yet a production-complete CRUD runtime.
 
 ## Business record row-scope predicate groundwork
 
 A reusable `ModelRecordDataScopeSql` helper now builds parameterized predicates against the system-managed `created_by` column. It covers SELF, DEPARTMENT and DEPARTMENT_TREE policies, unions permissions from multiple active roles, always retains the actor's own records, and uses a cycle-safe recursive `UNION` for department trees. The table alias is allow-listed and all values remain bind parameters; a missing actor department cannot broaden access.
 
-This helper is not yet connected to a business-record controller or query because runtime CRUD is still disabled. Any future LIST/READ/UPDATE implementation must apply the predicate in the database statement itself (including the UPDATE target row), not filter results after retrieval. CREATE must set `created_by` from the authenticated principal. Row-scope predicate tests are not evidence of an enabled CRUD endpoint or tenant isolation.
+This helper is connected to LIST/READ/CREATE/UPDATE and relation reads. The predicate is applied in the database statement itself, including the UPDATE target row and both sides of relation lookup. CREATE sets `created_by` from the authenticated principal. This creator-based scope is not tenant isolation.
 
 ## System-managed business record columns
 
@@ -89,6 +89,16 @@ New physical-table SQL previews now include three columns that are not user-defi
 - `version BIGINT NOT NULL DEFAULT 1`: optimistic concurrency token; a future UPDATE must compare the submitted version and increment it atomically, returning a conflict when no row matches.
 
 The read-only schema-drift comparison recognizes these columns as part of the generated physical contract. These columns are metadata/DDL-preview groundwork only: no runtime business table is created by this change, and no CRUD route is enabled. `tenant_id` and `deleted_at` remain reserved identifiers but are intentionally not generated until tenant lifecycle/isolation and soft-delete/retention policies are designed and tested. The current creator-based data-scope model must not be mistaken for tenant isolation.
+
+## Sensitive field permissions
+
+Migration V100 adds a sensitive boolean to model field metadata, defaulting to false. Existing fields remain non-sensitive, so existing roles and clients retain their current behavior unless a model author explicitly marks a field sensitive. The immutable release snapshot carries this flag; old snapshots without it deserialize as non-sensitive for compatibility.
+
+For each field, V100 registers two deterministic permission catalog entries without granting either to any role: data.{modelCode}.field.{fieldToken}.read and data.{modelCode}.field.{fieldToken}.write. The field token contains a short field-code prefix and a digest of the model/field identity so the full permission code always fits the catalog's 128-character limit. The same algorithm is centralized in PermissionCodes.DataModel.
+
+LIST and READ omit sensitive columns from SQL projection when the caller lacks the field READ grant; LIST and relation responses also return redactedFields so clients can distinguish an omitted protected value from an ordinary null. Single-record READ preserves its existing map response shape and omits unauthorized sensitive keys. Relation lookup through a sensitive source field requires that source field's READ grant; the target model applies its own field READ grants independently. CREATE/UPDATE require the field WRITE grant only for sensitive fields included in the submitted values. Read and write grants are independent. Administrators assign these catalog permissions using the existing audited role-permission workflow; no grant is inherited from the model-level CRUD permission.
+
+The model editor exposes the sensitive flag, and the CRUD/OpenAPI contract previews expose the corresponding permission identifiers. Changing a field's sensitivity is classified as a SECURITY change requiring manual review; it does not generate or execute physical DDL. The DDL executor remains disabled.
 
 ## Model-scoped CRUD permissions
 
