@@ -2,6 +2,7 @@ package io.duno.server.developer;
 
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,10 +35,13 @@ public class RestoreReportService {
 
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public RestoreReportService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public RestoreReportService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                 UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional(readOnly = true)
@@ -62,6 +66,8 @@ public class RestoreReportService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("备份记录不存在");
         }
+
+        dataScopes.requireUserWithinCurrentScope(artifact.createdBy());
 
         List<PlatformVerificationEvidence> verifications = jdbc.query("""
                 SELECT id, status, observed_sha256, observed_size_bytes, detail, verified_by, verified_at
