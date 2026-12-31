@@ -190,6 +190,31 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void relationReadCompatibilityRequiresUniqueMatchingTargetOrNumericId() {
+        var sourceString = new DataModelDraftService.FieldDefinition(
+                "customer_code", "Customer code", "STRING", false, false, 40, 0);
+        var targetFields = List.of(new DataModelDraftService.FieldDefinition(
+                "code", "Code", "STRING", false, true, 40, 0));
+        var target = new ModelRecordQueryService.ReleaseContractForTest(targetFields);
+        assertDoesNotThrow(() -> ModelRecordQueryService.validateRelationFieldCompatibility(
+                sourceString, target.toReleaseContract(), "code"));
+
+        var nonUnique = List.of(new DataModelDraftService.FieldDefinition(
+                "code", "Code", "STRING", false, false, 40, 0));
+        assertThrows(IllegalStateException.class, () -> ModelRecordQueryService.validateRelationFieldCompatibility(
+                sourceString, new ModelRecordQueryService.ReleaseContractForTest(nonUnique).toReleaseContract(), "code"));
+        assertThrows(IllegalStateException.class, () -> ModelRecordQueryService.validateRelationFieldCompatibility(
+                sourceString, target.toReleaseContract(), "missing"));
+
+        var integer = new DataModelDraftService.FieldDefinition(
+                "customer_id", "Customer ID", "INTEGER", false, false, null, 0);
+        assertDoesNotThrow(() -> ModelRecordQueryService.validateRelationFieldCompatibility(
+                integer, target.toReleaseContract(), "id"));
+        assertThrows(IllegalStateException.class, () -> ModelRecordQueryService.validateRelationFieldCompatibility(
+                sourceString, target.toReleaseContract(), "id"));
+    }
+
+    @Test
     void createValueValidationRequiresRequiredFieldsAndRejectsSystemColumns() {
         var fields = List.of(
                 new DataModelDraftService.FieldDefinition("display_name", "Display name", "STRING", true, false, 40, 0),
