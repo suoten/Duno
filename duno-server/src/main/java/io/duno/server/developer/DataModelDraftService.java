@@ -63,11 +63,11 @@ public class DataModelDraftService {
                 SELECT m.id, m.model_code, m.model_name, m.description, m.status,
                        m.version, COUNT(f.id) AS field_count, m.updated_at
                   FROM duno_data_model m
-                  LEFT JOIN duno_user owner ON owner.id = m.created_by
+                  LEFT JOIN duno_user creator_user ON creator_user.id = m.created_by
                   LEFT JOIN duno_data_model_field f ON f.model_id = m.id
                  WHERE (? = TRUE OR m.created_by = ?
-                        OR (? = TRUE AND owner.department_id = ?)
-                        OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
+                        OR (? = TRUE AND creator_user.department_id = ?)
+                        OR (? = TRUE AND creator_user.department_id IN (SELECT id FROM actor_department_tree)))
                  GROUP BY m.id
                  ORDER BY m.updated_at DESC, m.id DESC
                 """, (rs, rowNum) -> new ModelSummary(
@@ -548,7 +548,7 @@ public class DataModelDraftService {
     }
 
     private List<ModelRelationDefinition> loadRelations(long modelId) {
-        return jdbc.query("""
+        List<ModelRelationDefinition> relations = jdbc.query("""
                 SELECT relation_code, target_model_id, source_field_code, target_field_code,
                        on_delete, on_update, sort_order
                   FROM duno_data_model_relation WHERE source_model_id = ?
@@ -557,6 +557,8 @@ public class DataModelDraftService {
                 rs.getString("relation_code"), rs.getLong("target_model_id"),
                 rs.getString("source_field_code"), rs.getString("target_field_code"),
                 rs.getString("on_delete"), rs.getString("on_update"), rs.getInt("sort_order")), modelId);
+        relations.forEach(relation -> requireModelWithinCurrentScope(relation.targetModelId()));
+        return relations;
     }
 
     private String renderRelationSql(String sourceModelCode, List<ModelRelationDefinition> relations) {
