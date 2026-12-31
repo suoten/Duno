@@ -87,6 +87,7 @@ public class BackupQuarantineService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null) throw new IdentityAccessDeniedException("无法解析当前账户数据范围，已拒绝访问");
         return jdbc.query("""
             WITH RECURSIVE actor_department_tree(id) AS (
                 SELECT id FROM duno_department WHERE id = ?
