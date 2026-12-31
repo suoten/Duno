@@ -6,10 +6,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Builds a parameterized row-visibility predicate for future model-record queries.
+ * Builds a parameterized row-visibility predicate for model-record SELECT and UPDATE statements.
  *
- * <p>This helper is intentionally not wired to a CRUD endpoint yet. Callers must
- * combine the predicate with their SELECT/UPDATE/DELETE statement and bind every
+ * <p>Runtime record LIST, READ and UPDATE operations use this predicate. Callers must
+ * combine the predicate with their SQL statement and bind every
  * parameter in order. The physical table's created_by column is server-managed.</p>
  */
 public final class ModelRecordDataScopeSql {
