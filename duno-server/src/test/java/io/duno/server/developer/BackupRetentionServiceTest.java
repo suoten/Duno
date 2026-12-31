@@ -103,7 +103,8 @@ class BackupRetentionServiceTest {
         var candidate = new BackupRetentionService.RetentionCandidate(9, "local://missing.dump",
                 "a".repeat(64), 1024, "FULL", "ATTESTED", Instant.EPOCH, 4,
                 "MATCH", "ARCHIVE_VALID", 0, "ELIGIBLE_PREVIEW_ONLY", true);
-        when(jdbc.query(anyString(), any(RowMapper.class), any(), any(), any(), any(), any())).thenReturn(List.of(candidate));
+        when(dataScopes.currentUserScope()).thenReturn(new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        doReturn(List.of(candidate)).when(jdbc).query(anyString(), any(RowMapper.class), any(Object[].class));
         when(jdbc.queryForObject(contains("SELECT COUNT(*)"), eq(Long.class), any(Object[].class))).thenReturn(1L);
         var plan = service().preview(30, 3, 100);
         assertFalse(plan.candidates().get(0).eligible());
