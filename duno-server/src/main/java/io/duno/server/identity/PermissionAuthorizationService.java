@@ -20,6 +20,15 @@ public class PermissionAuthorizationService {
         this.jdbc = jdbc;
     }
 
+    /**
+     * Checks the exact model-scoped CRUD grant registered by migration V99.
+     * Model identifiers and actions are allow-listed before any database lookup.
+     */
+    @Transactional(readOnly = true)
+    public void requireDataModelPermission(String modelCode, PermissionCodes.DataModel.Action action) {
+        requireCurrentUserPermission(PermissionCodes.DataModel.permissionCode(modelCode, action));
+    }
+
     @Transactional(readOnly = true)
     public void requireCurrentUserPermission(String permissionCode) {
         if (permissionCode == null || permissionCode.isBlank()) {
