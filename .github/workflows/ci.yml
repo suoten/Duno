@@ -649,6 +649,97 @@ jobs:
             END;
           END $model_task_guard$;
           SQL
+      - name: Verify concurrent preflight refresh blocks stale task creation
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $preflight_race_setup$
+          DECLARE
+            v_planner BIGINT;
+            v_actor BIGINT;
+            v_model BIGINT;
+            v_record BIGINT;
+            v_snapshot JSONB;
+          BEGIN
+            INSERT INTO duno_user (username, password_hash, display_name, status)
+            VALUES ('ci_preflight_race_planner', 'unused', 'CI preflight race planner', 'ACTIVE')
+            RETURNING id INTO v_planner;
+            INSERT INTO duno_user (username, password_hash, display_name, status)
+            VALUES ('ci_preflight_race_actor', 'unused', 'CI preflight race actor', 'ACTIVE')
+            RETURNING id INTO v_actor;
+            INSERT INTO duno_data_model (model_code, model_name)
+            VALUES ('ci_preflight_race', 'CI preflight race')
+            RETURNING id INTO v_model;
+            INSERT INTO duno_data_model_migration_record
+                (model_id, from_release, target_draft_version, table_name,
+                 plan_sha256, plan_snapshot, recorded_by)
+            VALUES (v_model, 0, 1, 'duno_biz_ci_preflight_race_12345678',
+                    repeat('f', 64), '{}'::jsonb, v_planner)
+            RETURNING id INTO v_record;
+            v_snapshot := jsonb_build_object(
+                'recordId', v_record, 'modelId', v_model,
+                'planSha256', repeat('f', 64), 'integrityVerified', TRUE,
+                'approvalValid', TRUE, 'draftCurrent', TRUE, 'reviewReady', TRUE,
+                'executionEnabled', FALSE, 'blockers', jsonb_build_array());
+            INSERT INTO duno_data_model_migration_preflight
+                (migration_record_id, model_id, plan_sha256, preflight_sha256,
+                 preflight_snapshot, review_ready, recorded_by, recorded_at, expires_at)
+            VALUES (v_record, v_model, repeat('f', 64),
+                    encode(digest(convert_to(v_snapshot::text, 'UTF8'), 'sha256'), 'hex'),
+                    v_snapshot, TRUE, v_actor,
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '10 minutes');
+          END $preflight_race_setup$;
+          SQL
+
+          # Session A acquires the same model lock used by preflight recording,
+          # then appends a blocked preflight while session B waits in the task trigger.
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL' &
+          BEGIN;
+          SELECT id FROM duno_data_model WHERE model_code = 'ci_preflight_race' FOR UPDATE;
+          SELECT pg_sleep(2);
+          DO $append_blocked_preflight$
+          DECLARE
+            v_actor BIGINT;
+            v_model BIGINT;
+            v_record BIGINT;
+            v_snapshot JSONB;
+          BEGIN
+            SELECT id INTO v_actor FROM duno_user WHERE username = 'ci_preflight_race_actor';
+            SELECT id INTO v_model FROM duno_data_model WHERE model_code = 'ci_preflight_race';
+            SELECT id INTO v_record FROM duno_data_model_migration_record
+             WHERE model_id = v_model AND table_name = 'duno_biz_ci_preflight_race_12345678';
+            v_snapshot := jsonb_build_object(
+                'recordId', v_record, 'modelId', v_model,
+                'planSha256', repeat('f', 64), 'integrityVerified', TRUE,
+                'approvalValid', FALSE, 'draftCurrent', TRUE, 'reviewReady', FALSE,
+                'executionEnabled', FALSE, 'blockers', jsonb_build_array('approval expired'));
+            INSERT INTO duno_data_model_migration_preflight
+                (migration_record_id, model_id, plan_sha256, preflight_sha256,
+                 preflight_snapshot, review_ready, recorded_by, recorded_at, expires_at)
+            VALUES (v_record, v_model, repeat('f', 64),
+                    encode(digest(convert_to(v_snapshot::text, 'UTF8'), 'sha256'), 'hex'),
+                    v_snapshot, FALSE, v_actor,
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '10 minutes');
+          END $append_blocked_preflight$;
+          COMMIT;
+          SQL
+          lock_holder_pid=$!
+
+          sleep 0.5
+          model_id=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT id FROM duno_data_model WHERE model_code = 'ci_preflight_race'")
+          record_id=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT id FROM duno_data_model_migration_record WHERE model_id = $model_id AND table_name = 'duno_biz_ci_preflight_race_12345678'")
+          actor_id=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT id FROM duno_user WHERE username = 'ci_preflight_race_actor'")
+          if psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "INSERT INTO duno_data_model_migration_task (migration_record_id, model_id, plan_sha256, idempotency_key, status, execution_enabled, created_by) VALUES ($record_id, $model_id, repeat('f', 64), 'ci:preflight-race-task', 'PREPARED', FALSE, $actor_id)" >"$RUNNER_TEMP/duno-preflight-race.log" 2>&1; then
+            echo "Task creation unexpectedly passed after a blocked preflight was committed"
+            cat "$RUNNER_TEMP/duno-preflight-race.log"
+            wait "$lock_holder_pid"
+            exit 1
+          fi
+          wait "$lock_holder_pid"
+          grep -q "migration task requires current, verified persisted preflight evidence" "$RUNNER_TEMP/duno-preflight-race.log"
+
       - name: Verify migration tasks bind immutable release contracts
         env:
           PGPASSWORD: duno_ci_only
