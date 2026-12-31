@@ -3,7 +3,9 @@ package io.duno.server.audit;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
@@ -16,7 +18,23 @@ import static org.mockito.Mockito.*;
 class AuditChainVerificationServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final AuditChainVerificationService service = new AuditChainVerificationService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final AuditChainVerificationService service = new AuditChainVerificationService(jdbc, authorization, dataScopes);
+
+    @BeforeEach
+    void grantAllScopeForChainVerificationTests() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, true, false, false));
+    }
+
+    @Test
+    void requiresAllDataScopeBeforeVerifyingTheGlobalChain() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, true, false));
+        assertThrows(IdentityAccessDeniedException.class, service::verify);
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Audit.CHAIN_VERIFY);
+        verifyNoInteractions(jdbc);
+    }
 
     @Test
     void requiresDedicatedChainVerificationPermissionBeforeQuerying() {
