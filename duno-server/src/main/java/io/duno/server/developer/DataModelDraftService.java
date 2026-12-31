@@ -768,6 +768,8 @@ public class DataModelDraftService {
                 tableName, sqlSha256, base, operations, fieldContracts, relationContracts,
                 List.of("契约来自不可变发布快照；生成前必须再次验证摘要。",
                         "此接口仅预览契约，不注册运行时路由、不读写业务表、不执行 DDL。",
+                        "created_by、updated_by、version 是物理表系统管理列，不能由客户端字段覆盖；运行时创建/更新必须由服务端维护。",
+                        "tenant_id 与 deleted_at 当前仅保留为禁止用户自定义的系统标识，尚未生成；租户隔离和软删除策略未交付。",
                         "DELETE 未生成：模型尚无明确的软删除/保留策略元数据。",
                         "运行时实现必须执行服务端操作权限、行级数据范围和关联目标范围检查。"));
     }
