@@ -1015,6 +1015,7 @@ public class DataModelDraftService {
                        ir.snapshot::text AS install_release_snapshot,
                        r.plan_sha256 AS record_plan_sha256, r.plan_snapshot::text AS plan_snapshot,
                        r.target_draft_version, r.from_release, r.recorded_by,
+                       r.table_name AS record_table_name,
                        a.plan_sha256 AS approval_hash, a.decision, a.expires_at,
                        a.decided_by AS approval_decided_by,
                        m.status AS model_status, m.version AS model_version,
