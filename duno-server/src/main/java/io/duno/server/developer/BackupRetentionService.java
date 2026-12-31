@@ -9,7 +9,6 @@ import org.springframework.beans.factory.annotation.Value;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.security.NoSuchAlgorithmException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -247,7 +246,7 @@ public class BackupRetentionService {
             BackupArtifactVerificationService.FileDigest digest = BackupArtifactVerificationService.digest(target);
             if (digest.sizeBytes() != candidate.sizeBytes() || !digest.sha256().equalsIgnoreCase(candidate.sha256())) return candidate.withReason("FILE_CONTENT_MISMATCH", false);
             return candidate;
-        } catch (IOException | NoSuchAlgorithmException | RuntimeException unavailable) {
+        } catch (IOException | RuntimeException unavailable) {
             return candidate.withReason("FILE_UNAVAILABLE", false);
         }
     }
