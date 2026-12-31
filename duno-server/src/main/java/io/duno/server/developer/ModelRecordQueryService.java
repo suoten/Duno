@@ -130,16 +130,16 @@ public class ModelRecordQueryService {
                 (rs, rowNum) -> rs.getObject(1), sourceParameters.toArray());
         if (sourceValues.isEmpty()) throw new ModelRecordNotFoundException();
         Object targetValue = sourceValues.get(0);
-        if (targetValue == null) {
-            return new RelationRecord(relationCode, relation.targetModelId(), null, List.of());
-        }
-
         ModelContext target = resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
         validateRelationFieldCompatibility(sourceField, target.contract().fields(), relation.targetFieldCode());
         requireRelationTargetFieldReadPermission(target.contract(), relation.targetFieldCode());
+        FieldReadSelection targetFieldSelection = readableFields(target.contract());
+        if (targetValue == null) {
+            return new RelationRecord(relationCode, relation.targetModelId(), null,
+                    targetFieldSelection.redactedFields());
+        }
         ModelRecordDataScopeSql.SqlPredicate targetScope =
                 ModelRecordDataScopeSql.forAlias("target_row", target.scope());
-        FieldReadSelection targetFieldSelection = readableFields(target.contract());
         String targetSql = "SELECT " + selectedColumns(targetFieldSelection.fields())
                 + " FROM \"" + target.contract().tableName() + "\" target_row"
                 + " WHERE target_row.\"" + relation.targetFieldCode() + "\" = ? AND "
