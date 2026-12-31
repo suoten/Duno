@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,10 +28,13 @@ public class DataModelRelationService {
     private static final Set<String> ACTIONS = Set.of("NO ACTION", "RESTRICT", "CASCADE", "SET NULL");
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public DataModelRelationService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public DataModelRelationService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                    UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional(readOnly = true)
@@ -43,6 +47,7 @@ public class DataModelRelationService {
     @Transactional
     public List<RelationDefinition> replace(long modelId, int expectedVersion, List<RelationDefinition> relations) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        requireModel(modelId);
         if (relations == null || relations.size() > 50) {
             throw new IllegalArgumentException("模型关系数量必须在0到50之间");
         }
@@ -265,7 +270,17 @@ public class DataModelRelationService {
     }
 
     private String requireModel(long id) {
-        return jdbc.queryForObject("SELECT model_code FROM duno_data_model WHERE id = ?", String.class, id);
+        if (id < 1) throw new IllegalArgumentException("模型ID必须大于0");
+        return jdbc.query("""
+                SELECT model_code, created_by FROM duno_data_model WHERE id = ?
+                """, rs -> {
+            if (!rs.next()) throw new IllegalArgumentException("数据模型不存在");
+            long creatorId = rs.getLong("created_by");
+            if (rs.wasNull()) throw new io.duno.server.identity.IdentityAccessDeniedException(
+                    "数据模型缺少有效创建者，已拒绝访问");
+            dataScopes.requireUserWithinCurrentScope(creatorId);
+            return rs.getString("model_code");
+        }, id);
     }
 
     private List<RelationDefinition> load(long modelId) {
