@@ -1,5 +1,6 @@
 package io.duno.server.security;
 
+import jakarta.servlet.http.HttpSession;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -35,7 +36,15 @@ public class SecurityConfig {
                                 "/api/v1/security/mfa/login/complete").permitAll()
                         .anyRequest().hasAuthority(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY))
                 .formLogin(form -> form.permitAll())
-                .logout(logout -> logout\n                        .addLogoutHandler((request, response, authentication) -> {\n                            jakarta.servlet.http.HttpSession session = request.getSession(false);\n                            if (authentication != null && session != null) {\n                                sessionRegistry.revoke(authentication.getName(),\n                                        UserSessionRegistryService.digest(session.getId()));\n                            }\n                        })\n                        .permitAll())
+                .logout(logout -> logout
+                        .addLogoutHandler((request, response, authentication) -> {
+                            HttpSession session = request.getSession(false);
+                            if (authentication != null && session != null) {
+                                sessionRegistry.revoke(authentication.getName(),
+                                        UserSessionRegistryService.digest(session.getId()));
+                            }
+                        })
+                        .permitAll())
                 .addFilterAfter(new UserSessionRegistryFilter(sessionRegistry), SecurityContextHolderFilter.class)
                 .sessionManagement(session -> session
                         .sessionFixation(fixation -> fixation.changeSessionId()))
