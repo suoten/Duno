@@ -176,7 +176,7 @@ public class ModelRecordQueryService {
     public CreatedRecord create(long modelId, Map<String, Object> values) {
         validateModelId(modelId);
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.CREATE);
-        requireSensitiveFieldWritePermissions(context.contract(), values, true);
+        requireSensitiveFieldWritePermissions(context.contract(), values);
         Map<String, Object> normalized = normalizeValues(context.contract().fields(), values, true);
         validateRelationTargets(context.contract(), normalized);
         long actorId = context.scope().actorId();
@@ -216,7 +216,7 @@ public class ModelRecordQueryService {
         validateRecordIds(modelId, recordId);
         if (expectedVersion < 1) throw new IllegalArgumentException("记录版本必须大于0");
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.UPDATE);
-        requireSensitiveFieldWritePermissions(context.contract(), values, false);
+        requireSensitiveFieldWritePermissions(context.contract(), values);
         Map<String, Object> normalized = normalizeValues(context.contract().fields(), values, false);
         validateRelationTargets(context.contract(), normalized);
         UserDataScopeService.UserScope scope = context.scope();
@@ -286,14 +286,20 @@ public class ModelRecordQueryService {
     }
 
     private void requireSensitiveFieldWritePermissions(
-            ReleaseContract contract, Map<String, Object> values, boolean create) {
-        if (values == null) throw new IllegalArgumentException("字段值不能为空");
-        for (DataModelDraftService.FieldDefinition field : contract.fields()) {
-            if (field.sensitive() && values.containsKey(field.fieldCode())) {
-                authorization.requireCurrentUserPermission(PermissionCodes.DataModel.fieldWritePermissionCode(
-                        contract.modelCode(), field.fieldCode()));
-            }
+            ReleaseContract contract, Map<String, Object> values) {
+        for (String permissionCode : sensitiveWritePermissionCodes(
+                contract.modelCode(), contract.fields(), values)) {
+            authorization.requireCurrentUserPermission(permissionCode);
         }
+    }
+
+    static List<String> sensitiveWritePermissionCodes(
+            String modelCode, List<DataModelDraftService.FieldDefinition> fields, Map<String, Object> values) {
+        if (values == null) throw new IllegalArgumentException("字段值不能为空");
+        return fields.stream().filter(DataModelDraftService.FieldDefinition::sensitive)
+                .filter(field -> values.containsKey(field.fieldCode()))
+                .map(field -> PermissionCodes.DataModel.fieldWritePermissionCode(modelCode, field.fieldCode()))
+                .toList();
     }
 
     private ModelContext resolveContext(long modelId, PermissionCodes.DataModel.Action action) {
