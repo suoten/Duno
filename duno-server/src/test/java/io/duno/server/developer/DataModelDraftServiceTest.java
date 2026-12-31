@@ -3,7 +3,9 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -18,7 +20,21 @@ import static org.mockito.Mockito.*;
 class DataModelDraftServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final DataModelDraftService service = new DataModelDraftService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final DataModelDraftService service = new DataModelDraftService(jdbc, authorization, dataScopes);
+
+    @BeforeEach
+    void allowCurrentTestModelOwnerByDefault() {
+        lenient().when(jdbc.queryForObject(
+                eq("SELECT created_by FROM duno_data_model WHERE id = ?"), eq(Long.class), anyLong()))
+                .thenReturn(1L);
+        lenient().when(jdbc.queryForObject(
+                eq("SELECT model_id FROM duno_data_model_migration_record WHERE id = ?"), eq(Long.class), anyLong()))
+                .thenReturn(1L);
+        lenient().when(jdbc.queryForObject(
+                eq("SELECT model_id FROM duno_data_model_migration_task WHERE id = ?"), eq(Long.class), anyLong()))
+                .thenReturn(1L);
+    }
 
     @Test
     void physicalIndexDriftComparisonChecksNamesColumnsOrderUniquenessAndUnexpectedIndexes() {
@@ -200,6 +216,35 @@ class DataModelDraftServiceTest {
 
         assertThrows(IdentityAccessDeniedException.class, () -> service.schemaDrift(1L));
         verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void modelDetailRejectsCreatorOutsideCurrentDataScopeBeforeReadingFields() {
+        when(jdbc.queryForObject(
+                "SELECT created_by FROM duno_data_model WHERE id = ?", Long.class, 9L)).thenReturn(99L);
+        doThrow(new IdentityAccessDeniedException("out of scope"))
+                .when(dataScopes).requireUserWithinCurrentScope(99L);
+
+        assertThrows(IdentityAccessDeniedException.class, () -> service.get(9L));
+        verify(dataScopes).requireUserWithinCurrentScope(99L);
+        verify(jdbc, never()).query(contains("FROM duno_data_model_field"),
+                any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+    }
+
+    @Test
+    void modelListUsesServerResolvedCreatorDepartmentScope() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        doReturn(List.of()).when(jdbc).query(
+                anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+
+        service.list();
+
+        org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+        assertTrue(sql.getValue().contains("m.created_by = ?"));
+        assertTrue(sql.getValue().contains("owner.department_id IN (SELECT id FROM actor_department_tree)"));
+        assertFalse(sql.getValue().contains("OR TRUE"));
     }
 
     @Test
