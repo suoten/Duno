@@ -658,6 +658,7 @@ jobs:
           DO $preflight_race_setup$
           DECLARE
             v_planner BIGINT;
+            v_approver BIGINT;
             v_actor BIGINT;
             v_model BIGINT;
             v_record BIGINT;
@@ -666,6 +667,9 @@ jobs:
             INSERT INTO duno_user (username, password_hash, display_name, status)
             VALUES ('ci_preflight_race_planner', 'unused', 'CI preflight race planner', 'ACTIVE')
             RETURNING id INTO v_planner;
+            INSERT INTO duno_user (username, password_hash, display_name, status)
+            VALUES ('ci_preflight_race_approver', 'unused', 'CI preflight race approver', 'ACTIVE')
+            RETURNING id INTO v_approver;
             INSERT INTO duno_user (username, password_hash, display_name, status)
             VALUES ('ci_preflight_race_actor', 'unused', 'CI preflight race actor', 'ACTIVE')
             RETURNING id INTO v_actor;
@@ -678,6 +682,10 @@ jobs:
             VALUES (v_model, 0, 1, 'duno_biz_ci_preflight_race_12345678',
                     repeat('f', 64), '{}'::jsonb, v_planner)
             RETURNING id INTO v_record;
+            INSERT INTO duno_data_model_migration_approval
+                (migration_record_id, plan_sha256, decision, decided_by, expires_at)
+            VALUES (v_record, repeat('f', 64), 'APPROVED', v_approver,
+                    CURRENT_TIMESTAMP + INTERVAL '1 day');
             v_snapshot := jsonb_build_object(
                 'recordId', v_record, 'modelId', v_model,
                 'planSha256', repeat('f', 64), 'integrityVerified', TRUE,
