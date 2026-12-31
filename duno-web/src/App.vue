@@ -2677,6 +2677,8 @@ watch(securityTab, (tab) => {
                   <div v-if="modelMigrationPreflights[record.id]" class="security-note">
                     <strong>{{ modelMigrationPreflights[record.id].reviewReady ? '审批与版本预检通过' : '预检未通过' }}</strong>
                     <span v-if="modelMigrationPreflights[record.id].blockers.length">{{ modelMigrationPreflights[record.id].blockers.join('；') }}</span>
+                    <span>预检证据 SHA-256：{{ modelMigrationPreflights[record.id].preflightSha256.slice(0, 20) }}…</span>
+                    <span>有效期至：{{ new Date(modelMigrationPreflights[record.id].expiresAt).toLocaleString() }}</span>
                     <span v-if="!modelMigrationPreflights[record.id].executionEnabled">真实 DDL 执行当前未开放；预检通过不代表已经执行。</span>
                   </div>
                   <div v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)" class="security-note">
@@ -2741,7 +2743,7 @@ watch(securityTab, (tab) => {
                     @click="loadModelMigrationTaskEvents(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id, true)">
                     {{ modelMigrationTaskEventsBusy === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '读取中…' : '加载更多事件' }}
                   </button>
-                  <button v-else-if="modelMigrationPreflights[record.id]?.reviewReady" class="secondary-button" type="button"
+                  <button v-else-if="modelMigrationPreflights[record.id]?.reviewReady && Date.now() < Date.parse(modelMigrationPreflights[record.id].expiresAt)" class="secondary-button" type="button"
                     :disabled="modelMigrationTaskBusy !== null"
                     @click="prepareModelMigrationTask(record.id)">
                     {{ modelMigrationTaskBusy === record.id ? '准备中…' : '创建迁移任务（不执行 SQL）' }}
