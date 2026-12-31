@@ -384,6 +384,25 @@ public class ModelReleaseDdlManifestService {
         return sha256(canonical.toString());
     }
 
+    static boolean verifyInstallManifestSnapshot(String databaseName, String schemaName,
+                                                  String releaseSqlSha256, String snapshot,
+                                                  String expectedDigest) {
+        if (snapshot == null || expectedDigest == null || !expectedDigest.matches("[0-9a-f]{64}")) {
+            return false;
+        }
+        try {
+            var root = JSON.readTree(snapshot);
+            if (root.path("formatVersion").asInt(-1) != 1
+                    || !root.path("statements").isArray()) return false;
+            List<String> statements = JSON.readValue(root.path("statements").toString(),
+                    new TypeReference<List<String>>() { });
+            return expectedDigest.equals(installManifestSha256(
+                    databaseName, schemaName, releaseSqlSha256, statements));
+        } catch (java.io.IOException | IllegalArgumentException invalidSnapshot) {
+            return false;
+        }
+    }
+
     private static void appendNullableDigestPart(StringBuilder target, String value) {
         if (value == null) {
             target.append("-1:");
