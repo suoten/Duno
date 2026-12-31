@@ -51,6 +51,18 @@ class DepartmentManagementServiceTest {
     }
 
     @Test
+    void rejectsUpdatingDepartmentOutsideCurrentScopeBeforeWrite() {
+        when(jdbc.queryForObject(contains("SELECT status FROM duno_department"),
+                eq(String.class), eq(3L))).thenReturn("ACTIVE");
+        doThrow(new IdentityAccessDeniedException("out of scope"))
+                .when(dataScopes).requireDepartmentWithinCurrentScope(3L);
+
+        assertThrows(IdentityAccessDeniedException.class,
+                () -> service.update(3L, "Renamed", 3L, 0));
+        verify(jdbc, never()).update(startsWith("UPDATE duno_department"), any(), any(), any(), any());
+    }
+
+    @Test
     void preventsDisablingDepartmentWithUsers() {
         authenticate();
         when(jdbc.queryForObject(contains("SELECT status FROM duno_department"), eq(String.class), eq(3L)))
