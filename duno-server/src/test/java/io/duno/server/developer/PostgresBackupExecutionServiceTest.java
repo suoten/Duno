@@ -94,7 +94,7 @@ class PostgresBackupExecutionServiceTest {
  }
 
  @Test void rejectsInvalidTimeoutWhenReconcilingStaleExecutions() {
-  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
+  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization, dataScopes,
     root.toString(), "pg_dump", "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ZERO);
   assertThrows(IllegalStateException.class, service::reconcileAbandonedExecutions);
@@ -107,7 +107,7 @@ class PostgresBackupExecutionServiceTest {
  }
 
  private PostgresBackupExecutionService serviceForReconciliation() {
-  return new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
+  return new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization, dataScopes,
     root.toString(), "pg_dump", "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofMinutes(10));
  }
@@ -118,7 +118,7 @@ class PostgresBackupExecutionServiceTest {
   var field = PostgresBackupSnapshotService.class.getDeclaredField("snapshotMaxIdle");
   field.setAccessible(true);
   field.set(snapshotService, Duration.ofMinutes(14));
-  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshotService, authorization,
+  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshotService, authorization, dataScopes,
     root.toString(), "pg_dump", "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofMinutes(10));
   assertThrows(IllegalStateException.class, service::executeFullBackup);
@@ -141,7 +141,7 @@ class PostgresBackupExecutionServiceTest {
   when(artifacts.register(anyString(), anyString(), anyLong(), eq("FULL"), anyString())).thenReturn(artifact);
   when(jdbc.update(contains("SET progress_stage = ?"), any(), anyLong())).thenReturn(1);
   when(jdbc.update(contains("SET status = 'SUCCEEDED'"), anyLong(), anyLong())).thenReturn(1);
-  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
+  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization, dataScopes,
     root.toString(), executable.toString(), "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofSeconds(10));
   var result = service.executeFullBackup();
@@ -171,7 +171,7 @@ class PostgresBackupExecutionServiceTest {
     """));
   when(jdbc.update(contains("SET progress_stage = ?"), any(), anyLong())).thenReturn(1);
   when(jdbc.update(contains("SET status = 'FAILED'"), anyString(), anyLong())).thenReturn(1);
-  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization,
+  PostgresBackupExecutionService service = new PostgresBackupExecutionService(jdbc, artifacts, snapshots, authorization, dataScopes,
     root.toString(), executable.toString(), "jdbc:postgresql://localhost:5432/duno", "duno", "secret",
     1024, Duration.ofSeconds(10));
   assertThrows(IllegalStateException.class, service::executeFullBackup);
