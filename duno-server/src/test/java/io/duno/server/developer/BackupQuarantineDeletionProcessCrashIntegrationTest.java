@@ -53,7 +53,7 @@ class BackupQuarantineDeletionProcessCrashIntegrationTest {
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
         try {
             awaitFile(ready, holder, Duration.ofSeconds(15));
-            long backendPid = Long.parseLong(Files.readString(ready));
+            long backendPid = Long.parseLong(Files.readString(ready).strip());
             Path staged = root.resolve(".duno-quarantine-pending").resolve(executionId + ".pending");
             assertFalse(Files.exists(source), "production staging operation must have completed before crash");
             assertEquals(content, Files.readString(staged));
@@ -129,7 +129,7 @@ class BackupQuarantineDeletionProcessCrashIntegrationTest {
     private static void awaitFile(Path ready, Process process, Duration timeout) throws Exception {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadline) {
-            if (Files.isRegularFile(ready)) return;
+            if (Files.isRegularFile(ready) && Files.size(ready) > 0) return;
             if (!process.isAlive()) {
                 fail("holder JVM exited before acquiring the lock and staging the file");
             }
