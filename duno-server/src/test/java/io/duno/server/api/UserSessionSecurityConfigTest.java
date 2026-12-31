@@ -70,6 +70,23 @@ class UserSessionSecurityConfigTest {
     }
 
     @Test
+    void normalLogoutAlsoRevokesTheRegisteredSession() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String token = UserSessionRegistryService.digest(session.getId());
+        when(sessions.revoke("alice", token)).thenReturn(true);
+
+        mvc.perform(post("/logout")
+                        .session(session)
+                        .with(user("alice").authorities(new SimpleGrantedAuthority(
+                                DunoUserDetailsService.MFA_COMPLETE_AUTHORITY)))
+                        .with(csrf()))
+                .andExpect(status().is3xxRedirection());
+
+        verify(sessions).revoke("alice", token);
+        org.junit.jupiter.api.Assertions.assertTrue(session.isInvalid());
+    }
+
+    @Test
     void revocationRequiresCsrfAndOnlyInvalidatesTheCurrentSessionWhenItsOwnTokenMatches() throws Exception {
         MockHttpSession session = new MockHttpSession();
         String token = UserSessionRegistryService.digest(session.getId());
