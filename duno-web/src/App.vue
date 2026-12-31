@@ -299,7 +299,13 @@ async function disablePosition(position: Position) {
 
 
 type MfaStatus = { enabled: boolean; confirmed: boolean; pending: boolean; pendingExpiresAt: string | null }
-const securityTab = ref<'roles' | 'mfa'>('roles')
+const securityTab = ref<'roles' | 'mfa' | 'sessions'>('roles')
+type UserSession = { sessionToken: string; createdAt: string; lastSeenAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null; revoked: boolean; current: boolean }
+const userSessions = ref<UserSession[]>([])
+const sessionsLoading = ref(false)
+const sessionsError = ref('')
+const sessionsMessage = ref('')
+const sessionRevoking = ref<string | null>(null)
 const mfaStatus = ref<MfaStatus | null>(null)
 const mfaStatusLoading = ref(false)
 const mfaBusy = ref(false)
@@ -477,6 +483,54 @@ const permissionGroups = computed(() => {
   }
   return [...groups.entries()]
 })
+
+async function loadUserSessions() {
+  sessionsLoading.value = true
+  sessionsError.value = ''
+  sessionsMessage.value = ''
+  try {
+    const response = await fetch('/api/v1/security/sessions', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<UserSession[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '会话列表读取失败。')
+    userSessions.value = body.data
+  } catch (cause) {
+    sessionsError.value = cause instanceof Error ? cause.message : '会话列表暂时不可用。'
+  } finally {
+    sessionsLoading.value = false
+  }
+}
+
+async function revokeUserSession(session: UserSession) {
+  if (sessionRevoking.value) return
+  const prompt = session.current
+    ? '确定注销当前会话吗？操作成功后将立即退出登录。'
+    : '确定撤销此会话吗？目标会话将在下一次请求时被强制退出。'
+  if (!window.confirm(prompt)) return
+  sessionRevoking.value = session.sessionToken
+  sessionsError.value = ''
+  sessionsMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/security/sessions/' + session.sessionToken + '/revoke', {
+      method: 'POST', credentials: 'same-origin', headers, body: '{}',
+    })
+    const body = await response.json() as ApiEnvelope<boolean>
+    if (!response.ok || !body.success) throw new Error(body.message || '会话撤销失败。')
+    if (!body.data) throw new Error('会话不存在、已过期或已撤销，请刷新列表。')
+    if (session.current) {
+      window.location.reload()
+      return
+    }
+    sessionsMessage.value = '会话已撤销。目标设备下次访问 Duno 时将被要求重新登录。'
+    await loadUserSessions()
+  } catch (cause) {
+    sessionsError.value = cause instanceof Error ? cause.message : '会话撤销失败，请稍后重试。'
+  } finally {
+    sessionRevoking.value = null
+  }
+}
 
 async function loadMfaStatus() {
   mfaStatusLoading.value = true
@@ -1953,6 +2007,7 @@ watch(activeSection, (section) => {
   if (section === 'security') {
     if (securityTab.value === 'roles' && !roleCatalogLoaded.value) void loadRoles()
     if (securityTab.value === 'mfa' && !mfaStatus.value) void loadMfaStatus()
+    if (securityTab.value === 'sessions' && userSessions.value.length === 0) void loadUserSessions()
   }
   if (section === 'developer' && !dataModelLoaded.value) void loadDataModels()
   if (backupRefreshTimer !== null) { window.clearInterval(backupRefreshTimer); backupRefreshTimer = null }
@@ -1970,6 +2025,7 @@ onUnmounted(() => { if (backupRefreshTimer !== null) window.clearInterval(backup
 
 watch(securityTab, (tab) => {
   if (activeSection.value === 'security' && tab === 'mfa') void loadMfaStatus()
+  if (activeSection.value === 'security' && tab === 'sessions') void loadUserSessions()
 })
 </script>
 
@@ -2193,6 +2249,7 @@ watch(securityTab, (tab) => {
           <div class="security-tabs" role="tablist" aria-label="安全中心功能">
             <button type="button" role="tab" :aria-selected="securityTab === 'roles'" :class="{ active: securityTab === 'roles' }" @click="securityTab = 'roles'">角色与权限</button>
             <button type="button" role="tab" :aria-selected="securityTab === 'mfa'" :class="{ active: securityTab === 'mfa' }" @click="securityTab = 'mfa'">多因素认证</button>
+            <button type="button" role="tab" :aria-selected="securityTab === 'sessions'" :class="{ active: securityTab === 'sessions' }" @click="securityTab = 'sessions'">登录会话</button>
           </div>
           <template v-if="securityTab === 'roles'">
             <div class="page-toolbar">
@@ -2251,7 +2308,7 @@ watch(securityTab, (tab) => {
               </section>
             </div>
           </template>
-          <template v-else>
+          <template v-else-if="securityTab === 'mfa'">
             <div class="page-toolbar">
               <div><h2>账号多因素认证</h2><p>先绑定并验证认证器，再单独启用。启用后将结束当前会话，后续登录必须完成二次验证。</p></div>
               <button class="primary-button" type="button" :disabled="mfaStatusLoading || mfaBusy" @click="loadMfaStatus">{{ mfaStatusLoading ? '正在刷新…' : '刷新状态' }}</button>
@@ -2321,6 +2378,31 @@ watch(securityTab, (tab) => {
               </form>
               <p class="form-hint">绑定密钥有效期为10分钟。确认绑定后仍需完成独立的启用步骤。</p>
             </section>
+          </template>
+          <template v-else>
+            <div class="page-toolbar">
+              <div><h2>登录会话</h2><p>查看当前账号已登记的浏览器会话。撤销其他会话后，目标设备下次请求时会被强制退出。</p></div>
+              <button class="primary-button" type="button" :disabled="sessionsLoading" @click="loadUserSessions">{{ sessionsLoading ? '正在刷新…' : '刷新会话' }}</button>
+            </div>
+            <div v-if="sessionsError" class="feedback error-feedback" role="alert"><strong>会话管理暂不可用</strong><p>{{ sessionsError }}</p><button class="text-button" type="button" @click="loadUserSessions">重试</button></div>
+            <div v-if="sessionsMessage" class="action-success" role="status">{{ sessionsMessage }}</div>
+            <div class="table-panel">
+              <div class="table-meta"><span>账号会话</span><span>{{ sessionsLoading ? '正在读取…' : userSessions.length + ' 个未过期会话' }}</span></div>
+              <div class="table-scroll"><table><thead><tr><th>设备与来源</th><th>创建时间</th><th>最近活动</th><th>过期时间</th><th>状态</th><th>操作</th></tr></thead>
+                <tbody>
+                  <tr v-for="session in userSessions" :key="session.sessionToken">
+                    <td><strong>{{ session.userAgent || '未知客户端' }}</strong><div class="muted">{{ session.ipAddress || '未知 IP' }}</div></td>
+                    <td class="date-cell">{{ formatDate(session.createdAt) }}</td>
+                    <td class="date-cell">{{ formatDate(session.lastSeenAt) }}</td>
+                    <td class="date-cell">{{ formatDate(session.expiresAt) }}</td>
+                    <td><span class="user-status" :class="session.revoked ? 'disabled' : session.current ? 'active' : 'pending'">{{ session.revoked ? '已撤销' : session.current ? '当前会话' : '有效' }}</span></td>
+                    <td><button v-if="!session.revoked" class="text-button danger-text" type="button" :disabled="sessionRevoking !== null" @click="revokeUserSession(session)">{{ sessionRevoking === session.sessionToken ? '正在撤销…' : session.current ? '退出当前会话' : '撤销会话' }}</button><span v-else class="muted">已失效</span></td>
+                  </tr>
+                  <tr v-if="!sessionsLoading && userSessions.length === 0"><td colspan="6" class="empty-state"><strong>暂无其他会话记录</strong><span>当前登录会话将在首次访问安全中心时登记。</span></td></tr>
+                </tbody>
+              </table></div>
+            </div>
+            <p class="security-note">会话列表仅包含当前账号。数据库只保存会话标识的 SHA-256 摘要，不保存原始 Session ID；撤销记录会写入安全审计。</p>
           </template>
         </template>
 
