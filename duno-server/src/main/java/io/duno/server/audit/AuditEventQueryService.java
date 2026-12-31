@@ -2,6 +2,7 @@ package io.duno.server.audit;
 
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,10 +17,12 @@ public class AuditEventQueryService {
     private static final int MAX_PAGE_SIZE = 100;
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public AuditEventQueryService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public AuditEventQueryService(JdbcTemplate jdbc, PermissionAuthorizationService authorization, UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional(readOnly = true)
@@ -37,11 +40,12 @@ public class AuditEventQueryService {
         if (from != null && to != null && to.isBefore(from)) {
             throw new IllegalArgumentException("结束时间不能早于开始时间");
         }
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         Timestamp fromTimestamp = from == null ? null : Timestamp.from(from);
         Timestamp toTimestamp = to == null ? null : Timestamp.from(to);
 
         Long total = jdbc.queryForObject("""
-                SELECT COUNT(*)
+                WITH RECURSIVE actor_department_tree(id) AS (SELECT id FROM duno_department WHERE id = ? UNION SELECT child.id FROM duno_department child JOIN actor_department_tree parent ON child.parent_id = parent.id WHERE child.status = 'ACTIVE') SELECT COUNT(*)
                   FROM duno_security_event e
                   LEFT JOIN duno_user actor ON actor.id = e.actor_user_id
                   LEFT JOIN duno_user subject ON subject.id = e.subject_user_id
@@ -50,10 +54,10 @@ public class AuditEventQueryService {
                    AND (? IS NULL OR LOWER(subject.username) = LOWER(?))
                    AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at >= CAST(? AS timestamptz))
                    AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at <= CAST(? AS timestamptz))
-                """, Long.class, normalizedType, normalizedType, normalizedActor, normalizedActor,
-                normalizedSubject, normalizedSubject, fromTimestamp, fromTimestamp, toTimestamp, toTimestamp);
+                   AND (? = TRUE OR (e.actor_user_id IS NOT NULL AND (e.actor_user_id = ? OR (? = TRUE AND actor.department_id = ?) OR (? = TRUE AND actor.department_id IN (SELECT id FROM actor_department_tree))) AND (e.subject_user_id IS NULL OR subject.id = ? OR (? = TRUE AND subject.department_id = ?) OR (? = TRUE AND subject.department_id IN (SELECT id FROM actor_department_tree)))))
+                """, Long.class, scope.departmentId(), scope.all(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), normalizedType, normalizedType, normalizedActor, normalizedActor, normalizedSubject, normalizedSubject, fromTimestamp, fromTimestamp, toTimestamp, toTimestamp);
         List<AuditEvent> events = jdbc.query("""
-                SELECT e.id, e.event_type, e.actor_user_id, e.subject_user_id,
+                WITH RECURSIVE actor_department_tree(id) AS (SELECT id FROM duno_department WHERE id = ? UNION SELECT child.id FROM duno_department child JOIN actor_department_tree parent ON child.parent_id = parent.id WHERE child.status = 'ACTIVE') SELECT e.id, e.event_type, e.actor_user_id, e.subject_user_id,
                        actor.username AS actor_username, actor.display_name AS actor_display_name,
                        subject.username AS subject_username, subject.display_name AS subject_display_name,
                        e.detail_json::text AS detail_json, e.occurred_at
@@ -65,6 +69,7 @@ public class AuditEventQueryService {
                    AND (? IS NULL OR LOWER(subject.username) = LOWER(?))
                    AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at >= CAST(? AS timestamptz))
                    AND (CAST(? AS timestamptz) IS NULL OR e.occurred_at <= CAST(? AS timestamptz))
+                   AND (? = TRUE OR (e.actor_user_id IS NOT NULL AND (e.actor_user_id = ? OR (? = TRUE AND actor.department_id = ?) OR (? = TRUE AND actor.department_id IN (SELECT id FROM actor_department_tree))) AND (e.subject_user_id IS NULL OR subject.id = ? OR (? = TRUE AND subject.department_id = ?) OR (? = TRUE AND subject.department_id IN (SELECT id FROM actor_department_tree)))))
                  ORDER BY e.occurred_at DESC, e.id DESC
                  LIMIT ? OFFSET ?
                 """, (rs, rowNum) -> {
@@ -77,9 +82,7 @@ public class AuditEventQueryService {
                     actor, rs.getString("actor_username"), rs.getString("actor_display_name"),
                     subject, rs.getString("subject_username"), rs.getString("subject_display_name"),
                     rs.getString("detail_json"), occurredAt == null ? null : occurredAt.toInstant());
-        }, normalizedType, normalizedType, normalizedActor, normalizedActor,
-                normalizedSubject, normalizedSubject, fromTimestamp, fromTimestamp, toTimestamp, toTimestamp,
-                size, Math.multiplyExact((long) page, size));
+        }, scope.departmentId(), scope.all(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), scope.actorId(), scope.department(), scope.departmentId(), scope.departmentTree(), normalizedType, normalizedType, normalizedActor, normalizedActor, normalizedSubject, normalizedSubject, fromTimestamp, fromTimestamp, toTimestamp, toTimestamp, size, Math.multiplyExact((long) page, size));
         return new AuditPage(events, total == null ? 0 : total, page, size);
     }
 
