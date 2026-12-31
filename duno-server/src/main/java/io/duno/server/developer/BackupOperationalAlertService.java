@@ -160,8 +160,8 @@ public class BackupOperationalAlertService {
 
     @Transactional(readOnly = true)
     public List<Alert> history(int limit) {
-        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
             SELECT id, event_type, severity, status, summary, first_seen_at, last_seen_at,
@@ -176,8 +176,8 @@ public class BackupOperationalAlertService {
 
     @Transactional(readOnly = true)
     public List<AlertAssigneeCandidate> searchAssignees(String keyword, int limit) {
-        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         if (limit < 1 || limit > 50) throw new IllegalArgumentException("limit 必须在1到50之间");
         String query = keyword == null || keyword.isBlank() ? null : keyword.trim();
         if (query != null && query.length() > 100) throw new IllegalArgumentException("搜索关键词不能超过100个字符");
@@ -258,8 +258,8 @@ public class BackupOperationalAlertService {
 
     @Transactional(readOnly = true)
     public AlertMetrics metrics() {
-        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         return jdbc.queryForObject("""
             SELECT COUNT(*) FILTER (WHERE status = 'OPEN') AS open_count,
                    COUNT(*) FILTER (WHERE status = 'ACKNOWLEDGED') AS acknowledged_count,
@@ -281,8 +281,8 @@ public class BackupOperationalAlertService {
 
     @Transactional(readOnly = true)
     public List<AlertAction> actions(long alertId, int limit) {
-        requireAllScope();
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         if (alertId < 1) throw new IllegalArgumentException("告警 ID 无效");
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
         return jdbc.query("""
