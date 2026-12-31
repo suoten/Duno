@@ -108,8 +108,12 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     .setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken
                             .authenticated(operatorName, "n/a", java.util.List.of()));
             try {
+                io.duno.server.identity.UserDataScopeService alertScopes =
+                        mock(io.duno.server.identity.UserDataScopeService.class);
+                when(alertScopes.currentUserScope()).thenReturn(
+                        new io.duno.server.identity.UserDataScopeService.UserScope(1L, 1L, true, false, false));
                 BackupOperationalAlertService assignmentProbe = new BackupOperationalAlertService(
-                        historyJdbc, mock(PermissionAuthorizationService.class));
+                        historyJdbc, mock(PermissionAuthorizationService.class), alertScopes);
                 var assigned = assignmentProbe.assign(operationalAlert.id(), operatorId, "CI integration assignment");
                 assertEquals(operatorId, assigned.assigneeUserId());
                 assertEquals("CI integration assignment", historyJdbc.queryForObject("""
@@ -124,7 +128,7 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                 assertTrue(assignmentProbe.assignedToCurrentUser(20).stream()
                         .anyMatch(item -> item.id() == operationalAlert.id()));
                 var performanceProbe = new BackupOperationalAlertSlaService(historyJdbc,
-                        mock(PermissionAuthorizationService.class), Duration.ofMinutes(30),
+                        mock(PermissionAuthorizationService.class), alertScopes, Duration.ofMinutes(30),
                         Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofHours(8),
                         Duration.ofHours(4), Duration.ofHours(1));
                 var performance = performanceProbe.performance(20);
@@ -198,8 +202,12 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     SELECT COUNT(*) FROM duno_backup_operational_alert_escalation WHERE alert_id = ?
                     """, Integer.class, slaAlert.id()));
 
+            io.duno.server.identity.UserDataScopeService metricScopes =
+                    mock(io.duno.server.identity.UserDataScopeService.class);
+            when(metricScopes.currentUserScope()).thenReturn(
+                    new io.duno.server.identity.UserDataScopeService.UserScope(1L, 1L, true, false, false));
             var alertMetrics = new BackupOperationalAlertService(historyJdbc,
-                    mock(PermissionAuthorizationService.class)).metrics();
+                    mock(PermissionAuthorizationService.class), metricScopes).metrics();
             assertTrue(alertMetrics.eventsLast30Days() >= 1);
             assertTrue(alertMetrics.openCount() >= 0);
             assertTrue(alertMetrics.acknowledgedCount() >= 0);
