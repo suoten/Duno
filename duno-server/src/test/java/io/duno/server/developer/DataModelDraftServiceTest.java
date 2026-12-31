@@ -139,6 +139,9 @@ class DataModelDraftServiceTest {
         var actual = List.of(
                 new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, null, null, false, true),
                 new DataModelDraftService.ActualColumn("name", "character varying", "varchar", false, 80, null, null, false, false),
+                new DataModelDraftService.ActualColumn("created_by", "bigint", "int8", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("updated_by", "bigint", "int8", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("version", "bigint", "int8", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false));
 
@@ -154,6 +157,9 @@ class DataModelDraftServiceTest {
         var actual = List.of(
                 new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("name", "text", "text", true, null, null, null, true, true),
+                new DataModelDraftService.ActualColumn("created_by", "bigint", "int8", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("updated_by", "bigint", "int8", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("version", "bigint", "int8", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("legacy_code", "text", "text", true, null, null, null, false, false));
@@ -190,6 +196,9 @@ class DataModelDraftServiceTest {
                 new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, 64, 0, false, true),
                 new DataModelDraftService.ActualColumn("external_ref", "character varying", "varchar", false, 64, null, null, false, false),
                 new DataModelDraftService.ActualColumn("credit_limit", "numeric", "numeric", true, null, 12, 2, false, false),
+                new DataModelDraftService.ActualColumn("created_by", "bigint", "int8", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("updated_by", "bigint", "int8", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("version", "bigint", "int8", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false));
 
@@ -219,6 +228,9 @@ class DataModelDraftServiceTest {
                 new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, 64, 0, false, true),
                 new DataModelDraftService.ActualColumn("external_ref", "character varying", "varchar", true, 64, null, null, true, false),
                 new DataModelDraftService.ActualColumn("credit_limit", "numeric", "numeric", true, null, 18, 4, false, false),
+                new DataModelDraftService.ActualColumn("created_by", "bigint", "int8", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("updated_by", "bigint", "int8", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("version", "bigint", "int8", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
                 new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false));
 
@@ -444,6 +456,9 @@ class DataModelDraftServiceTest {
         assertTrue(sql.contains("\"customer_name\" VARCHAR(120) NOT NULL"));
         assertTrue(sql.contains("\"external_ref\" VARCHAR(64) UNIQUE"));
         assertTrue(sql.contains("\"credit_limit\" NUMERIC(18, 4)"));
+        assertTrue(sql.contains("\"created_by\" BIGINT NOT NULL"));
+        assertTrue(sql.contains("\"updated_by\" BIGINT NOT NULL"));
+        assertTrue(sql.contains("\"version\" BIGINT NOT NULL DEFAULT 1"));
         assertTrue(sql.contains("\"created_at\" TIMESTAMPTZ"));
         assertFalse(sql.contains("DROP TABLE"));
     }
