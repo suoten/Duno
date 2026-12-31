@@ -57,6 +57,18 @@ public class BackupRetentionService {
         return previewInternal(minimumAgeDays, retainLatestPerKind, limit, backupKind, null);
     }
 
+    private static void validateParameters(int minimumAgeDays, int retainLatestPerKind, int limit) {
+        if (minimumAgeDays < 1 || minimumAgeDays > 3650) {
+            throw new IllegalArgumentException("minimumAgeDays 必须在1到3650之间");
+        }
+        if (retainLatestPerKind < 1 || retainLatestPerKind > 100) {
+            throw new IllegalArgumentException("retainLatestPerKind 必须在1到100之间");
+        }
+        if (limit < 1 || limit > 200) {
+            throw new IllegalArgumentException("limit 必须在1到200之间");
+        }
+    }
+
     private RetentionPlan previewInternal(int minimumAgeDays, int retainLatestPerKind, int limit, String backupKind,
                                          UserDataScopeService.UserScope scope) {
         if (minimumAgeDays < 1 || minimumAgeDays > 3650) {
