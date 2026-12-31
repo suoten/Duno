@@ -40,6 +40,16 @@ All endpoints require an authenticated session and check a database-backed permi
 
 The initial sys_admin role receives read and manage permissions through Flyway migration V18. Runtime authorization still checks the active user, active role, and current permission grants.
 
+## System-managed business record columns
+
+New physical-table SQL previews now include three columns that are not user-defined model fields:
+
+- `created_by BIGINT NOT NULL`: server-owned creator identity; the future CREATE service must set it from the authenticated principal and never accept it from request JSON.
+- `updated_by BIGINT NOT NULL`: server-owned last-modifier identity; CREATE and UPDATE must set it from the authenticated principal.
+- `version BIGINT NOT NULL DEFAULT 1`: optimistic concurrency token; a future UPDATE must compare the submitted version and increment it atomically, returning a conflict when no row matches.
+
+The read-only schema-drift comparison recognizes these columns as part of the generated physical contract. These columns are metadata/DDL-preview groundwork only: no runtime business table is created by this change, and no CRUD route is enabled. `tenant_id` and `deleted_at` remain reserved identifiers but are intentionally not generated until tenant lifecycle/isolation and soft-delete/retention policies are designed and tested. The current creator-based data-scope model must not be mistaken for tenant isolation.
+
 ## Model-scoped CRUD permissions
 
 Each data model receives three permission catalog entries using the same codes emitted by its CRUD contract:
