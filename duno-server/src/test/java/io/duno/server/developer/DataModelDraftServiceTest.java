@@ -928,6 +928,54 @@ class DataModelDraftServiceTest {
                 blocked, sha256ForTest(blocked), planDigest));
     }
 
+    @Test
+    void crudContractIsDerivedFromReleaseMetadataAndExcludesUnsafeDeleteOperation() {
+        var model = new DataModelDraftService.ModelSummary(
+                9L, "customer_profile", "Customer profile", null, "DRAFT", 3, 2,
+                java.time.Instant.parse("2026-12-31T00:00:00Z"));
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition(
+                        "display_name", "Display name", "STRING", true, false, 120, 0),
+                new DataModelDraftService.FieldDefinition(
+                        "is_active", "Active", "BOOLEAN", false, false, null, 1));
+        var relations = List.of(new DataModelDraftService.ModelRelationDefinition(
+                "owner", 12L, "owner_id", "id", "RESTRICT", "RESTRICT", 0));
+
+        var contract = DataModelDraftService.buildCrudContract(
+                model, 2, "duno_biz_customer_profile_a1b2c3d4",
+                "a".repeat(64), fields, relations);
+
+        assertEquals("/api/v1/data/customer_profile", contract.basePath());
+        assertEquals(4, contract.operations().size());
+        assertEquals(List.of("LIST", "READ", "CREATE", "UPDATE"),
+                contract.operations().stream().map(
+                        DataModelDraftService.CrudOperationContract::operation).toList());
+        assertTrue(contract.operations().stream().noneMatch(op -> "DELETE".equals(op.operation())));
+        assertEquals("string", contract.fields().get(0).jsonType());
+        assertTrue(contract.fields().get(0).requiredOnCreate());
+        assertEquals(120, contract.fields().get(0).maxLength());
+        assertEquals("boolean", contract.fields().get(1).jsonType());
+        assertEquals(12L, contract.relations().get(0).targetModelId());
+        assertTrue(contract.notes().stream().anyMatch(note -> note.contains("不注册运行时路由")));
+    }
+
+    @Test
+    void crudContractRejectsUnsupportedTypesAndInvalidReleaseDigest() {
+        var model = new DataModelDraftService.ModelSummary(
+                9L, "customer_profile", "Customer profile", null, "DRAFT", 3, 1,
+                java.time.Instant.parse("2026-12-31T00:00:00Z"));
+        var unsupported = List.of(new DataModelDraftService.FieldDefinition(
+                "payload", "Payload", "JSON", false, false, null, 0));
+        assertThrows(IllegalArgumentException.class, () ->
+                DataModelDraftService.buildCrudContract(
+                        model, 1, "duno_biz_customer_profile_a1b2c3d4",
+                        "a".repeat(64), unsupported, List.of()));
+        assertThrows(IllegalArgumentException.class, () ->
+                DataModelDraftService.buildCrudContract(
+                        model, 1, "duno_biz_customer_profile_a1b2c3d4",
+                        "invalid", List.of(), List.of()));
+    }
+
     private static String sha256ForTest(String value) {
         try {
             return java.util.HexFormat.of().formatHex(
