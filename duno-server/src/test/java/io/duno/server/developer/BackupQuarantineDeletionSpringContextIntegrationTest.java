@@ -308,6 +308,11 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
                     executor, executorName, requester, requesterName, approver, approverName,
                     reviewer, reviewerName, retryExecutor, retryExecutorName);
             jdbc.execute("""
+                CREATE TEMP TABLE duno_backup_artifact (
+                    id BIGINT PRIMARY KEY, created_by BIGINT NOT NULL
+                ) ON COMMIT DROP
+                """);
+            jdbc.execute("""
                 CREATE TEMP TABLE duno_backup_quarantine (
                     id BIGINT PRIMARY KEY, quarantine_relative_path VARCHAR(512)
                 ) ON COMMIT DROP
@@ -362,6 +367,9 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             long executionId = (java.util.UUID.randomUUID().getMostSignificantBits() & 0x3fffffffffffffffL) + 1;
             long quarantineId = executionId + 1;
             long requestId = executionId + 2;
+            long artifactId = executionId + 3;
+            jdbc.update("INSERT INTO pg_temp.duno_backup_artifact(id, created_by) VALUES (?, ?)",
+                    artifactId, requester);
             jdbc.update("INSERT INTO pg_temp.duno_backup_quarantine VALUES (?, ?)",
                     quarantineId, ".duno-quarantine/legacy-" + suffix);
             jdbc.update("""
@@ -372,9 +380,9 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             jdbc.update("""
                 INSERT INTO pg_temp.duno_backup_quarantine_deletion_execution
                     (id, deletion_request_id, quarantine_id, executed_by, recovery_assessment,
-                     error_code, status, verified_sha256, verified_size_bytes)
-                VALUES (?, ?, ?, ?, NULL, 'FILESYSTEM_DELETE_FAILED', 'FAILED', ?, 128)
-                """, executionId, requestId, quarantineId, executor, "a".repeat(64));
+                     error_code, status, verified_sha256, verified_size_bytes, backup_artifact_id)
+                VALUES (?, ?, ?, ?, NULL, 'FILESYSTEM_DELETE_FAILED', 'FAILED', ?, 128, ?)
+                """, executionId, requestId, quarantineId, executor, "a".repeat(64), artifactId);
 
             var previousAuthentication = SecurityContextHolder.getContext().getAuthentication();
             SecurityContextHolder.getContext().setAuthentication(
@@ -382,7 +390,8 @@ class BackupQuarantineDeletionSpringContextIntegrationTest {
             try {
                 BackupQuarantineDeletionReviewService service =
                         new BackupQuarantineDeletionReviewService(jdbc,
-                                mock(PermissionAuthorizationService.class), "");
+                                mock(PermissionAuthorizationService.class),
+                                mock(io.duno.server.identity.UserDataScopeService.class), "");
                 var saved = service.review(executionId, "ESCALATED",
                         "Legacy execution has no structured file evidence; escalated for investigation");
                 assertEquals(executionId, saved.executionId());
