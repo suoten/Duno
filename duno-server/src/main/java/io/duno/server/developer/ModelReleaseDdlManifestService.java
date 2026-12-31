@@ -1,0 +1,239 @@
+package io.duno.server.developer;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Produces a deterministic, read-only install manifest from immutable model releases.
+ * This service deliberately has no DDL execution capability.
+ */
+@Service
+public class ModelReleaseDdlManifestService {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Set<String> ACTIONS = Set.of("NO ACTION", "RESTRICT", "CASCADE", "SET NULL");
+
+    private final JdbcTemplate jdbc;
+    private final PermissionAuthorizationService authorization;
+
+    public ModelReleaseDdlManifestService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+        this.jdbc = jdbc;
+        this.authorization = authorization;
+    }
+
+    @Transactional(readOnly = true)
+    public ReleaseDdlPlan preview(long modelId, int releaseNumber) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        if (modelId < 1 || releaseNumber < 1) {
+            throw new IllegalArgumentException("模型ID和发布版本必须大于0");
+        }
+        String currentModelCode = jdbc.queryForObject(
+                "SELECT model_code FROM duno_data_model WHERE id = ?", String.class, modelId);
+        Release release = jdbc.query("""
+                SELECT release_number, source_model_version, table_name, sql_sha256,
+                       snapshot::text AS snapshot
+                  FROM duno_data_model_release
+                 WHERE model_id = ? AND release_number = ?
+                """, rs -> rs.next() ? new Release(rs.getInt("release_number"),
+                rs.getInt("source_model_version"), rs.getString("table_name"),
+                rs.getString("sql_sha256"), rs.getString("snapshot")) : null, modelId, releaseNumber);
+        if (release == null) throw new IllegalArgumentException("模型发布版本不存在");
+        if (!DataModelDraftService.verifyReleaseSnapshot(
+                release.tableName(), release.sqlSha256(), release.snapshot())) {
+            throw new IllegalStateException("发布快照摘要校验失败，已阻止生成 DDL 清单");
+        }
+
+        try {
+            var root = JSON.readTree(release.snapshot());
+            String modelCode = root.path("modelCode").asText(null);
+            String storedSql = root.path("sql").asText(null);
+            if (modelCode == null || !modelCode.equals(currentModelCode)
+                    || !release.tableName().equals(DataModelDraftService.physicalTableName(modelCode))
+                    || storedSql == null) {
+                throw new IllegalStateException("发布快照模型身份或目标表不一致");
+            }
+            List<DataModelDraftService.FieldDefinition> fields = JSON.readValue(
+                    root.path("fields").toString(),
+                    new TypeReference<List<DataModelDraftService.FieldDefinition>>() { });
+            List<DataModelDraftService.IndexDefinition> indexes = root.has("indexes")
+                    ? JSON.readValue(root.path("indexes").toString(),
+                            new TypeReference<List<DataModelDraftService.IndexDefinition>>() { }) : List.of();
+            List<DataModelDraftService.ModelRelationDefinition> relations = root.has("relations")
+                    ? JSON.readValue(root.path("relations").toString(),
+                            new TypeReference<List<DataModelDraftService.ModelRelationDefinition>>() { }) : List.of();
+
+            DataModelDraftService.validateFields(fields);
+            DataModelDraftService.validateIndexes(fields, indexes);
+            Map<Long, String> targetModelCodes = new LinkedHashMap<>();
+            for (DataModelDraftService.ModelRelationDefinition relation : relations) {
+                if (relation == null || relation.targetModelId() < 1) {
+                    throw new IllegalStateException("发布快照包含无效关系目标");
+                }
+                targetModelCodes.computeIfAbsent(relation.targetModelId(), targetId ->
+                        jdbc.queryForObject("SELECT model_code FROM duno_data_model WHERE id = ?",
+                                String.class, targetId));
+            }
+
+            var summary = new DataModelDraftService.ModelSummary(modelId, modelCode,
+                    root.path("modelName").asText(""), root.path("description").asText(""),
+                    "DRAFT", release.sourceModelVersion(), fields.size(), java.time.Instant.EPOCH);
+            List<String> statements = new ArrayList<>(DataModelDraftService.renderCreateTableStatements(
+                    summary, fields, indexes));
+            statements.addAll(renderRelationStatements(modelCode, relations, targetModelCodes));
+            if (!storedSql.equals(String.join("\n", statements))) {
+                throw new IllegalStateException("发布快照 SQL 与字段、索引或关系元数据不一致");
+            }
+
+            List<Dependency> dependencies = new ArrayList<>();
+            List<String> blockers = new ArrayList<>();
+            Map<Long, List<DataModelDraftService.FieldDefinition>> targetFields = new LinkedHashMap<>();
+            for (Map.Entry<Long, String> target : targetModelCodes.entrySet()) {
+                long targetId = target.getKey();
+                String targetTable = DataModelDraftService.physicalTableName(target.getValue());
+                Release targetRelease = jdbc.query("""
+                        SELECT release_number, source_model_version, table_name, sql_sha256,
+                               snapshot::text AS snapshot
+                          FROM duno_data_model_release
+                         WHERE model_id = ? ORDER BY release_number DESC LIMIT 1
+                        """, rs -> rs.next() ? new Release(rs.getInt("release_number"),
+                        rs.getInt("source_model_version"), rs.getString("table_name"),
+                        rs.getString("sql_sha256"), rs.getString("snapshot")) : null, targetId);
+                boolean integrity = targetRelease != null
+                        && DataModelDraftService.verifyReleaseSnapshot(targetRelease.tableName(),
+                                targetRelease.sqlSha256(), targetRelease.snapshot())
+                        && targetTable.equals(targetRelease.tableName());
+                if (integrity) targetFields.put(targetId, readFields(targetRelease.snapshot()));
+                boolean providedByPlan = targetId == modelId;
+                boolean physicalPresent = providedByPlan || (integrity
+                        && Boolean.TRUE.equals(jdbc.queryForObject("""
+                                SELECT to_regclass(format('%I.%I', current_schema(), ?)) IS NOT NULL
+                                """, Boolean.class, targetTable)));
+                dependencies.add(new Dependency(targetId, targetTable,
+                        targetRelease == null ? null : targetRelease.releaseNumber(),
+                        integrity, physicalPresent, providedByPlan));
+                if (!integrity) blockers.add("关系目标模型 " + targetId + " 缺少有效的已发布结构契约");
+                else if (!physicalPresent) blockers.add("关系目标物理表尚未安装：" + targetTable);
+            }
+
+            for (DataModelDraftService.ModelRelationDefinition relation : relations) {
+                List<DataModelDraftService.FieldDefinition> target = relation.targetModelId() == modelId
+                        ? fields : targetFields.get(relation.targetModelId());
+                String problem = validateRelation(fields, relation, target);
+                if (problem != null) blockers.add(problem);
+            }
+            blockers.add("当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单");
+            return new ReleaseDdlPlan(modelId, release.releaseNumber(), release.tableName(),
+                    release.sqlSha256(), true, true, List.copyOf(statements),
+                    List.copyOf(dependencies), List.copyOf(blockers), false);
+        } catch (java.io.IOException invalidSnapshot) {
+            throw new IllegalStateException("发布快照中的 DDL 元数据无法读取", invalidSnapshot);
+        }
+    }
+
+    private static List<DataModelDraftService.FieldDefinition> readFields(String snapshot) {
+        try {
+            var root = JSON.readTree(snapshot);
+            return root.has("fields") ? JSON.readValue(root.path("fields").toString(),
+                    new TypeReference<List<DataModelDraftService.FieldDefinition>>() { }) : List.of();
+        } catch (java.io.IOException invalidSnapshot) {
+            throw new IllegalStateException("关系目标发布字段无法读取", invalidSnapshot);
+        }
+    }
+
+    static String validateRelation(List<DataModelDraftService.FieldDefinition> sourceFields,
+                                  DataModelDraftService.ModelRelationDefinition relation,
+                                  List<DataModelDraftService.FieldDefinition> targetFields) {
+        if (relation == null || sourceFields == null || targetFields == null
+                || relation.relationCode() == null
+                || !relation.relationCode().matches("[a-z][a-z0-9_]{0,47}")
+                || relation.sourceFieldCode() == null
+                || !relation.sourceFieldCode().matches("[a-z][a-z0-9_]{0,62}")
+                || relation.targetFieldCode() == null
+                || !relation.targetFieldCode().matches("[a-z][a-z0-9_]{0,62}")
+                || !ACTIONS.contains(relation.onDelete()) || !ACTIONS.contains(relation.onUpdate())) {
+            return "发布快照包含无效的外键关系定义";
+        }
+        var source = field(sourceFields, relation.sourceFieldCode());
+        var target = field(targetFields, relation.targetFieldCode());
+        if (source == null || target == null) return "外键关系引用了发布快照中不存在的字段：" + relation.relationCode();
+        if (!"id".equals(relation.targetFieldCode()) && !target.uniqueValue()) {
+            return "外键目标字段不再具备单列唯一性：" + relation.relationCode();
+        }
+        if (!source.fieldType().equals(target.fieldType())
+                || !java.util.Objects.equals(source.lengthLimit(), target.lengthLimit())) {
+            return "外键源/目标字段类型或长度不兼容：" + relation.relationCode();
+        }
+        return null;
+    }
+
+    private static DataModelDraftService.FieldDefinition field(
+            List<DataModelDraftService.FieldDefinition> fields, String code) {
+        if ("id".equals(code)) {
+            return new DataModelDraftService.FieldDefinition("id", "ID", "INTEGER", true, true, null, 0);
+        }
+        return fields.stream().filter(item -> item.fieldCode().equals(code)).findFirst().orElse(null);
+    }
+
+    static List<String> renderRelationStatements(String sourceModelCode,
+            List<DataModelDraftService.ModelRelationDefinition> relations, Map<Long, String> targetModelCodes) {
+        if (sourceModelCode == null || relations == null || targetModelCodes == null) {
+            throw new IllegalArgumentException("模型关系 SQL 输入不能为空");
+        }
+        String sourceTable = DataModelDraftService.physicalTableName(sourceModelCode);
+        List<String> statements = new ArrayList<>();
+        for (var relation : relations) {
+            if (relation == null || !targetModelCodes.containsKey(relation.targetModelId())
+                    || !ACTIONS.contains(relation.onDelete()) || !ACTIONS.contains(relation.onUpdate())
+                    || relation.relationCode() == null
+                    || !relation.relationCode().matches("[a-z][a-z0-9_]{0,47}")
+                    || relation.sourceFieldCode() == null
+                    || !relation.sourceFieldCode().matches("[a-z][a-z0-9_]{0,62}")
+                    || relation.targetFieldCode() == null
+                    || !relation.targetFieldCode().matches("[a-z][a-z0-9_]{0,62}")) {
+                throw new IllegalArgumentException("模型关系定义或目标模型编码无效");
+            }
+            String targetTable = DataModelDraftService.physicalTableName(targetModelCodes.get(relation.targetModelId()));
+            String constraint = "duno_fk_" + sha256(sourceModelCode + ":" + relation.relationCode()).substring(0, 24);
+            statements.add("ALTER TABLE \"" + sourceTable + "\" ADD CONSTRAINT \"" + constraint
+                    + "\" FOREIGN KEY (\"" + relation.sourceFieldCode() + "\") REFERENCES \""
+                    + targetTable + "\" (\"" + relation.targetFieldCode() + "\") ON DELETE "
+                    + relation.onDelete() + " ON UPDATE " + relation.onUpdate() + ";");
+        }
+        return List.copyOf(statements);
+    }
+
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private record Release(int releaseNumber, int sourceModelVersion, String tableName,
+                           String sqlSha256, String snapshot) { }
+
+    public record Dependency(long targetModelId, String targetTable, Integer targetReleaseNumber,
+                             boolean releaseIntegrityVerified, boolean physicalTablePresent,
+                             boolean providedByThisPlan) { }
+
+    public record ReleaseDdlPlan(long modelId, int releaseNumber, String tableName, String sqlSha256,
+                                 boolean releaseIntegrityVerified, boolean canonicalSqlVerified,
+                                 List<String> statements, List<Dependency> dependencies,
+                                 List<String> blockers, boolean executionAvailable) { }
+}
