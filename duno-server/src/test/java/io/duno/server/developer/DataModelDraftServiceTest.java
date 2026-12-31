@@ -875,6 +875,24 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void preflightHistorySeparatesSnapshotIntegrityFromReadiness() {
+        String planDigest = "d".repeat(64);
+        String blockedSnapshot = """
+                {"recordId":7,"modelId":9,"planSha256":"%s","integrityVerified":true,"approvalValid":false,"draftCurrent":true,"reviewReady":false,"executionEnabled":false,"blockers":["审批已失效"]}
+                """.formatted(planDigest).strip();
+        String digest = sha256ForTest(blockedSnapshot);
+
+        assertTrue(DataModelDraftService.verifyMigrationPreflightHistorySnapshot(
+                blockedSnapshot, digest, planDigest, 7, 9));
+        assertFalse(DataModelDraftService.verifyMigrationPreflightHistorySnapshot(
+                blockedSnapshot, digest, planDigest, 7, 10));
+        assertFalse(DataModelDraftService.verifyMigrationPreflightHistorySnapshot(
+                blockedSnapshot + " ", digest, planDigest, 7, 9));
+        assertFalse(DataModelDraftService.verifyMigrationPreflightSnapshot(
+                blockedSnapshot, digest, planDigest));
+    }
+
+    @Test
     void persistedMigrationPreflightSnapshotRejectsExecutionEnabledOrBlockedEvidence() {
         String planDigest = "c".repeat(64);
         String executable = """
