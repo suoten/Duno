@@ -5,6 +5,8 @@ import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.UserNotFoundException;
 import io.duno.server.identity.UsernameAlreadyExistsException;
 import io.duno.server.developer.DataModelVersionConflictException;
+import io.duno.server.developer.ModelRecordNotFoundException;
+import io.duno.server.developer.ModelRecordVersionConflictException;
 import io.duno.server.security.MfaAuthenticationException;
 import io.duno.server.security.MfaChallengeRequiredException;
 import io.duno.server.security.MfaEnrollmentRateLimitException;
@@ -48,6 +50,20 @@ public class GlobalExceptionHandler {
             IllegalArgumentException exception, HttpServletRequest request) {
         return ResponseEntity.badRequest().body(ApiResponse.failure(
                 "INVALID_ARGUMENT", exception.getMessage(), traceId(request)));
+    }
+
+    @ExceptionHandler(ModelRecordNotFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleModelRecordNotFound(
+            ModelRecordNotFoundException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.failure(
+                "MODEL_RECORD_NOT_FOUND", exception.getMessage(), traceId(request)));
+    }
+
+    @ExceptionHandler(ModelRecordVersionConflictException.class)
+    public ResponseEntity<ApiResponse<Void>> handleModelRecordVersionConflict(
+            ModelRecordVersionConflictException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.failure(
+                "MODEL_RECORD_VERSION_CONFLICT", exception.getMessage(), traceId(request)));
     }
 
     @ExceptionHandler(DataModelVersionConflictException.class)
