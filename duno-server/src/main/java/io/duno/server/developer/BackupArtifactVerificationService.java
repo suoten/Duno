@@ -71,7 +71,7 @@ public class BackupArtifactVerificationService {
             status = match ? "MATCH" : "MISMATCH";
             detail = match ? "平台已从配置的本地存储根目录读取文件并计算 SHA-256 与大小"
                     : "平台实际读取的文件摘要或大小与登记清单不一致";
-        } catch (IOException | NoSuchAlgorithmException failure) {
+        } catch (IOException failure) {
             status = "UNAVAILABLE";
             detail = "无法读取或校验指定备份对象；请检查存储引用、文件权限和存储根目录";
         }
@@ -131,8 +131,13 @@ public class BackupArtifactVerificationService {
         return realTarget;
     }
 
-    static FileDigest digest(Path path) throws IOException, NoSuchAlgorithmException {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    static FileDigest digest(Path path) throws IOException {
+        final MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("SHA-256 is required by the Java runtime", unavailable);
+        }
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             long initialSize = channel.size();
             ByteBuffer buffer = ByteBuffer.allocateDirect(1024 * 1024);
