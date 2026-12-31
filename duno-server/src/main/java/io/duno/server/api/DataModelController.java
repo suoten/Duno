@@ -106,6 +106,13 @@ public class DataModelController {
         return ApiResponse.ok(recordQueries.get(modelId, recordId), traceId(request));
     }
 
+    @GetMapping("/{modelId}/records/{recordId}/relations/{relationCode}")
+    public ApiResponse<ModelRecordQueryService.RelationRecord> recordRelation(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
+            @PathVariable String relationCode, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.getRelation(modelId, recordId, relationCode), traceId(request));
+    }
+
     @PostMapping("/{modelId}/records")
     public ApiResponse<ModelRecordQueryService.CreatedRecord> createRecord(
             @PathVariable @Min(1) long modelId, @Valid @RequestBody RecordWriteRequest body,
