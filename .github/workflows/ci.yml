@@ -608,6 +608,37 @@ jobs:
             END;
           END $audit$;
           SQL
+      - name: Verify cyclic department hierarchy traversal terminates
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE TEMP TABLE ci_department_cycle_probe (
+              id BIGINT PRIMARY KEY,
+              parent_id BIGINT
+          );
+          INSERT INTO ci_department_cycle_probe (id, parent_id) VALUES
+              (1, 3), (2, 1), (3, 2), (4, 1);
+          DO $department_cycle$
+          DECLARE
+              visited_count BIGINT;
+          BEGIN
+              WITH RECURSIVE department_tree(id) AS (
+                  SELECT 1::BIGINT
+                  UNION
+                  SELECT child.id
+                    FROM ci_department_cycle_probe child
+                    JOIN department_tree parent ON child.parent_id = parent.id
+              )
+              SELECT COUNT(*) INTO visited_count FROM department_tree;
+              IF visited_count <> 4 THEN
+                  RAISE EXCEPTION 'Cycle-safe department traversal expected 4 unique nodes, got %',
+                      visited_count;
+              END IF;
+          END $department_cycle$;
+          SQL
+
       - name: Verify RBAC migration baseline
         env:
           PGPASSWORD: duno_ci_only
