@@ -38,7 +38,7 @@ class BackupRetentionPolicyServiceTest {
 
     @Test
     void rejectsBlankChangeReason() {
-        var service = new BackupRetentionPolicyService(jdbc, authorization);
+        var service = new BackupRetentionPolicyService(jdbc, authorization, dataScopes);
         assertThrows(IllegalArgumentException.class, () -> service.createVersion(List.of(
                 new BackupRetentionPolicyService.PolicyRule("FULL", 30, 3),
                 new BackupRetentionPolicyService.PolicyRule("INCREMENTAL", 14, 5),
@@ -49,7 +49,7 @@ class BackupRetentionPolicyServiceTest {
     void policyHistoryRequiresReadPermissionBeforeQuerying() {
         doThrow(new io.duno.server.identity.IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(io.duno.server.identity.PermissionCodes.Developer.MODEL_READ);
-        var service = new BackupRetentionPolicyService(jdbc, authorization);
+        var service = new BackupRetentionPolicyService(jdbc, authorization, dataScopes);
         assertThrows(io.duno.server.identity.IdentityAccessDeniedException.class, () -> service.history(10));
         verifyNoInteractions(jdbc);
     }
@@ -77,7 +77,7 @@ class BackupRetentionPolicyServiceTest {
 
     @Test
     void policyHistoryBoundsLimitAfterAuthorization() {
-        var service = new BackupRetentionPolicyService(jdbc, authorization);
+        var service = new BackupRetentionPolicyService(jdbc, authorization, dataScopes);
         assertThrows(IllegalArgumentException.class, () -> service.history(201));
         verifyNoInteractions(jdbc);
     }
