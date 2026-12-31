@@ -190,13 +190,79 @@ public class ModelReleaseDdlManifestService {
                 }
             }
             blockers.add("当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单");
+            // The digest is verified against the canonical, schema-independent snapshot SQL above.
+            // Return an explicitly schema-qualified manifest so a future executor never relies on
+            // a mutable search_path or an unqualified object name.
+            List<String> installStatements = supportedSchema
+                    ? qualifyInstallStatements(environment.schemaName(), statements)
+                    : List.copyOf(statements);
             return new ReleaseDdlPlan(modelId, release.releaseNumber(), release.tableName(),
                     release.sqlSha256(), environment.databaseName(), environment.schemaName(),
-                    environment.schemaCreatePrivilege(), true, true, releaseCurrent, sourceTablePresent, List.copyOf(statements),
-                    List.copyOf(dependencies), List.copyOf(blockers), false);
+                    environment.schemaCreatePrivilege(), true, true, releaseCurrent, sourceTablePresent,
+                    installStatements, List.copyOf(dependencies), List.copyOf(blockers), false);
         } catch (java.io.IOException invalidSnapshot) {
             throw new IllegalStateException("发布快照中的 DDL 元数据无法读取", invalidSnapshot);
         }
+    }
+
+    static List<String> qualifyInstallStatements(String schemaName, List<String> statements) {
+        if (!isSupportedDdlSchema(schemaName)) {
+            throw new IllegalArgumentException("DDL 目标 schema 无效");
+        }
+        String qualifiedSchema = quoteIdentifier(schemaName);
+        List<String> qualified = new ArrayList<>(statements.size());
+        for (String statement : statements) {
+            if (statement == null || statement.isBlank()) {
+                throw new IllegalArgumentException("DDL 清单包含空语句");
+            }
+            if (statement.startsWith("CREATE TABLE ")) {
+                qualified.add(qualifyFirstIdentifier(statement, "CREATE TABLE ", qualifiedSchema));
+            } else if (statement.startsWith("CREATE INDEX ")
+                    || statement.startsWith("CREATE UNIQUE INDEX ")) {
+                String prefix = statement.startsWith("CREATE UNIQUE INDEX ")
+                        ? "CREATE UNIQUE INDEX " : "CREATE INDEX ";
+                String indexed = qualifyFirstIdentifier(statement, prefix, qualifiedSchema);
+                int on = indexed.indexOf(" ON ");
+                if (on < 0) throw new IllegalArgumentException("索引 DDL 格式无效");
+                qualified.add(qualifyIdentifierAfter(indexed, on + 4, qualifiedSchema));
+            } else if (statement.startsWith("ALTER TABLE ")) {
+                String sourceQualified = qualifyFirstIdentifier(statement, "ALTER TABLE ", qualifiedSchema);
+                int references = sourceQualified.indexOf(" REFERENCES ");
+                if (references < 0) throw new IllegalArgumentException("外键 DDL 格式无效");
+                qualified.add(qualifyIdentifierAfter(sourceQualified, references + " REFERENCES ".length(),
+                        qualifiedSchema));
+            } else {
+                throw new IllegalArgumentException("DDL 清单包含不支持的语句类型");
+            }
+        }
+        return List.copyOf(qualified);
+    }
+
+    private static String qualifyFirstIdentifier(String statement, String prefix, String schema) {
+        if (!statement.startsWith(prefix)) throw new IllegalArgumentException("DDL 标识符前缀无效");
+        return qualifyIdentifierAfter(statement, prefix.length(), schema);
+    }
+
+    private static String qualifyIdentifierAfter(String statement, int offset, String schema) {
+        if (offset >= statement.length() || statement.charAt(offset) != '"') {
+            throw new IllegalArgumentException("DDL 必须使用双引号包围标识符");
+        }
+        int end = statement.indexOf('"', offset + 1);
+        if (end < 0) throw new IllegalArgumentException("DDL 标识符未闭合");
+        String identifier = statement.substring(offset + 1, end);
+        if (identifier.isBlank() || identifier.indexOf('"') >= 0) {
+            throw new IllegalArgumentException("DDL 标识符无效");
+        }
+        return statement.substring(0, offset) + schema + "." + quoteIdentifier(identifier)
+                + statement.substring(end + 1);
+    }
+
+    private static String quoteIdentifier(String identifier) {
+        if (identifier == null || identifier.isBlank() || identifier.length() > 63
+                || identifier.indexOf('"') >= 0 || identifier.indexOf('\\0') >= 0) {
+            throw new IllegalArgumentException("PostgreSQL 标识符无效");
+        }
+        return "\"" + identifier + "\"";
     }
 
     static boolean isSupportedDdlSchema(String schemaName) {
