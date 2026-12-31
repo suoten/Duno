@@ -1039,7 +1039,7 @@ type ModelMigrationPlan = {
 }
 type ModelRelease = { releaseNumber: number; sourceModelVersion: number; tableName: string; sqlSha256: string; snapshot: string; releasedAt: string; integrityVerified: boolean }
 type ModelReleaseDdlPlan = {
-  modelId: number; releaseNumber: number; tableName: string; sqlSha256: string
+  modelId: number; releaseNumber: number; tableName: string; sqlSha256: string; installManifestSha256: string
   databaseName: string; targetSchema: string | null; schemaCreatePrivilege: boolean
   releaseIntegrityVerified: boolean; canonicalSqlVerified: boolean; releaseCurrent: boolean
   sourceTablePresent: boolean; statements: string[]
@@ -2571,6 +2571,11 @@ watch(securityTab, (tab) => {
                   <strong>发布契约</strong>
                   <span>快照摘要：{{ modelReleaseDdlPlan.releaseIntegrityVerified ? '通过' : '失败' }} · SQL 重建：{{ modelReleaseDdlPlan.canonicalSqlVerified ? '一致' : '不一致' }}</span>
                   <small>当前版本：{{ modelReleaseDdlPlan.releaseCurrent ? '是' : '否' }} · 目标表已存在：{{ modelReleaseDdlPlan.sourceTablePresent ? '是' : '否' }}</small>
+                </div>
+                <div class="model-migration-change">
+                  <strong>安装清单指纹</strong>
+                  <span>SHA-256 · 绑定数据库、目标 schema、发布摘要及完整 DDL 语句</span>
+                  <small><code :title="modelReleaseDdlPlan.installManifestSha256">{{ modelReleaseDdlPlan.installManifestSha256 }}</code></small>
                 </div>
               </div>
               <h3 class="model-migration-subtitle">关系依赖</h3>
