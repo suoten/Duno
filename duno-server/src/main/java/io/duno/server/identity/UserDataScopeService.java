@@ -76,6 +76,27 @@ public class UserDataScopeService {
         }
     }
 
+    /** Root department operations are reserved for actors with ALL department scope. */
+    public void requireRootDepartmentManagement() {
+        if (!currentUserScope().all()) {
+            throw new IdentityAccessDeniedException("当前账户不能管理根级部门");
+        }
+    }
+
+    /** Resolves a position's owning department on the server before enforcing its row scope. */
+    public void requirePositionWithinCurrentScope(long positionId) {
+        if (positionId < 1) throw new IllegalArgumentException("岗位ID必须大于0");
+        Long departmentId;
+        try {
+            departmentId = jdbc.queryForObject(
+                    "SELECT department_id FROM duno_position WHERE id = ?",
+                    Long.class, positionId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IdentityAccessDeniedException("岗位不在当前账户的数据范围内");
+        }
+        requireDepartmentWithinCurrentScope(departmentId);
+    }
+
     /** Restricts assignment/creation to departments visible under the current role scopes. */
     public void requireDepartmentWithinCurrentScope(Long targetDepartmentId) {
         if (targetDepartmentId == null) return;
