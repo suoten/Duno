@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -15,10 +16,11 @@ import static org.mockito.Mockito.*;
 class BackupQuarantineDeletionApprovalServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
     private final BackupQuarantineService quarantine = mock(BackupQuarantineService.class);
 
     private BackupQuarantineDeletionApprovalService service() {
-        return new BackupQuarantineDeletionApprovalService(jdbc, authorization, quarantine,
+        return new BackupQuarantineDeletionApprovalService(jdbc, authorization, dataScopes, quarantine,
                 Duration.ofDays(30), Duration.ofDays(7), Duration.ofHours(24));
     }
 
@@ -71,7 +73,7 @@ class BackupQuarantineDeletionApprovalServiceTest {
     @Test
     void rejectsUnsafeCoolingPeriodConfigurationBeforeDatabaseAccess() {
         BackupQuarantineDeletionApprovalService invalid =
-                new BackupQuarantineDeletionApprovalService(jdbc, authorization, quarantine,
+                new BackupQuarantineDeletionApprovalService(jdbc, authorization, dataScopes, quarantine,
                         Duration.ofDays(29), Duration.ofDays(7), Duration.ofHours(24));
         assertThrows(IllegalStateException.class, () -> invalid.request(1));
         verifyNoInteractions(jdbc, quarantine);
