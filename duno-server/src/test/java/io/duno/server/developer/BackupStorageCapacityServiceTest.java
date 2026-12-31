@@ -69,7 +69,7 @@ class BackupStorageCapacityServiceTest {
         when(jdbc.query(contains("GROUP BY status"), any(RowMapper.class)))
                 .thenReturn(List.of(new BackupStorageCapacityService.ArtifactStatusUsage("ATTESTED", 1, 64L)));
 
-        var service = new BackupStorageCapacityService(jdbc, authorization, root.toString(), 0, 15);
+        var service = new BackupStorageCapacityService(jdbc, authorization, dataScopes, root.toString(), 0, 15);
         var result = service.recordSample();
 
         assertNotNull(result.measuredAt());
@@ -100,14 +100,14 @@ class BackupStorageCapacityServiceTest {
 
     @Test
     void validatesHistoryLimitBeforeQuery() {
-        var service = new BackupStorageCapacityService(jdbc, authorization, root.toString(), 0, 15);
+        var service = new BackupStorageCapacityService(jdbc, authorization, dataScopes, root.toString(), 0, 15);
         assertThrows(IllegalArgumentException.class, () -> service.history(1001));
         verifyNoInteractions(jdbc);
     }
 
     @Test
     void rejectsInvalidCapacityThresholdConfiguration() {
-        var service = new BackupStorageCapacityService(jdbc, authorization, root.toString(), -1, 15);
+        var service = new BackupStorageCapacityService(jdbc, authorization, dataScopes, root.toString(), -1, 15);
         assertThrows(IllegalStateException.class, service::inspect);
         verifyNoInteractions(jdbc);
     }
