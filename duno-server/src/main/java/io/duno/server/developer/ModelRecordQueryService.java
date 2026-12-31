@@ -318,7 +318,8 @@ public class ModelRecordQueryService {
                 }
                 case "DECIMAL" -> {
                     BigDecimal number = new BigDecimal(value.toString());
-                    if (number.precision() > 18 || Math.max(0, number.scale()) > 4) {
+                    if (number.precision() > 18 || Math.max(0, number.scale()) > 4
+                            || number.precision() - number.scale() > 14) {
                         throw new IllegalArgumentException("数值精度超出 NUMERIC(18,4) 限制");
                     }
                     yield number;
