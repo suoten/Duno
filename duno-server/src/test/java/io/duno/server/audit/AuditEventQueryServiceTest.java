@@ -73,4 +73,20 @@ class AuditEventQueryServiceTest {
         verify(authorization).requireCurrentUserPermission(PermissionCodes.Audit.EVENT_READ);
         verifyNoInteractions(jdbc);
     }
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void appliesActorAndSubjectDataScopeToAuditSearch() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, true, false));
+        doReturn(0L).when(jdbc).queryForObject(anyString(), eq(Long.class), any(Object[].class));
+        doReturn(java.util.List.of()).when(jdbc).query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class));
+
+        service.search(null, null, null, null, null, 0, 20);
+
+        verify(jdbc).queryForObject(argThat((String sql) -> sql.contains("actor_department_tree")
+                && sql.contains("e.actor_user_id IS NOT NULL") && sql.contains("e.subject_user_id IS NULL")),
+                eq(Long.class), any(Object[].class));
+        verify(dataScopes).currentUserScope();
+    }
+
 }
