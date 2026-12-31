@@ -2,6 +2,8 @@ package io.duno.server.developer;
 
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.IdentityAccessDeniedException;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -23,17 +25,19 @@ import java.util.List;
 public class BackupStorageCapacityService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final String storageRoot;
     private final long minimumFreeBytes;
     private final int lowSpaceThresholdPercent;
 
     public BackupStorageCapacityService(JdbcTemplate jdbc,
-            PermissionAuthorizationService authorization,
+            PermissionAuthorizationService authorization, UserDataScopeService dataScopes,
             @Value("${duno.backup.local-storage-root:}") String storageRoot,
             @Value("${duno.backup.storage-minimum-free-bytes:0}") long minimumFreeBytes,
             @Value("${duno.backup.storage-low-space-threshold-percent:15}") int lowSpaceThresholdPercent) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.storageRoot = storageRoot;
         this.minimumFreeBytes = minimumFreeBytes;
         this.lowSpaceThresholdPercent = lowSpaceThresholdPercent;
@@ -42,6 +46,7 @@ public class BackupStorageCapacityService {
     @Transactional(readOnly = true)
     public StorageCapacity inspect() {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         return measure();
     }
 
@@ -118,6 +123,7 @@ public class BackupStorageCapacityService {
     @Transactional(readOnly = true)
     public List<CapacitySample> history(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        requireAllScope();
         if (limit < 1 || limit > 1000) {
             throw new IllegalArgumentException("limit 必须在1到1000之间");
         }
@@ -134,6 +140,13 @@ public class BackupStorageCapacityService {
                 rs.getLong("registered_local_artifacts"), rs.getLong("registered_local_bytes"),
                 rs.getLong("attested_local_artifacts"), rs.getLong("attested_local_bytes"),
                 rs.getTimestamp("measured_at").toInstant()), limit);
+    }
+
+    private void requireAllScope() {
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null || !scope.all()) {
+            throw new IdentityAccessDeniedException("备份存储容量是全平台运维聚合，仅允许 ALL 数据范围账户查看");
+        }
     }
 
     private StorageCapacity unavailable(String status, long registeredCount, long registeredBytes,
