@@ -195,23 +195,22 @@ class ModelRecordQueryServiceTest {
                 "customer_code", "Customer code", "STRING", false, false, 40, 0);
         var targetFields = List.of(new DataModelDraftService.FieldDefinition(
                 "code", "Code", "STRING", false, true, 40, 0));
-        var target = new ModelRecordQueryService.ReleaseContractForTest(targetFields);
         assertDoesNotThrow(() -> ModelRecordQueryService.validateRelationFieldCompatibility(
-                sourceString, target.toReleaseContract(), "code"));
+                sourceString, targetFields, "code"));
 
         var nonUnique = List.of(new DataModelDraftService.FieldDefinition(
                 "code", "Code", "STRING", false, false, 40, 0));
         assertThrows(IllegalStateException.class, () -> ModelRecordQueryService.validateRelationFieldCompatibility(
-                sourceString, new ModelRecordQueryService.ReleaseContractForTest(nonUnique).toReleaseContract(), "code"));
+                sourceString, nonUnique, "code"));
         assertThrows(IllegalStateException.class, () -> ModelRecordQueryService.validateRelationFieldCompatibility(
-                sourceString, target.toReleaseContract(), "missing"));
+                sourceString, targetFields, "missing"));
 
         var integer = new DataModelDraftService.FieldDefinition(
                 "customer_id", "Customer ID", "INTEGER", false, false, null, 0);
         assertDoesNotThrow(() -> ModelRecordQueryService.validateRelationFieldCompatibility(
-                integer, target.toReleaseContract(), "id"));
+                integer, targetFields, "id"));
         assertThrows(IllegalStateException.class, () -> ModelRecordQueryService.validateRelationFieldCompatibility(
-                sourceString, target.toReleaseContract(), "id"));
+                sourceString, targetFields, "id"));
     }
 
     @Test
