@@ -1029,6 +1029,7 @@ type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
 type ModelMigrationRecord = { id: number; modelId: number; fromRelease: number; targetDraftVersion: number; tableName: string; planSha256: string; integrityVerified: boolean; created: boolean; snapshot: string }
 type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: number; planSha256: string; decision: 'APPROVED' | 'REJECTED'; decidedBy: number; decidedAt: string; expiresAt: string | null; decisionNote: string; valid: boolean }
 type ModelMigrationPreflight = { id: number; migrationRecordId: number; modelId: number; planSha256: string; preflightSha256: string; integrityVerified: boolean; approvalValid: boolean; draftCurrent: boolean; reviewReady: boolean; executionEnabled: boolean; blockers: string[]; recordedAt: string; expiresAt: string; snapshot: string }
+type ModelMigrationPreflightHistoryItem = { id: number; migrationRecordId: number; modelId: number; planSha256: string; preflightSha256: string; integrityVerified: boolean; reviewReady: boolean; latest: boolean; recordedAt: string; expiresAt: string; withinValidityWindow: boolean; blockers: string[]; snapshot: string }
 type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
 type ModelMigrationTaskEvent = { id: number; taskId: number; eventType: string; fromStatus: string | null; toStatus: string; actorUserId: number; detail: string; occurredAt: string }
 type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; taskCreatorIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; installReleaseNumber: number | null; installReleaseSha256: string | null; installTableName: string | null; installManifestSha256: string | null; installManifestBound: boolean; installManifestIntegrityVerified: boolean; installDatabaseName: string | null; installSchemaName: string | null; installManifestBoundAt: string | null; installManifestStatementCount: number; approvalExpiresAt: string | null; blockers: string[] }
@@ -1069,6 +1070,8 @@ const modelMigrationApprovals = ref<ModelMigrationApproval[]>([])
 const modelMigrationDecisionBusy = ref<number | null>(null)
 const modelMigrationPreflightBusy = ref<number | null>(null)
 const modelMigrationPreflights = ref<Record<number, ModelMigrationPreflight>>({})
+const modelMigrationPreflightHistory = ref<Record<number, ModelMigrationPreflightHistoryItem[]>>({})
+const modelMigrationPreflightHistoryBusy = ref<number | null>(null)
 const modelMigrationTasks = ref<ModelMigrationTask[]>([])
 const modelMigrationTaskBusy = ref<number | null>(null)
 const modelMigrationTaskCancelling = ref<number | null>(null)
@@ -1105,6 +1108,7 @@ function resetModelDraft() {
   modelMigrationRecords.value = []
   modelMigrationApprovals.value = []
   modelMigrationPreflights.value = {}
+  modelMigrationPreflightHistory.value = {}
   modelMigrationTasks.value = []
   modelMigrationTaskManifestBindings.value = {}
   modelPreview.value = null
@@ -1451,6 +1455,29 @@ async function preflightModelMigration(recordId: number) {
     dataModelError.value = cause instanceof Error ? cause.message : '迁移预检失败。'
   } finally {
     modelMigrationPreflightBusy.value = null
+  }
+}
+async function loadModelMigrationPreflightHistory(recordId: number, loadMore = false) {
+  if (modelMigrationPreflightHistoryBusy.value !== null) return
+  modelMigrationPreflightHistoryBusy.value = recordId
+  dataModelError.value = ''
+  try {
+    const current = modelMigrationPreflightHistory.value[recordId] || []
+    const afterId = loadMore && current.length ? current[current.length - 1].id : 0
+    const response = await fetch('/api/v1/developer/models/migration-records/' + recordId
+      + '/preflight-evidence?afterId=' + afterId + '&limit=50', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelMigrationPreflightHistoryItem[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '预检历史读取失败。')
+    modelMigrationPreflightHistory.value = {
+      ...modelMigrationPreflightHistory.value,
+      [recordId]: loadMore ? [...current, ...body.data] : body.data,
+    }
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '预检历史读取失败。'
+  } finally {
+    modelMigrationPreflightHistoryBusy.value = null
   }
 }
 async function decideModelMigration(recordId: number, decision: 'approve' | 'reject') {
@@ -2680,6 +2707,28 @@ watch(securityTab, (tab) => {
                     <span>预检证据 SHA-256：{{ modelMigrationPreflights[record.id].preflightSha256.slice(0, 20) }}…</span>
                     <span>有效期至：{{ new Date(modelMigrationPreflights[record.id].expiresAt).toLocaleString() }}</span>
                     <span v-if="!modelMigrationPreflights[record.id].executionEnabled">真实 DDL 执行当前未开放；预检通过不代表已经执行。</span>
+                  </div>
+                  <div class="model-preview-actions">
+                    <button class="text-button" type="button"
+                      :disabled="modelMigrationPreflightHistoryBusy !== null"
+                      @click="loadModelMigrationPreflightHistory(record.id)">
+                      {{ modelMigrationPreflightHistoryBusy === record.id ? '读取历史中…' : '查看预检历史' }}
+                    </button>
+                  </div>
+                  <div v-if="modelMigrationPreflightHistory[record.id]?.length" class="model-migration-changes">
+                    <div v-for="evidence in modelMigrationPreflightHistory[record.id]" :key="evidence.id" class="model-migration-change">
+                      <strong>预检 #{{ evidence.id }} · {{ evidence.latest ? '最新记录' : '历史记录' }}</strong>
+                      <span>{{ evidence.reviewReady ? '预检通过' : '存在阻断项' }} · {{ evidence.integrityVerified ? '快照摘要有效' : '快照完整性异常' }} · {{ evidence.withinValidityWindow ? '记录时间有效' : '已过期或时间异常' }}</span>
+                      <small>记录时间：{{ new Date(evidence.recordedAt).toLocaleString() }} · 到期：{{ new Date(evidence.expiresAt).toLocaleString() }}</small>
+                      <small>SHA-256：{{ evidence.preflightSha256 }}</small>
+                      <small v-if="evidence.blockers.length">{{ evidence.blockers.join('；') }}</small>
+                    </div>
+                    <button v-if="modelMigrationPreflightHistory[record.id].length === 50"
+                      class="text-button" type="button"
+                      :disabled="modelMigrationPreflightHistoryBusy !== null"
+                      @click="loadModelMigrationPreflightHistory(record.id, true)">
+                      {{ modelMigrationPreflightHistoryBusy === record.id ? '读取中…' : '加载更早的预检记录' }}
+                    </button>
                   </div>
                   <div v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)" class="security-note">
                     <span>任务 #{{ modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id }} · {{ modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.status }} · SQL 执行关闭</span>
