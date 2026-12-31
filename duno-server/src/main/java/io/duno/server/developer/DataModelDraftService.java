@@ -802,6 +802,7 @@ public class DataModelDraftService {
                        r.recorded_by, r.target_draft_version, r.from_release, r.table_name AS record_table_name,
                        t.install_release_number, t.install_release_sha256, t.install_table_name,
                        t.install_manifest_sha256, t.install_database_name, t.install_schema_name,
+                       t.install_manifest_snapshot::text AS install_manifest_snapshot,
                        t.install_manifest_bound_at,
                        jsonb_array_length(t.install_manifest_snapshot->'statements') AS install_manifest_statement_count,
                        ir.sql_sha256 AS current_release_sha256,
@@ -1068,18 +1069,29 @@ public class DataModelDraftService {
                                     rs.getString("install_table_name"));
                     String status = rs.getString("task_status");
                     boolean executionEnabled = rs.getBoolean("execution_enabled");
+                    String installManifestDigest = rs.getString("install_manifest_sha256");
+                    boolean installManifestBound = installManifestDigest != null;
+                    boolean installManifestIntegrityVerified = installManifestBound
+                            && ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
+                                    rs.getString("install_database_name"), rs.getString("install_schema_name"),
+                                    rs.getString("install_release_sha256"),
+                                    rs.getString("install_manifest_snapshot"), installManifestDigest);
                     List<String> blockers = new ArrayList<>(migrationTaskInspectionBlockers(
                             integrity, approvalValid, approvalIndependent, taskCreatorIndependent,
                             draftCurrent, status, executionEnabled));
                     if (!releaseContractValid) blockers.add("任务绑定的发布版本、表名或 SQL 摘要与不可变发布记录不一致");
+                    if (installManifestBound && !installManifestIntegrityVerified) {
+                        blockers.add("已绑定的环境化安装清单快照或 SHA-256 摘要校验失败");
+                    }
                     return new MigrationTaskInspection(rs.getLong("id"),
                             rs.getLong("migration_record_id"), rs.getLong("model_id"),
                             taskDigest, status, integrity, approvalValid, approvalIndependent,
                             taskCreatorIndependent, draftCurrent, executionEnabled, false,
                             (Integer) rs.getObject("install_release_number"),
                             rs.getString("install_release_sha256"), rs.getString("install_table_name"),
-                            rs.getString("install_manifest_sha256"), rs.getString("install_database_name"),
-                            rs.getString("install_schema_name"),
+                            installManifestDigest, rs.getString("install_database_name"),
+                            rs.getString("install_schema_name"), installManifestBound,
+                            installManifestIntegrityVerified,
                             rs.getTimestamp("install_manifest_bound_at") == null ? null
                                     : rs.getTimestamp("install_manifest_bound_at").toInstant(),
                             rs.getInt("install_manifest_statement_count"),
@@ -1805,8 +1817,9 @@ public class DataModelDraftService {
                                            boolean executionAvailable, Integer installReleaseNumber,
                                            String installReleaseSha256, String installTableName,
                                            String installManifestSha256, String installDatabaseName,
-                                           String installSchemaName, Instant installManifestBoundAt,
-                                           int installManifestStatementCount,
+                                           String installSchemaName, boolean installManifestBound,
+                                           boolean installManifestIntegrityVerified,
+                                           Instant installManifestBoundAt, int installManifestStatementCount,
                                            Instant approvalExpiresAt, List<String> blockers) { }
     public record MigrationTaskEvent(long id, long taskId, String eventType,
                                      String fromStatus, String toStatus, long actorUserId,
