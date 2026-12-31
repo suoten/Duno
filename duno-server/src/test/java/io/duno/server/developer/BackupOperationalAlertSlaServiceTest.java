@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -18,6 +19,7 @@ import static org.mockito.Mockito.*;
 class BackupOperationalAlertSlaServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
     private final BackupOperationalAlertSlaService service = service(Duration.ofMinutes(30),
             Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofHours(8),
             Duration.ofHours(4), Duration.ofHours(1));
@@ -56,6 +58,14 @@ class BackupOperationalAlertSlaServiceTest {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         assertThrows(IdentityAccessDeniedException.class, () -> service.history(1, 20));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void slaPerformanceRequiresAllDataScope() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        assertThrows(IdentityAccessDeniedException.class, () -> service.performance(20));
         verifyNoInteractions(jdbc);
     }
 
@@ -111,7 +121,9 @@ class BackupOperationalAlertSlaServiceTest {
     private BackupOperationalAlertSlaService service(Duration infoAck, Duration warningAck,
             Duration criticalAck, Duration infoResolution, Duration warningResolution,
             Duration criticalResolution) {
-        return new BackupOperationalAlertSlaService(jdbc, authorization, infoAck, warningAck,
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, true, false, false));
+        return new BackupOperationalAlertSlaService(jdbc, authorization, dataScopes, infoAck, warningAck,
                 criticalAck, infoResolution, warningResolution, criticalResolution);
     }
 }
