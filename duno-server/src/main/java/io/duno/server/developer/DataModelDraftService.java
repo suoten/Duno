@@ -447,7 +447,8 @@ public class DataModelDraftService {
                 + contract.releaseNumber() + ". Contract preview only; no runtime API is implied.");
         var paths = root.putObject("paths");
         for (CrudOperationContract operation : contract.operations()) {
-            var path = paths.has(operation.path()) ? paths.get(operation.path()).deepCopy()
+            com.fasterxml.jackson.databind.node.ObjectNode path = paths.has(operation.path())
+                    ? (com.fasterxml.jackson.databind.node.ObjectNode) paths.get(operation.path()).deepCopy()
                     : JSON.createObjectNode();
             var method = path.putObject(operation.method().toLowerCase(Locale.ROOT));
             method.put("operationId", contract.modelCode() + operation.operation());
