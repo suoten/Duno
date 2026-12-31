@@ -62,7 +62,7 @@ class ModelRecordDataScopeSqlTest {
         var predicate = ModelRecordDataScopeSql.forAlias("record_row",
                 new UserDataScopeService.UserScope(7L, null, false, true, true));
 
-        assertEquals(List.of(7L, null, null), predicate.parameters());
+        assertEquals(java.util.Arrays.asList(7L, null, null), predicate.parameters());
         assertTrue(predicate.sql().contains("scope_creator.department_id = ?"));
     }
 
