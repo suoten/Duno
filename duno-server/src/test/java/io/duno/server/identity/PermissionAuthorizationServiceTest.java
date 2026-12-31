@@ -11,6 +11,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import java.util.List;
 import org.mockito.ArgumentCaptor;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -95,6 +96,25 @@ class PermissionAuthorizationServiceTest {
 
         assertThrows(IdentityAccessDeniedException.class,
                 () -> service.requireCurrentUserPermission("identity.user.read"));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void fieldPermissionLookupReturnsGrantStateWithoutWeakeningRequiredChecks() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("alice", "n/a", List.of()));
+        when(jdbc.queryForObject(anyString(), eq(Integer.class),
+                eq("alice"), eq("data.customer_profile.field.tax_identifier_ab12cd34ef56.read"))).thenReturn(1);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class),
+                eq("alice"), eq("data.customer_profile.field.tax_identifier_ab12cd34.write"))).thenReturn(0);
+
+        assertTrue(service.hasCurrentUserPermission("data.customer_profile.field.tax_identifier_ab12cd34.read"));
+        assertFalse(service.hasCurrentUserPermission("data.customer_profile.field.tax_identifier_ab12cd34.write"));
+    }
+
+    @Test
+    void fieldPermissionLookupReturnsFalseWithoutAuthenticatedPrincipal() {
+        assertFalse(service.hasCurrentUserPermission("data.customer_profile.field.tax_identifier_ab12cd34.read"));
         verifyNoInteractions(jdbc);
     }
 
