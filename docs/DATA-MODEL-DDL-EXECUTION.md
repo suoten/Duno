@@ -11,7 +11,7 @@
 - V23 的迁移任务表将 `execution_enabled` 默认设为 FALSE，并以 CHECK constraint 强制其始终为 FALSE。
 - V24 的数据库触发器拒绝任何 `execution_enabled` 开启，并只允许 `PREPARED -> CANCELLED` 状态变化。
 - V25 的任务事件触发器只接受 `TASK_PREPARED` 和 `TASK_CANCELLED`，事件表不可更新/删除。
-- V91 为任务事件表增加独立的 `BEFORE TRUNCATE` 语句级触发器，复用不可变事件拒绝函数；即使尝试整表清空，也会以 SQLSTATE `55000` 拒绝。PostgreSQL 16 CI 同时验证逐行 UPDATE、TRUNCATE 均不能修改/清除事件证据。
+- V91 为任务事件表增加独立的 `BEFORE TRUNCATE` 语句级触发器，复用不可变事件拒绝函数；即使尝试整表清空，也会以 SQLSTATE `55000` 拒绝。PostgreSQL 16 CI 同时验证逐行 UPDATE、DELETE 和整表 TRUNCATE 均不能修改/清除事件证据。
 - V88 增加延迟约束触发器，要求 PREPARED/CANCELLED 任务在同一事务提交对应的 append-only 生命周期事件；任务记录本身也禁止删除，避免留下无审计轨迹的任务或清除任务证据。
 - V90 为迁移任务增加发布契约绑定：记录 `install_release_number`、`install_release_sha256` 和 `install_table_name`，并通过复合外键关联不可变发布记录；任务创建时由数据库核对该版本必须等于迁移记录的 `from_release`，任务后续不能修改绑定。历史任务按其 `from_release` 尝试回填；无法找到发布契约的历史任务会在服务端复核时 fail closed。
 - 重复准备请求复用既有任务前，服务端会重新锁定任务、迁移记录、审批和模型，并复核迁移计划摘要、发布契约摘要/表名/版本、审批有效期、三方职责分离、草稿/发布版本及任务状态；不能仅凭任务记录存在就直接返回。
