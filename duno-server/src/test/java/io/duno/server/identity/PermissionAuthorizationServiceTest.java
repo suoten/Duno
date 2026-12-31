@@ -96,4 +96,39 @@ class PermissionAuthorizationServiceTest {
                 () -> service.requireCurrentUserPermission("identity.user.read"));
         verifyNoInteractions(jdbc);
     }
+
+    @Test
+    void modelScopedPermissionUsesCanonicalV99CodeAndDatabaseGrant() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("alice", "n/a", List.of()));
+        when(jdbc.queryForObject(anyString(), eq(Integer.class),
+                eq("alice"), eq("data.invoice_record.update"))).thenReturn(1);
+
+        assertDoesNotThrow(() -> service.requireDataModelPermission(
+                "invoice_record", PermissionCodes.DataModel.Action.UPDATE));
+
+        verify(jdbc).queryForObject(anyString(), eq(Integer.class),
+                eq("alice"), eq("data.invoice_record.update"));
+    }
+
+    @Test
+    void modelScopedPermissionRejectsInvalidModelCodeBeforeDatabaseLookup() {
+        assertThrows(IllegalArgumentException.class, () -> service.requireDataModelPermission(
+                "invoice_record; DROP TABLE duno_user", PermissionCodes.DataModel.Action.READ));
+        assertThrows(IllegalArgumentException.class, () -> service.requireDataModelPermission(
+                "a", PermissionCodes.DataModel.Action.READ));
+        assertThrows(IllegalArgumentException.class, () -> service.requireDataModelPermission(
+                "invoice_record", null));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void modelPermissionCodeMatchesMigrationV99ActionNames() {
+        assertEquals("data.invoice_record.read", PermissionCodes.DataModel.permissionCode(
+                "invoice_record", PermissionCodes.DataModel.Action.READ));
+        assertEquals("data.invoice_record.create", PermissionCodes.DataModel.permissionCode(
+                "invoice_record", PermissionCodes.DataModel.Action.CREATE));
+        assertEquals("data.invoice_record.update", PermissionCodes.DataModel.permissionCode(
+                "invoice_record", PermissionCodes.DataModel.Action.UPDATE));
+    }
 }
