@@ -495,6 +495,32 @@ jobs:
             END;
           END $model_task_release_contract$;
           SQL
+      - name: Verify PostgreSQL DDL schema privilege detection
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $ddl_schema_privilege$
+          BEGIN
+            CREATE ROLE duno_ci_ddl_readonly NOLOGIN;
+            CREATE SCHEMA duno_ci_ddl_readonly AUTHORIZATION duno;
+            REVOKE ALL ON SCHEMA duno_ci_ddl_readonly FROM PUBLIC;
+            GRANT USAGE ON SCHEMA duno_ci_ddl_readonly TO duno_ci_ddl_readonly;
+
+            IF NOT has_schema_privilege('duno_ci_ddl_readonly',
+                                        'duno_ci_ddl_readonly', 'USAGE') THEN
+              RAISE EXCEPTION 'Expected read-only DDL role to retain schema USAGE';
+            END IF;
+            IF has_schema_privilege('duno_ci_ddl_readonly',
+                                    'duno_ci_ddl_readonly', 'CREATE') THEN
+              RAISE EXCEPTION 'Read-only DDL role must not have schema CREATE privilege';
+            END IF;
+
+            DROP SCHEMA duno_ci_ddl_readonly;
+            DROP ROLE duno_ci_ddl_readonly;
+          END $ddl_schema_privilege$;
+          SQL
       - name: Verify developer model creator data-scope query
         env:
           PGPASSWORD: duno_ci_only
