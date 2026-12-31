@@ -37,6 +37,22 @@ class DataModelDraftServiceTest {
     }
 
     @Test
+    void blockedMigrationExecutionAttemptRejectsMalformedIdempotencyKeyBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.recordBlockedMigrationExecutionAttempt(1L, "bad"));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void migrationExecutionAttemptHistoryRejectsInvalidCursorBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.listMigrationExecutionAttempts(1L, -1L, 20));
+        verify(authorization).requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void physicalIndexDriftComparisonChecksNamesColumnsOrderUniquenessAndUnexpectedIndexes() {
         String modelCode = "customer_profile";
         var expected = List.of(
