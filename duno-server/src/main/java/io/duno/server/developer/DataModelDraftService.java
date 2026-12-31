@@ -395,17 +395,20 @@ public class DataModelDraftService {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (releaseNumber < 1) throw new IllegalArgumentException("发布版本必须大于0");
         ModelSummary model = findSummary(modelId);
-        String snapshot = jdbc.query("""
-                SELECT snapshot::text
+        ReleaseSnapshot release = jdbc.query("""
+                SELECT table_name, sql_sha256, snapshot::text AS snapshot
                   FROM duno_data_model_release
                  WHERE model_id = ? AND release_number = ?
-                """, rs -> rs.next() ? rs.getString(1) : null, modelId, releaseNumber);
-        if (snapshot == null) throw new IllegalArgumentException("指定模型发布版本不存在");
+                """, rs -> rs.next() ? new ReleaseSnapshot(rs.getString("table_name"),
+                        rs.getString("sql_sha256"), rs.getString("snapshot")) : null,
+                modelId, releaseNumber);
+        if (release == null) throw new IllegalArgumentException("指定模型发布版本不存在");
         try {
+            String snapshot = release.snapshot();
             var root = JSON.readTree(snapshot);
-            String tableName = root.path("tableName").asText("");
-            String sqlSha256 = root.path("sqlSha256").asText("");
-            if (tableName.isBlank() || sqlSha256.isBlank()
+            String tableName = release.tableName();
+            String sqlSha256 = release.sqlSha256();
+            if (tableName == null || tableName.isBlank() || sqlSha256 == null || sqlSha256.isBlank()
                     || !verifyReleaseSnapshot(tableName, sqlSha256, snapshot)) {
                 throw new IllegalStateException("发布快照完整性校验失败，已阻止生成 CRUD 契约");
             }
@@ -2128,6 +2131,7 @@ public class DataModelDraftService {
     private record ExpectedColumn(String type, Integer length, boolean nullable,
                                   Integer precision, Integer scale, boolean unique,
                                   boolean primaryKey) { }
+    private record ReleaseSnapshot(String tableName, String sqlSha256, String snapshot) { }
     public record CrudContract(long modelId, String modelCode, String modelName, int releaseNumber,
                                String tableName, String releaseSha256, String basePath,
                                List<CrudOperationContract> operations, List<CrudFieldContract> fields,
