@@ -15,7 +15,7 @@
 - 重复准备请求复用既有任务前，服务端会重新锁定任务、迁移记录、审批和模型，并复核快照摘要、审批有效期、三方职责分离、草稿/发布版本及任务状态；不能仅凭任务记录存在就直接返回。
 - 服务端 `inspectMigrationTask` 目前始终返回 `executionEnabled=false`，并将“平台尚未开放真实 DDL 执行”列为阻断项。
 - 当前模型发布（`POST /api/v1/developer/models/{id}/releases`）只记录元数据快照，不创建物理表。不能把发布成功理解为数据库表已创建。
-- 新增只读接口 `GET /api/v1/developer/models/{id}/releases/{releaseNumber}/ddl-plan`：从不可变发布快照重建表/索引/外键语句，要求重建 SQL 与已摘要校验的 `snapshot.sql` 完全一致，并检查外键目标发布契约、目标物理表、物理字段类型及有效单列唯一索引；同时检查当前 schema 中是否已有对象占用待创建的索引名。该接口只返回执行清单和阻断原因，`executionAvailable` 始终为 `false`。 清单还会复核模型仍处于 DRAFT、当前草稿版本仍是该发布快照发布后产生的版本、`published_version` 仍指向所请求发布；任何后续草稿编辑、新发布或归档都会作为阻断项，避免把历史发布误当作当前首次安装目标。同时要求快照内 `modelCode`、`tableName` 与发布记录表名及确定性物理表名三者一致。
+- 新增只读接口 `GET /api/v1/developer/models/{id}/releases/{releaseNumber}/ddl-plan`：从不可变发布快照重建表/索引/外键语句，要求重建 SQL 与已摘要校验的 `snapshot.sql` 完全一致，并检查外键目标发布契约、目标物理表、物理字段类型及有效单列唯一索引；同时检查当前 schema 中是否已有对象占用待创建的索引名。该接口只返回执行清单和阻断原因，`executionAvailable` 始终为 `false`。 外键目标模型还必须仍处于有效草稿生命周期，当前草稿版本与最新发布版本保持一致，`published_version` 指向被核验的最新发布；归档、发布版本漂移或模型身份变化都会阻断依赖。 清单还会复核模型仍处于 DRAFT、当前草稿版本仍是该发布快照发布后产生的版本、`published_version` 仍指向所请求发布；任何后续草稿编辑、新发布或归档都会作为阻断项，避免把历史发布误当作当前首次安装目标。同时要求快照内 `modelCode`、`tableName` 与发布记录表名及确定性物理表名三者一致。
 
 因此，启用执行必须同时变更数据库状态机、服务端执行器、API、审计事件和 PostgreSQL 集成测试；只删除某个 Java 检查或打开布尔开关是不安全且不完整的。
 
