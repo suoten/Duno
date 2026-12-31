@@ -1349,18 +1349,43 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress clean verify
       - name: Smoke test standalone audit verifier
         run: java -jar duno-verify-cli/target/duno-verify-cli-0.1.0.jar --help
-      - name: Verify external audit checkpoint workflow
+      - name: Verify external audit checkpoint workflow with read-only database role
         env:
-          DUNO_DB_USER: duno
-          DUNO_DB_PASSWORD: duno_ci_only
+          DUNO_DB_USER: duno_audit_reader_ci
+          DUNO_DB_PASSWORD: duno_audit_reader_ci_only
           PGPASSWORD: duno_ci_only
         run: |
           set -euo pipefail
           verifier="duno-verify-cli/target/duno-verify-cli-0.1.0.jar"
           jdbc_url="jdbc:postgresql://localhost:5432/duno_migration_test"
           checkpoint="$RUNNER_TEMP/duno-audit.checkpoint"
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $reader_role$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'duno_audit_reader_ci') THEN
+              CREATE ROLE duno_audit_reader_ci LOGIN PASSWORD 'duno_audit_reader_ci_only';
+            END IF;
+          END
+          $reader_role$;
+          GRANT CONNECT ON DATABASE duno_migration_test TO duno_audit_reader_ci;
+          GRANT USAGE ON SCHEMA public TO duno_audit_reader_ci;
+          GRANT SELECT ON TABLE duno_security_event TO duno_audit_reader_ci;
+          SQL
+          export PGPASSWORD=duno_audit_reader_ci_only
+          if psql --host localhost --username duno_audit_reader_ci --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "INSERT INTO duno_security_event (event_type, detail_json) VALUES ('CI_AUDIT_READER_WRITE_MUST_FAIL', '{}'::jsonb)"; then
+            echo "Read-only audit verifier role unexpectedly inserted an event"
+            exit 1
+          fi
+          if psql --host localhost --username duno_audit_reader_ci --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "UPDATE duno_security_event SET detail_json = '{}'::jsonb"; then
+            echo "Read-only audit verifier role unexpectedly updated events"
+            exit 1
+          fi
+          if psql --host localhost --username duno_audit_reader_ci --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "DELETE FROM duno_security_event"; then
+            echo "Read-only audit verifier role unexpectedly deleted events"
+            exit 1
+          fi
           java -jar "$verifier" --url "$jdbc_url" --checkpoint-out "$checkpoint"
-          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "INSERT INTO duno_security_event (event_type, detail_json) VALUES ('CI_AUDIT_CHECKPOINT_APPEND', '{\"after\":\"checkpoint\"}'::jsonb)"
+          PGPASSWORD=duno_ci_only psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --command "INSERT INTO duno_security_event (event_type, detail_json) VALUES ('CI_AUDIT_CHECKPOINT_APPEND', '{\"after\":\"checkpoint\"}'::jsonb)"
           java -jar "$verifier" --url "$jdbc_url" --checkpoint "$checkpoint"
           if java -jar "$verifier" --url "$jdbc_url" --checkpoint-out "$checkpoint"; then
             echo "Expected checkpoint export to refuse overwriting an existing file"
