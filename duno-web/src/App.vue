@@ -1072,6 +1072,7 @@ const modelMigrationPreflightBusy = ref<number | null>(null)
 const modelMigrationPreflights = ref<Record<number, ModelMigrationPreflight>>({})
 const modelMigrationPreflightHistory = ref<Record<number, ModelMigrationPreflightHistoryItem[]>>({})
 const modelMigrationPreflightHistoryBusy = ref<number | null>(null)
+const modelMigrationPreflightHistoryHasMore = ref<Record<number, boolean>>({})
 const modelMigrationTasks = ref<ModelMigrationTask[]>([])
 const modelMigrationTaskBusy = ref<number | null>(null)
 const modelMigrationTaskCancelling = ref<number | null>(null)
@@ -1109,6 +1110,7 @@ function resetModelDraft() {
   modelMigrationApprovals.value = []
   modelMigrationPreflights.value = {}
   modelMigrationPreflightHistory.value = {}
+  modelMigrationPreflightHistoryHasMore.value = {}
   modelMigrationTasks.value = []
   modelMigrationTaskManifestBindings.value = {}
   modelPreview.value = null
@@ -1473,6 +1475,10 @@ async function loadModelMigrationPreflightHistory(recordId: number, loadMore = f
     modelMigrationPreflightHistory.value = {
       ...modelMigrationPreflightHistory.value,
       [recordId]: loadMore ? [...current, ...body.data] : body.data,
+    }
+    modelMigrationPreflightHistoryHasMore.value = {
+      ...modelMigrationPreflightHistoryHasMore.value,
+      [recordId]: body.data.length === 50,
     }
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '预检历史读取失败。'
@@ -2723,7 +2729,7 @@ watch(securityTab, (tab) => {
                       <small>SHA-256：{{ evidence.preflightSha256 }}</small>
                       <small v-if="evidence.blockers.length">{{ evidence.blockers.join('；') }}</small>
                     </div>
-                    <button v-if="modelMigrationPreflightHistory[record.id].length === 50"
+                    <button v-if="modelMigrationPreflightHistoryHasMore[record.id]"
                       class="text-button" type="button"
                       :disabled="modelMigrationPreflightHistoryBusy !== null"
                       @click="loadModelMigrationPreflightHistory(record.id, true)">
