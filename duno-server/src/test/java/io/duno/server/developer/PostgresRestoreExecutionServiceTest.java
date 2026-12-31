@@ -32,6 +32,8 @@ class PostgresRestoreExecutionServiceTest {
     }
 
     @Test void restoreHistoryCalculatesHeartbeatAgeOnlyForRunningRows() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
         PostgresRestoreExecutionService service = new PostgresRestoreExecutionService(
@@ -43,7 +45,7 @@ class PostgresRestoreExecutionServiceTest {
         org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
         org.mockito.ArgumentCaptor<Object[]> args = org.mockito.ArgumentCaptor.forClass(Object[].class);
         verify(jdbc).query(sql.capture(), any(org.springframework.jdbc.core.RowMapper.class), args.capture());
-        assertArrayEquals(new Object[]{null, false, 0L, false, null, false, 20}, args.getValue());
+        assertArrayEquals(new Object[]{20L, false, 7L, false, 20L, true, 20}, args.getValue());
         assertTrue(sql.getValue().contains("CASE WHEN e.status = 'RUNNING'"));
         assertTrue(sql.getValue().contains("AS heartbeat_age_ms"));
         assertTrue(sql.getValue().contains("ELSE NULL END"));
