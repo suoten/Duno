@@ -58,6 +58,18 @@ The query selects only the immutable release's allow-listed fields plus `id`, `c
 
 This is the first live business-record read path, not a complete CRUD runtime. CREATE and UPDATE are not exposed; DELETE is not exposed; relation traversal, column-level permission filtering, tenant isolation, soft delete, and write auditing remain outstanding. The query does not create tables or execute DDL. A model with no physical table matching its latest published contract fails closed.
 
+## Read, create and optimistic update runtime operations
+
+The records API now includes three additional runtime operations:
+
+- `GET /api/v1/developer/models/{modelId}/records/{recordId}`: reads one record using the same model READ grant, current model-creator scope, latest-release integrity check and row-scope predicate as the list endpoint. A record outside the actor's row scope is reported as not found.
+- `POST /api/v1/developer/models/{modelId}/records`: requires the model CREATE grant. The request contains only a `values` map. The server rejects unknown/unpublished fields and system-managed columns, validates each field against the latest release type and constraints, enforces required fields, and supplies `created_by`, `updated_by` and initial `version=1` from the authenticated identity.
+- `PUT /api/v1/developer/models/{modelId}/records/{recordId}`: requires the model UPDATE grant and an `expectedVersion`. The update statement combines record ID, expected version and row-scope predicate in the same SQL statement, increments version atomically, and refreshes `updated_by` / `updated_at`. A stale version returns a conflict-style error; a record outside the actor's scope remains indistinguishable from a missing record.
+
+STRING/TEXT/INTEGER/DECIMAL/BOOLEAN/DATE/DATETIME values are type checked; numeric precision and string/text lengths are bounded. Values remain bind parameters, and column names are selected only from the immutable release field allow-list. Successful CREATE/UPDATE writes append a security event in the same transaction.
+
+These APIs do not create or alter physical tables. Because the platform's DDL executor remains disabled, a model without an already-existing physical table matching its latest published release still fails closed. Relation traversal, column-level permission filtering, tenant isolation, soft delete, and full read-access audit remain outstanding; this is not yet a production-complete CRUD runtime.
+
 ## Business record row-scope predicate groundwork
 
 A reusable `ModelRecordDataScopeSql` helper now builds parameterized predicates against the system-managed `created_by` column. It covers SELF, DEPARTMENT and DEPARTMENT_TREE policies, unions permissions from multiple active roles, always retains the actor's own records, and uses a cycle-safe recursive `UNION` for department trees. The table alias is allow-listed and all values remain bind parameters; a missing actor department cannot broaden access.
