@@ -291,7 +291,7 @@ public class ModelReleaseDdlManifestService {
 
     static boolean hasOnlyExecutionGateBlocker(List<String> blockers) {
         return blockers != null && blockers.size() == 1
-                && EXECUTION_GATE_BLOCKER.equals(blockers.getFirst());
+                && EXECUTION_GATE_BLOCKER.equals(blockers.get(0));
     }
 
     static String installManifestSha256(String databaseName, String schemaName,
