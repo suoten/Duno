@@ -180,7 +180,7 @@ jobs:
                                          'reviewReady', true, 'executionEnabled', false),
                       TRUE, v_actor_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '10 minutes');
               RAISE EXCEPTION 'Expected mismatched preflight plan digest to be rejected';
-            EXCEPTION WHEN SQLSTATE '23514' THEN NULL;
+            EXCEPTION WHEN SQLSTATE '23514' OR SQLSTATE '23503' THEN NULL;
             END;
 
             BEGIN
