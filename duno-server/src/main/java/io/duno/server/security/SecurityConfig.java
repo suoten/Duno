@@ -7,6 +7,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 
@@ -20,7 +21,8 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain applicationSecurity(
-            HttpSecurity http, SecurityContextRepository securityContextRepository) throws Exception {
+            HttpSecurity http, SecurityContextRepository securityContextRepository,
+            UserSessionRegistryFilter userSessionRegistryFilter) throws Exception {
         return http
                 .securityContext(context -> context.securityContextRepository(securityContextRepository))
                 .authorizeHttpRequests(authorize -> authorize
@@ -34,6 +36,7 @@ public class SecurityConfig {
                         .anyRequest().hasAuthority(DunoUserDetailsService.MFA_COMPLETE_AUTHORITY))
                 .formLogin(form -> form.permitAll())
                 .logout(logout -> logout.permitAll())
+                .addFilterAfter(userSessionRegistryFilter, SecurityContextHolderFilter.class)
                 .sessionManagement(session -> session
                         .sessionFixation(fixation -> fixation.changeSessionId()))
                 // Keep Spring Security's session-backed CSRF protection enabled.
