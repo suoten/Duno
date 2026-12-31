@@ -1032,6 +1032,7 @@ type ModelMigrationPreflight = { id: number; migrationRecordId: number; modelId:
 type ModelMigrationPreflightHistoryItem = { id: number; migrationRecordId: number; modelId: number; planSha256: string; preflightSha256: string; integrityVerified: boolean; reviewReady: boolean; latest: boolean; recordedBy: number; recordedAt: string; expiresAt: string; withinValidityWindow: boolean; blockers: string[]; snapshot: string }
 type ModelMigrationTask = { id: number; migrationRecordId: number; modelId: number; planSha256: string; status: 'PREPARED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'; executionEnabled: boolean; created: boolean }
 type ModelMigrationTaskEvent = { id: number; taskId: number; eventType: string; fromStatus: string | null; toStatus: string; actorUserId: number; detail: string; occurredAt: string }
+type ModelMigrationExecutionAttempt = { id: number; taskId: number; idempotencyKey: string; requestedOperation: string; outcome: string; reason: string; actorUserId: number; recordedAt: string }
 type ModelMigrationTaskInspection = { taskId: number; migrationRecordId: number; modelId: number; planSha256: string; status: string; integrityVerified: boolean; approvalValid: boolean; approvalIndependent: boolean; taskCreatorIndependent: boolean; draftCurrent: boolean; executionEnabled: boolean; executionAvailable: boolean; installReleaseNumber: number | null; installReleaseSha256: string | null; installTableName: string | null; installManifestSha256: string | null; installManifestBound: boolean; installManifestIntegrityVerified: boolean; installDatabaseName: string | null; installSchemaName: string | null; installManifestBoundAt: string | null; installManifestStatementCount: number; approvalExpiresAt: string | null; blockers: string[] }
 type ModelInstallManifestBinding = { taskId: number; modelId: number; releaseNumber: number; installManifestSha256: string; databaseName: string; targetSchema: string | null; statementCount: number; integrityVerified: boolean; executionAvailable: boolean; newlyBound: boolean }
 type ModelMigrationPlan = {
@@ -1078,6 +1079,10 @@ const modelMigrationTaskBusy = ref<number | null>(null)
 const modelMigrationTaskCancelling = ref<number | null>(null)
 const modelMigrationTaskEvents = ref<Record<number, ModelMigrationTaskEvent[]>>({})
 const modelMigrationTaskEventsBusy = ref<number | null>(null)
+const modelMigrationExecutionAttempts = ref<Record<number, ModelMigrationExecutionAttempt[]>>({})
+const modelMigrationExecutionAttemptsBusy = ref<number | null>(null)
+const modelMigrationExecutionAttemptsHasMore = ref<Record<number, boolean>>({})
+const modelMigrationExecutionAttemptRecording = ref<number | null>(null)
 const modelMigrationTaskInspections = ref<Record<number, ModelMigrationTaskInspection>>({})
 const modelMigrationTaskInspecting = ref<number | null>(null)
 const modelMigrationTaskManifestBusy = ref<number | null>(null)
@@ -1113,6 +1118,8 @@ function resetModelDraft() {
   modelMigrationPreflightHistoryHasMore.value = {}
   modelMigrationTasks.value = []
   modelMigrationTaskManifestBindings.value = {}
+  modelMigrationExecutionAttempts.value = {}
+  modelMigrationExecutionAttemptsHasMore.value = {}
   modelPreview.value = null
   modelReleases.value = []
   modelReleaseDdlPlan.value = null
@@ -1416,6 +1423,55 @@ async function loadModelMigrationTaskEvents(taskId: number, loadMore = false) {
     dataModelError.value = cause instanceof Error ? cause.message : '任务事件读取失败。'
   } finally {
     modelMigrationTaskEventsBusy.value = null
+  }
+}
+async function loadModelMigrationExecutionAttempts(taskId: number, loadMore = false) {
+  if (modelMigrationExecutionAttemptsBusy.value !== null) return
+  modelMigrationExecutionAttemptsBusy.value = taskId
+  dataModelError.value = ''
+  try {
+    const current = modelMigrationExecutionAttempts.value[taskId] || []
+    const afterId = loadMore && current.length ? current[current.length - 1].id : 0
+    const response = await fetch('/api/v1/developer/models/migration-tasks/' + taskId
+      + '/execution-attempts?afterId=' + afterId + '&limit=100', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelMigrationExecutionAttempt[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '执行尝试审计读取失败。')
+    modelMigrationExecutionAttempts.value = {
+      ...modelMigrationExecutionAttempts.value,
+      [taskId]: loadMore ? [...current, ...body.data] : body.data,
+    }
+    modelMigrationExecutionAttemptsHasMore.value = {
+      ...modelMigrationExecutionAttemptsHasMore.value,
+      [taskId]: body.data.length === 100,
+    }
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '执行尝试审计读取失败。'
+  } finally {
+    modelMigrationExecutionAttemptsBusy.value = null
+  }
+}
+async function recordBlockedModelMigrationExecutionAttempt(taskId: number) {
+  if (modelMigrationExecutionAttemptRecording.value !== null) return
+  const confirmed = window.confirm('当前版本不会执行任何 DDL。继续后只会写入一条“执行被禁用”的不可变审计记录，不会创建或修改业务表。是否继续？')
+  if (!confirmed) return
+  modelMigrationExecutionAttemptRecording.value = taskId
+  dataModelError.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/models/migration-tasks/' + taskId + '/execution-attempts', {
+      method: 'POST', credentials: 'same-origin', headers,
+      body: JSON.stringify({ idempotencyKey: 'ui:' + crypto.randomUUID() }),
+    })
+    const body = await response.json() as ApiEnvelope<ModelMigrationExecutionAttempt>
+    if (!response.ok || !body.success) throw new Error(body.message || '执行请求审计写入失败。')
+    await loadModelMigrationExecutionAttempts(taskId)
+    dataModelMessage.value = '执行请求已被安全策略阻断，并写入不可变审计记录；没有执行 SQL。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '执行请求审计写入失败。'
+  } finally {
+    modelMigrationExecutionAttemptRecording.value = null
   }
 }
 async function cancelModelMigrationTask(taskId: number) {
@@ -2764,6 +2820,36 @@ watch(securityTab, (tab) => {
                     @click="loadModelMigrationTaskEvents(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id)">
                     {{ modelMigrationTaskEventsBusy === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '读取中…' : '查看任务事件' }}
                   </button>
+                  <div v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)" class="model-preview-actions">
+                    <button class="text-button" type="button"
+                      :disabled="modelMigrationExecutionAttemptsBusy !== null"
+                      @click="loadModelMigrationExecutionAttempts(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id)">
+                      {{ modelMigrationExecutionAttemptsBusy === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '读取中…' : '查看执行尝试审计' }}
+                    </button>
+                    <button v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.status === 'PREPARED'"
+                      class="text-button" type="button"
+                      :disabled="modelMigrationExecutionAttemptRecording !== null"
+                      @click="recordBlockedModelMigrationExecutionAttempt(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id)">
+                      {{ modelMigrationExecutionAttemptRecording === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '记录中…' : '请求执行（仅记录阻断）' }}
+                    </button>
+                  </div>
+                  <div v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)
+                    && modelMigrationExecutionAttempts[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id]" class="model-migration-changes">
+                    <div v-for="attempt in modelMigrationExecutionAttempts[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id]"
+                      :key="attempt.id" class="model-migration-change">
+                      <strong>执行尝试 #{{ attempt.id }} · {{ attempt.outcome === 'BLOCKED_EXECUTION_DISABLED' ? '已阻断' : attempt.outcome }}</strong>
+                      <span>{{ attempt.requestedOperation }} · 操作者用户 ID：{{ attempt.actorUserId }} · {{ new Date(attempt.recordedAt).toLocaleString() }}</span>
+                      <small>{{ attempt.reason }}</small>
+                      <small>幂等键：{{ attempt.idempotencyKey }}</small>
+                    </div>
+                    <p v-if="!modelMigrationExecutionAttempts[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id].length"
+                      class="security-note">尚无执行尝试记录。</p>
+                    <button v-if="modelMigrationExecutionAttemptsHasMore[modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id]"
+                      class="text-button" type="button" :disabled="modelMigrationExecutionAttemptsBusy !== null"
+                      @click="loadModelMigrationExecutionAttempts(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id, true)">
+                      {{ modelMigrationExecutionAttemptsBusy === modelMigrationTasks.find(task => task.migrationRecordId === record.id)?.id ? '读取中…' : '加载更多执行尝试' }}
+                    </button>
+                  </div>
                   <button v-if="modelMigrationTasks.find(task => task.migrationRecordId === record.id)" class="text-button"
                     type="button" :disabled="modelMigrationTaskInspecting !== null"
                     @click="inspectModelMigrationTask(modelMigrationTasks.find(task => task.migrationRecordId === record.id)!.id)">
