@@ -10,6 +10,17 @@ import static org.junit.jupiter.api.Assertions.*;
 class ModelReleaseDdlManifestServiceTest {
 
     @Test
+    void onlyCurrentUnmodifiedDraftReleaseCanBeUsedAsFirstInstallTarget() {
+        assertTrue(ModelReleaseDdlManifestService.isReleaseCurrent("DRAFT", 5, 2, 2, 4));
+        assertFalse(ModelReleaseDdlManifestService.isReleaseCurrent("DRAFT", 6, 2, 2, 4),
+                "A draft edit after publication must invalidate the installation target");
+        assertFalse(ModelReleaseDdlManifestService.isReleaseCurrent("DRAFT", 5, 3, 2, 4),
+                "A newer published release must supersede the old release");
+        assertFalse(ModelReleaseDdlManifestService.isReleaseCurrent("ARCHIVED", 5, 2, 2, 4));
+        assertFalse(ModelReleaseDdlManifestService.isReleaseCurrent("DRAFT", 4, 2, 2, 4));
+    }
+
+    @Test
     void rendersFirstInstallTableAndIndexesAsSeparateDeterministicStatements() {
         var model = new DataModelDraftService.ModelSummary(3L, "customer_profile",
                 "客户档案", "", "DRAFT", 4, 2, java.time.Instant.EPOCH);
