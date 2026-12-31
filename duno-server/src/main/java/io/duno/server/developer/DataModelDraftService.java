@@ -919,6 +919,7 @@ public class DataModelDraftService {
                             digest, targetVersion, fromRelease, rs.getLong("recorded_by"),
                             rs.getLong("approval_decided_by"), releaseNumber, releaseDigest, releaseTable);
                 }, recordId);
+        requireFreshMigrationPreflight(recordId, candidate.planSha256());
         if (!isMigrationTaskCreatorIndependent(actor, candidate.planAuthor(), candidate.approvalDecider())) {
             throw new IdentityAccessDeniedException("迁移任务创建者必须同时区别于计划创建者和审批人");
         }
@@ -1307,6 +1308,22 @@ public class DataModelDraftService {
         return release;
     }
 
+    static boolean verifyMigrationPreflightSnapshot(String snapshot, String expectedDigest,
+                                                    String expectedPlanDigest) {
+        if (snapshot == null || expectedDigest == null || expectedPlanDigest == null
+                || !expectedDigest.matches("[0-9a-f]{64}")
+                || !expectedPlanDigest.matches("[0-9a-f]{64}")
+                || !sha256(snapshot).equals(expectedDigest)) return false;
+        try {
+            var node = JSON.readTree(snapshot);
+            return expectedPlanDigest.equals(node.path("planSha256").asText(null))
+                    && node.path("reviewReady").asBoolean(false)
+                    && !node.path("executionEnabled").asBoolean(true);
+        } catch (java.io.IOException invalidSnapshot) {
+            return false;
+        }
+    }
+
     static boolean verifyMigrationPlanSnapshot(String snapshot, String expectedDigest) {
         return snapshot != null && expectedDigest != null && expectedDigest.matches("[0-9a-f]{64}")
                 && sha256(snapshot).equals(expectedDigest);
@@ -1529,6 +1546,36 @@ public class DataModelDraftService {
             throw new IdentityAccessDeniedException("数据模型缺少有效创建者，已拒绝访问");
         }
         dataScopes.requireUserWithinCurrentScope(creatorId);
+    }
+
+    private void requireFreshMigrationPreflight(long recordId, String planDigest) {
+        Boolean valid = jdbc.query("""
+                SELECT p.plan_sha256, p.preflight_sha256,
+                       p.preflight_snapshot::text AS preflight_snapshot,
+                       p.review_ready, p.recorded_at, p.expires_at,
+                       r.plan_sha256 AS current_plan_sha256
+                  FROM duno_data_model_migration_preflight p
+                  JOIN duno_data_model_migration_record r
+                    ON r.id = p.migration_record_id AND r.model_id = p.model_id
+                 WHERE p.migration_record_id = ?
+                 ORDER BY p.recorded_at DESC, p.id DESC
+                 LIMIT 1
+                """, rs -> {
+            if (!rs.next()) return false;
+            java.sql.Timestamp recordedAt = rs.getTimestamp("recorded_at");
+            java.sql.Timestamp expiresAt = rs.getTimestamp("expires_at");
+            Instant now = Instant.now();
+            return planDigest.equals(rs.getString("plan_sha256"))
+                    && planDigest.equals(rs.getString("current_plan_sha256"))
+                    && rs.getBoolean("review_ready")
+                    && recordedAt != null && !recordedAt.toInstant().isAfter(now)
+                    && expiresAt != null && expiresAt.toInstant().isAfter(now)
+                    && verifyMigrationPreflightSnapshot(rs.getString("preflight_snapshot"),
+                            rs.getString("preflight_sha256"), planDigest);
+        }, recordId);
+        if (!Boolean.TRUE.equals(valid)) {
+            throw new IllegalStateException("缺少当前迁移计划的有效预检证据，请重新执行预检");
+        }
     }
 
     private void requireMigrationRecordWithinCurrentScope(long recordId) {
