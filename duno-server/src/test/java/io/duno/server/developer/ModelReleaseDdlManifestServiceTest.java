@@ -239,6 +239,30 @@ class ModelReleaseDdlManifestServiceTest {
     }
 
     @Test
+    void persistedInstallManifestSnapshotMustMatchEnvironmentAndReleaseDigest() {
+        String releaseDigest = "c".repeat(64);
+        List<String> statements = List.of("CREATE TABLE \\"public\\".\\"duno_biz_ci_12345678\\" (\\"id\\" BIGINT);");
+        String digest = ModelReleaseDdlManifestService.installManifestSha256(
+                "duno", "public", releaseDigest, statements);
+        String snapshot = "{\\"formatVersion\\":1,\\"statements\\":[\\""
+                + statements.get(0).replace("\\\\", "\\\\\\\\").replace("\\\"","\\\\\\\"")
+                + "\\"]}";
+
+        assertTrue(ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
+                "duno", "public", releaseDigest, snapshot, digest));
+        assertFalse(ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
+                "other_db", "public", releaseDigest, snapshot, digest));
+        assertFalse(ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
+                "duno", "other_schema", releaseDigest, snapshot, digest));
+        assertFalse(ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
+                "duno", "public", "d".repeat(64), snapshot, digest));
+        assertFalse(ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
+                "duno", "public", releaseDigest, snapshot.replace("formatVersion\\":1", "formatVersion\\":2"), digest));
+        assertFalse(ModelReleaseDdlManifestService.verifyInstallManifestSnapshot(
+                "duno", "public", releaseDigest, "{invalid", digest));
+    }
+
+    @Test
     void onlyExecutionGateBlockerAllowsPreExecutionManifestBinding() {
         assertTrue(ModelReleaseDdlManifestService.hasOnlyExecutionGateBlocker(List.of(
                 "当前平台尚未开放真实 DDL 执行；本接口仅生成只读清单")));
