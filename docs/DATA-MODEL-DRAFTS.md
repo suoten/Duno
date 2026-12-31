@@ -60,6 +60,8 @@ This is the first live business-record read path, not a complete CRUD runtime. C
 
 ## Read, create and optimistic update runtime operations
 
+Before any LIST/READ/CREATE/UPDATE query, runtime access now compares the current physical table's complete column contract against the immutable release: required system columns, absence of unexpected columns, PostgreSQL types, STRING lengths, NULL constraints, single-column UNIQUE constraints, DECIMAL precision/scale and the single-column `id` primary key. Any missing or drifted column fails closed; the CRUD API does not attempt automatic repair. This column-level gate complements the read-only schema-drift inspection and still does not prove foreign-key/data integrity.
+
 The records API now includes three additional runtime operations:
 
 - `GET /api/v1/developer/models/{modelId}/records/{recordId}`: reads one record using the same model READ grant, current model-creator scope, latest-release integrity check and row-scope predicate as the list endpoint. A record outside the actor's row scope is reported as not found.
