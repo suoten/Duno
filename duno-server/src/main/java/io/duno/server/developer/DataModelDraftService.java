@@ -499,6 +499,7 @@ public class DataModelDraftService {
             if (field.format() != null) property.put("format", field.format());
             property.put("x-duno-unique", field.unique());
             property.put("x-duno-source-type", field.sourceType());
+            addFieldSecurityMetadata(property, field);
         }
         record.putArray("required").add("id").add("version");
         var create = schemas.putObject("CreateRecord");
@@ -513,6 +514,7 @@ public class DataModelDraftService {
             }
             if (field.format() != null) property.put("format", field.format());
             property.put("x-duno-unique", field.unique());
+            addFieldSecurityMetadata(property, field);
             if (field.requiredOnCreate()) required.add(field.fieldCode());
         }
         create.put("additionalProperties", false);
@@ -527,6 +529,7 @@ public class DataModelDraftService {
             }
             if (field.format() != null) property.put("format", field.format());
             property.put("x-duno-unique", field.unique());
+            addFieldSecurityMetadata(property, field);
         }
         update.put("minProperties", 1).put("additionalProperties", false);
         var page = schemas.putObject("RecordPage");
@@ -552,6 +555,14 @@ public class DataModelDraftService {
         } catch (java.io.IOException impossible) {
             throw new IllegalStateException("OpenAPI 文档序列化失败", impossible);
         }
+    }
+
+    private static void addFieldSecurityMetadata(
+            com.fasterxml.jackson.databind.node.ObjectNode property, CrudFieldContract field) {
+        if (!field.sensitive()) return;
+        property.put("x-duno-sensitive", true);
+        property.put("x-duno-read-permission", field.readPermission());
+        property.put("x-duno-write-permission", field.writePermission());
     }
 
     private static void addQueryParameter(com.fasterxml.jackson.databind.node.ArrayNode parameters,
@@ -875,6 +886,11 @@ public class DataModelDraftService {
                 } else if (!safeAdd) {
                     manualReview = true;
                 }
+            } else if (old.sensitive() != field.sensitive()) {
+                changes.add(new FieldChange("SECURITY", field.fieldCode(), old.fieldType(),
+                        field.fieldType(), "REQUIRES_REVIEW",
+                        "敏感字段状态发生变化；必须审核字段级读取/写入授权及现有角色授予"));
+                manualReview = true;
             } else if (!sameSchema(old, field)) {
                 changes.add(new FieldChange("MODIFY", field.fieldCode(), old.fieldType(),
                         field.fieldType(), "REQUIRES_REVIEW",
