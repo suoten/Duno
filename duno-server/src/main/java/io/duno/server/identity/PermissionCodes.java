@@ -41,6 +41,25 @@ public final class PermissionCodes {
         }
     }
 
+    public static final class DataModel {
+        public enum Action {
+            READ, CREATE, UPDATE
+        }
+
+        private DataModel() {
+        }
+
+        public static String permissionCode(String modelCode, Action action) {
+            if (modelCode == null || !modelCode.matches("[a-z][a-z0-9_]{1,62}")) {
+                throw new IllegalArgumentException("数据模型编码无效");
+            }
+            if (action == null) {
+                throw new IllegalArgumentException("数据模型操作不能为空");
+            }
+            return "data." + modelCode + "." + action.name().toLowerCase(java.util.Locale.ROOT);
+        }
+    }
+
     public static final class Audit {
         public static final String EVENT_READ = "audit.event.read";
         public static final String EVENT_EXPORT = "audit.event.export";
