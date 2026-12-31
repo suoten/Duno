@@ -166,6 +166,12 @@ jobs:
             END;
 
             BEGIN
+              EXECUTE 'TRUNCATE TABLE duno_data_model_migration_preflight';
+              RAISE EXCEPTION 'Expected migration preflight evidence truncation to be rejected';
+            EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+            END;
+
+            BEGIN
               INSERT INTO duno_data_model_migration_preflight
                   (migration_record_id, model_id, plan_sha256, preflight_sha256,
                    preflight_snapshot, review_ready, recorded_by, recorded_at, expires_at)
