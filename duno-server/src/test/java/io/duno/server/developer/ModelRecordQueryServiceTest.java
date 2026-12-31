@@ -7,6 +7,7 @@ import io.duno.server.identity.PermissionCodes;
 import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -86,9 +87,19 @@ class ModelRecordQueryServiceTest {
                 "table_name", table, "sql_sha256", digest, "snapshot", snapshot));
         when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM information_schema.tables"),
                 eq(Integer.class), eq(table))).thenReturn(1);
-        when(jdbc.queryForList(contains("SELECT column_name"), eq(String.class), eq(table)))
-                .thenReturn(List.of("id", "created_by", "updated_by", "version",
-                        "created_at", "updated_at", "display_name"));
+        doReturn(List.of()).when(jdbc).query(contains("constraint_type = 'UNIQUE'"),
+                any(RowMapper.class), eq(table));
+        doReturn(List.of("id")).when(jdbc).query(contains("constraint_type = 'PRIMARY KEY'"),
+                any(RowMapper.class), eq(table));
+        doReturn(List.of(
+                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, 64, 0, false, true),
+                new DataModelDraftService.ActualColumn("created_by", "bigint", "int8", false, null, 64, 0, false, false),
+                new DataModelDraftService.ActualColumn("updated_by", "bigint", "int8", false, null, 64, 0, false, false),
+                new DataModelDraftService.ActualColumn("version", "bigint", "int8", false, null, 64, 0, false, false),
+                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("display_name", "character varying", "varchar", true, 120, null, null, false, false)))
+                .when(jdbc).query(contains("SELECT column_name, data_type"), any(RowMapper.class), eq(table));
         when(jdbc.queryForObject(startsWith("SELECT COUNT(*)"), eq(Long.class), any(Object[].class)))
                 .thenReturn(1L);
         when(jdbc.queryForList(startsWith("SELECT record_row."), any(Object[].class)))
@@ -125,6 +136,31 @@ class ModelRecordQueryServiceTest {
         verify(jdbc, never()).queryForMap(contains("SELECT table_name"), any(Object[].class));
         verify(jdbc, never()).queryForList(contains("information_schema.columns"),
                 eq(String.class), any(Object[].class));
+    }
+
+    @Test
+    void physicalColumnContractDetectsTypeNullabilityUniquenessAndUnexpectedColumns() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("email", "Email", "STRING", true, true, 120, 0));
+        var correct = List.of(
+                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, 64, 0, false, true),
+                new DataModelDraftService.ActualColumn("created_by", "bigint", "int8", false, null, 64, 0, false, false),
+                new DataModelDraftService.ActualColumn("updated_by", "bigint", "int8", false, null, 64, 0, false, false),
+                new DataModelDraftService.ActualColumn("version", "bigint", "int8", false, null, 64, 0, false, false),
+                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("email", "character varying", "varchar", false, 120, null, null, true, false));
+
+        assertTrue(DataModelDraftService.comparePhysicalColumns(fields, correct).isEmpty());
+
+        var drifted = new java.util.ArrayList<>(correct);
+        drifted.set(drifted.size() - 1,
+                new DataModelDraftService.ActualColumn("email", "text", "text", true, null, null, null, false, false));
+        drifted.add(new DataModelDraftService.ActualColumn("unexpected", "text", "text", true, null, null, null, false, false));
+
+        var differences = DataModelDraftService.comparePhysicalColumns(fields, drifted);
+        assertTrue(differences.stream().anyMatch(d -> d.columnName().equals("email") && d.status().equals("MISMATCH")));
+        assertTrue(differences.stream().anyMatch(d -> d.columnName().equals("unexpected") && d.status().equals("UNEXPECTED")));
     }
 
     @Test
