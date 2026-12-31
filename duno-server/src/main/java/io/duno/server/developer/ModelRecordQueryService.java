@@ -147,7 +147,7 @@ public class ModelRecordQueryService {
             DataModelDraftService.FieldDefinition sourceField,
             List<DataModelDraftService.FieldDefinition> targetFields, String targetFieldCode) {
         if ("id".equals(targetFieldCode)) {
-            if (!Set.of("INTEGER", "LONG").contains(sourceField.fieldType())) {
+            if (!"INTEGER".equals(sourceField.fieldType())) {
                 throw new IllegalStateException("关联源字段与目标 ID 类型不兼容，已阻止读取");
             }
             return;
@@ -621,6 +621,7 @@ public class ModelRecordQueryService {
             records = List.copyOf(records);
         }
     }
-    public record CreatedRecord(long recordId, long version) { }\n    public record RelationRecord(String relationCode, long targetModelId, Map<String, Object> targetRecord) { }
+    public record CreatedRecord(long recordId, long version) { }
+    public record RelationRecord(String relationCode, long targetModelId, Map<String, Object> targetRecord) { }
     public record UpdatedRecord(long recordId, long version) { }
 }
