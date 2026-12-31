@@ -99,6 +99,28 @@ public class DataModelController {
         return ApiResponse.ok(recordQueries.list(modelId, page, pageSize), traceId(request));
     }
 
+    @GetMapping("/{modelId}/records/{recordId}")
+    public ApiResponse<java.util.Map<String, Object>> record(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.get(modelId, recordId), traceId(request));
+    }
+
+    @PostMapping("/{modelId}/records")
+    public ApiResponse<ModelRecordQueryService.CreatedRecord> createRecord(
+            @PathVariable @Min(1) long modelId, @Valid @RequestBody RecordWriteRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.create(modelId, body.values()), traceId(request));
+    }
+
+    @PutMapping("/{modelId}/records/{recordId}")
+    public ApiResponse<ModelRecordQueryService.UpdatedRecord> updateRecord(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
+            @Valid @RequestBody RecordUpdateRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.update(modelId, recordId,
+                body.expectedVersion(), body.values()), traceId(request));
+    }
+
     @GetMapping("/{modelId}/releases")
     public ApiResponse<List<DataModelDraftService.ModelRelease>> releases(
             @PathVariable long modelId, HttpServletRequest request) {
@@ -300,6 +322,13 @@ public class DataModelController {
                     targetFieldCode, onDelete, onUpdate, sortOrder);
         }
     }
+
+    public record RecordWriteRequest(
+            @NotNull @Size(min = 1, max = 100) java.util.Map<@NotBlank String, Object> values) { }
+
+    public record RecordUpdateRequest(
+            @Min(1) long expectedVersion,
+            @NotNull @Size(min = 1, max = 100) java.util.Map<@NotBlank String, Object> values) { }
 
     public record PublishRequest(@Min(1) int expectedVersion) { }
     public record MigrationDecisionRequest(@Size(max = 1000) String note) { }
