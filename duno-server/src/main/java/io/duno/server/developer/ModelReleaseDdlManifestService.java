@@ -195,7 +195,7 @@ public class ModelReleaseDdlManifestService {
                            SELECT 1
                              FROM pg_index i
                             WHERE i.indrelid = c.oid
-                              AND i.indisunique AND i.indisvalid
+                              AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive
                               AND i.indpred IS NULL AND i.indexprs IS NULL
                               AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
                        ) AS single_column_unique
