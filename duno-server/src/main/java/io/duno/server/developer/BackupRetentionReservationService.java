@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,13 +24,15 @@ import java.util.List;
 public class BackupRetentionReservationService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final String storageRoot;
 
     public BackupRetentionReservationService(JdbcTemplate jdbc,
-            PermissionAuthorizationService authorization,
+            PermissionAuthorizationService authorization, UserDataScopeService dataScopes,
             @Value("${duno.backup.local-storage-root:}") String storageRoot) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.storageRoot = storageRoot;
     }
 
@@ -42,6 +45,7 @@ public class BackupRetentionReservationService {
             throw new IllegalStateException("尚未配置 DUNO_BACKUP_LOCAL_STORAGE_ROOT");
         }
         long actor = actorId();
+        requireArtifactWithinCurrentScope(artifactId);
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(730202)", Object.class);
         String backupKind;
         try {
@@ -132,6 +136,7 @@ public class BackupRetentionReservationService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("清理预留记录不存在");
         }
+        requireArtifactWithinCurrentScope(current.artifactId());
         if (!"RESERVED".equals(current.status())) {
             throw new IllegalStateException("清理预留已经释放，不能重复变更");
         }
@@ -163,11 +168,40 @@ public class BackupRetentionReservationService {
     public List<Reservation> list(int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
         if (limit < 1 || limit > 200) throw new IllegalArgumentException("limit 必须在1到200之间");
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null) throw new IdentityAccessDeniedException("无法解析当前账户数据范围，已拒绝访问");
         return jdbc.query("""
-            SELECT id, backup_artifact_id, status, reserved_by, reserved_at, released_by, released_at,
-                       minimum_age_days, retain_latest_per_kind, policy_source, policy_version, evaluation_id
-              FROM duno_backup_retention_reservation ORDER BY id DESC LIMIT ?
-            """, RESERVATION_MAPPER, limit);
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = ?
+                UNION
+                SELECT child.id FROM duno_department child
+                  JOIN actor_department_tree parent ON child.parent_id = parent.id
+                 WHERE child.status = 'ACTIVE'
+            )
+            SELECT r.id, r.backup_artifact_id, r.status, r.reserved_by, r.reserved_at,
+                   r.released_by, r.released_at, r.minimum_age_days, r.retain_latest_per_kind,
+                   r.policy_source, r.policy_version, r.evaluation_id
+              FROM duno_backup_retention_reservation r
+              JOIN duno_backup_artifact a ON a.id = r.backup_artifact_id
+              JOIN duno_user owner ON owner.id = a.created_by
+             WHERE (? = TRUE OR owner.id = ?
+                    OR (? = TRUE AND owner.department_id = ?)
+                    OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
+             ORDER BY r.id DESC LIMIT ?
+            """, RESERVATION_MAPPER, scope.departmentId(), scope.all(), scope.actorId(),
+                scope.department(), scope.departmentId(), scope.departmentTree(), limit);
+    }
+
+    private void requireArtifactWithinCurrentScope(long artifactId) {
+        Long creatorId;
+        try {
+            creatorId = jdbc.queryForObject(
+                    "SELECT created_by FROM duno_backup_artifact WHERE id = ?", Long.class, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("备份记录不存在");
+        }
+        if (creatorId == null) throw new IdentityAccessDeniedException("备份记录缺少有效创建者，已拒绝访问");
+        dataScopes.requireUserWithinCurrentScope(creatorId);
     }
 
     private void verifyCurrentFile(Artifact artifact) {
