@@ -2,6 +2,7 @@ package io.duno.server.developer;
 
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,12 +19,14 @@ import java.util.List;
 public class BackupRetentionService {
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
     private final String storageRoot;
 
     public BackupRetentionService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
-            @Value("${duno.backup.local-storage-root:}") String storageRoot) {
+            UserDataScopeService dataScopes, @Value("${duno.backup.local-storage-root:}") String storageRoot) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
         this.storageRoot = storageRoot;
     }
 
@@ -34,12 +37,12 @@ public class BackupRetentionService {
     @Transactional(readOnly = true)
     public RetentionPlan preview(int minimumAgeDays, int retainLatestPerKind, int limit) {
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
-        return previewInternal(minimumAgeDays, retainLatestPerKind, limit, null);
+        return previewInternal(minimumAgeDays, retainLatestPerKind, limit, null, dataScopes.currentUserScope());
     }
 
     @Transactional(readOnly = true)
     public RetentionPlan previewForSystem(int minimumAgeDays, int retainLatestPerKind, int limit) {
-        return previewInternal(minimumAgeDays, retainLatestPerKind, limit, null);
+        return previewInternal(minimumAgeDays, retainLatestPerKind, limit, null, null);
     }
 
     @Transactional(readOnly = true)
@@ -47,10 +50,11 @@ public class BackupRetentionService {
         if (backupKind == null || !List.of("FULL", "INCREMENTAL", "SNAPSHOT").contains(backupKind)) {
             throw new IllegalArgumentException("backupKind 无效");
         }
-        return previewInternal(minimumAgeDays, retainLatestPerKind, limit, backupKind);
+        return previewInternal(minimumAgeDays, retainLatestPerKind, limit, backupKind, null);
     }
 
-    private RetentionPlan previewInternal(int minimumAgeDays, int retainLatestPerKind, int limit, String backupKind) {
+    private RetentionPlan previewInternal(int minimumAgeDays, int retainLatestPerKind, int limit, String backupKind,
+                                         UserDataScopeService.UserScope scope) {
         if (minimumAgeDays < 1 || minimumAgeDays > 3650) {
             throw new IllegalArgumentException("minimumAgeDays 必须在1到3650之间");
         }
@@ -62,7 +66,13 @@ public class BackupRetentionService {
         }
 
         List<RetentionCandidate> candidates = jdbc.query("""
-            WITH artifact_evidence AS (
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = ?
+                UNION
+                SELECT child.id FROM duno_department child
+                  JOIN actor_department_tree parent ON child.parent_id = parent.id
+                 WHERE child.status = 'ACTIVE'
+            ), artifact_evidence AS (
                 SELECT a.id, a.storage_reference, a.sha256, a.size_bytes, a.backup_kind,
                        a.status, a.created_at,
                        ROW_NUMBER() OVER (
@@ -83,7 +93,12 @@ public class BackupRetentionService {
                                 WHERE q.backup_artifact_id = a.id
                                   AND q.status IN ('PENDING','QUARANTINED','RESTORING','DELETING','DELETE_FAILED'))
                            AS active_quarantine
-                  FROM duno_backup_artifact a WHERE (? IS NULL OR a.backup_kind = ?)
+                  FROM duno_backup_artifact a
+                  JOIN duno_user owner ON owner.id = a.created_by
+                 WHERE (? = TRUE OR owner.id = ?
+                        OR (? = TRUE AND owner.department_id = ?)
+                        OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
+                   AND (? IS NULL OR a.backup_kind = ?)
             ), classified AS (
                 SELECT *,
                        CASE
@@ -116,12 +131,21 @@ public class BackupRetentionService {
                 rs.getString("latest_verification_status"), rs.getString("latest_archive_status"),
                 rs.getLong("restore_execution_count"), rs.getString("retention_reason"),
                 "ELIGIBLE_PREVIEW_ONLY".equals(rs.getString("retention_reason"))
-            ), backupKind, backupKind, retainLatestPerKind, minimumAgeDays, limit);
+            ), scope == null ? null : scope.departmentId(), scope == null || scope.all(),
+                scope == null ? -1L : scope.actorId(), scope != null && scope.department(),
+                scope == null ? null : scope.departmentId(), scope != null && scope.departmentTree(),
+                backupKind, backupKind, retainLatestPerKind, minimumAgeDays, limit);
 
         candidates = candidates.stream().map(this::revalidateCandidateFile).toList();
 
         List<RetentionReasonCount> reasonBreakdown = jdbc.query("""
-            WITH artifact_evidence AS (
+            WITH RECURSIVE actor_department_tree(id) AS (
+                SELECT id FROM duno_department WHERE id = ?
+                UNION
+                SELECT child.id FROM duno_department child
+                  JOIN actor_department_tree parent ON child.parent_id = parent.id
+                 WHERE child.status = 'ACTIVE'
+            ), artifact_evidence AS (
                 SELECT a.id, a.storage_reference, a.size_bytes, a.backup_kind, a.status, a.created_at,
                        ROW_NUMBER() OVER (PARTITION BY a.backup_kind ORDER BY a.created_at DESC, a.id DESC) AS retention_rank,
                        (SELECT v.status FROM duno_backup_verification v
@@ -134,7 +158,12 @@ public class BackupRetentionService {
                        EXISTS (SELECT 1 FROM duno_backup_quarantine q
                                 WHERE q.backup_artifact_id = a.id
                                   AND q.status IN ('PENDING','QUARANTINED','RESTORING','DELETING','DELETE_FAILED')) AS active_quarantine
-                  FROM duno_backup_artifact a WHERE (? IS NULL OR a.backup_kind = ?)
+                  FROM duno_backup_artifact a
+                  JOIN duno_user owner ON owner.id = a.created_by
+                 WHERE (? = TRUE OR owner.id = ?
+                        OR (? = TRUE AND owner.department_id = ?)
+                        OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
+                   AND (? IS NULL OR a.backup_kind = ?)
             ), classified AS (
                 SELECT *, CASE
                     WHEN retention_rank <= ? THEN 'KEEP_LATEST'
@@ -154,10 +183,30 @@ public class BackupRetentionService {
               FROM classified GROUP BY retention_reason ORDER BY retention_reason
             """, (rs, rowNum) -> new RetentionReasonCount(
                 rs.getString("retention_reason"), rs.getLong("artifact_count"),
-                rs.getLong("total_size_bytes")), backupKind, backupKind, retainLatestPerKind, minimumAgeDays);
+                rs.getLong("total_size_bytes")), scope == null ? null : scope.departmentId(), scope == null || scope.all(),
+                scope == null ? -1L : scope.actorId(), scope != null && scope.department(),
+                scope == null ? null : scope.departmentId(), scope != null && scope.departmentTree(),
+                backupKind, backupKind, retainLatestPerKind, minimumAgeDays);
 
-        Long totalArtifacts = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM duno_backup_artifact WHERE (? IS NULL OR backup_kind = ?)", Long.class, backupKind, backupKind);
+        Long totalArtifacts = jdbc.queryForObject("""
+                WITH RECURSIVE actor_department_tree(id) AS (
+                    SELECT id FROM duno_department WHERE id = ?
+                    UNION
+                    SELECT child.id FROM duno_department child
+                      JOIN actor_department_tree parent ON child.parent_id = parent.id
+                     WHERE child.status = 'ACTIVE'
+                )
+                SELECT COUNT(*)
+                  FROM duno_backup_artifact a
+                  JOIN duno_user owner ON owner.id = a.created_by
+                 WHERE (? = TRUE OR owner.id = ?
+                        OR (? = TRUE AND owner.department_id = ?)
+                        OR (? = TRUE AND owner.department_id IN (SELECT id FROM actor_department_tree)))
+                   AND (? IS NULL OR a.backup_kind = ?)
+                """, Long.class, scope == null ? null : scope.departmentId(), scope == null || scope.all(),
+                scope == null ? -1L : scope.actorId(), scope != null && scope.department(),
+                scope == null ? null : scope.departmentId(), scope != null && scope.departmentTree(),
+                backupKind, backupKind);
         long eligible = candidates.stream().filter(RetentionCandidate::eligible).count();
         long databaseEligible = reasonBreakdown.stream()
                 .filter(item -> "ELIGIBLE_PREVIEW_ONLY".equals(item.reason()))
