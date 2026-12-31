@@ -3,7 +3,9 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -20,7 +22,14 @@ import static org.mockito.Mockito.*;
 class BackupOperationalAlertServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
-    private final BackupOperationalAlertService service = new BackupOperationalAlertService(jdbc, authorization);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
+    private final BackupOperationalAlertService service = new BackupOperationalAlertService(jdbc, authorization, dataScopes);
+
+    @BeforeEach
+    void grantAllScopeForExistingOperationalTests() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, true, false, false));
+    }
 
     @AfterEach
     void clearSecurityContext() {
@@ -76,6 +85,14 @@ class BackupOperationalAlertServiceTest {
         assertEquals(4500.0, metrics.averageAcknowledgementMs());
         assertEquals(18000.0, metrics.averageResolutionMs());
         verify(jdbc).queryForObject(contains("INTERVAL '30 days'"), any(RowMapper.class));
+    }
+
+    @Test
+    void globalAlertHistoryRequiresAllDataScope() {
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, true));
+        assertThrows(IdentityAccessDeniedException.class, () -> service.history(20));
+        verifyNoInteractions(jdbc);
     }
 
     @Test
