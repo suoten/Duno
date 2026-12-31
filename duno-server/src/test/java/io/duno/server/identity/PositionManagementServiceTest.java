@@ -51,6 +51,18 @@ class PositionManagementServiceTest {
     }
 
     @Test
+    void rejectsUpdatingPositionOutsideCurrentScopeBeforeWrite() {
+        when(jdbc.queryForObject(contains("SELECT status FROM duno_position"),
+                eq(String.class), eq(4L))).thenReturn("ACTIVE");
+        doThrow(new IdentityAccessDeniedException("out of scope"))
+                .when(dataScopes).requirePositionWithinCurrentScope(4L);
+
+        assertThrows(IdentityAccessDeniedException.class,
+                () -> service.update(4L, "Renamed", 0));
+        verify(jdbc, never()).update(startsWith("UPDATE duno_position"), any(), any(), any());
+    }
+
+    @Test
     void preventsDisablingAssignedPosition() {
         authenticate();
         when(jdbc.queryForObject(contains("SELECT status FROM duno_position"), eq(String.class), eq(4L)))
