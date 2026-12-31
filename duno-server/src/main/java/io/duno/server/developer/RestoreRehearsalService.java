@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -21,10 +22,13 @@ public class RestoreRehearsalService {
     private static final Pattern REFERENCE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:/-]{0,511}");
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
+    private final UserDataScopeService dataScopes;
 
-    public RestoreRehearsalService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+    public RestoreRehearsalService(JdbcTemplate jdbc, PermissionAuthorizationService authorization,
+                                   UserDataScopeService dataScopes) {
         this.jdbc = jdbc;
         this.authorization = authorization;
+        this.dataScopes = dataScopes;
     }
 
     @Transactional
@@ -34,6 +38,7 @@ public class RestoreRehearsalService {
         validateInput(artifactId, environment, result, evidenceReference, notes);
         long actor = actorId();
         ArtifactWitness witness = findAttestedArtifact(artifactId);
+        dataScopes.requireUserWithinCurrentScope(witness.createdBy());
         if (!"ATTESTED".equals(witness.status())) {
             throw new IllegalStateException("只有已提交匹配摘要与大小见证的备份记录可以登记恢复演练");
         }
@@ -69,6 +74,7 @@ public class RestoreRehearsalService {
         if (artifactId < 1 || limit < 1 || limit > 200) {
             throw new IllegalArgumentException("备份记录 ID 或分页大小无效");
         }
+        requireArtifactWithinCurrentScope(artifactId);
         return jdbc.query("""
                 SELECT id, backup_artifact_id, environment_name, reported_result,
                        evidence_reference, notes, recorded_by, recorded_at
@@ -85,13 +91,27 @@ public class RestoreRehearsalService {
     private ArtifactWitness findAttestedArtifact(long id) {
         try {
             return jdbc.queryForObject("""
-                    SELECT attested_by, status FROM duno_backup_artifact
+                    SELECT attested_by, status, created_by FROM duno_backup_artifact
                      WHERE id = ? FOR SHARE
                     """, (rs, rowNum) -> new ArtifactWitness(rs.getLong("attested_by"),
-                    rs.getString("status")), id);
+                    rs.getString("status"), rs.getLong("created_by")), id);
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("备份记录不存在");
         }
+    }
+
+    private void requireArtifactWithinCurrentScope(long artifactId) {
+        Long creatorId;
+        try {
+            creatorId = jdbc.queryForObject(
+                    "SELECT created_by FROM duno_backup_artifact WHERE id = ?", Long.class, artifactId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("备份记录不存在");
+        }
+        if (creatorId == null) {
+            throw new IdentityAccessDeniedException("备份记录缺少有效创建者，已拒绝访问");
+        }
+        dataScopes.requireUserWithinCurrentScope(creatorId);
     }
 
     private long actorId() {
@@ -131,7 +151,7 @@ public class RestoreRehearsalService {
         }
     }
 
-    private record ArtifactWitness(long attestedBy, String status) { }
+    private record ArtifactWitness(long attestedBy, String status, long createdBy) { }
     public record RestoreRehearsal(long id, long backupArtifactId, String environmentName,
                                    String reportedResult, String evidenceReference, String notes,
                                    long recordedBy, Instant recordedAt) { }
