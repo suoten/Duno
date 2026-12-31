@@ -85,6 +85,6 @@ class UserSessionSecurityConfigTest {
                 .andExpect(jsonPath("$.data").value(true));
 
         verify(sessions).revoke("alice", token);
-        org.junit.jupiter.api.Assertions.assertFalse(session.isInvalid());
+        org.junit.jupiter.api.Assertions.assertTrue(session.isInvalid());
     }
 }
