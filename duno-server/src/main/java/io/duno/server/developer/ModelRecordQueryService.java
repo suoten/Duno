@@ -269,7 +269,7 @@ public class ModelRecordQueryService {
                 """, eventType, actorId, actorId, modelId, recordId, version);
     }
 
-    private static Map<String, Object> normalizeValues(
+    static Map<String, Object> normalizeValues(
             List<DataModelDraftService.FieldDefinition> fields, Map<String, Object> values,
             boolean creating) {
         if (values == null || values.isEmpty() || values.size() > 100) {
