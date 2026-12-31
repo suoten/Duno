@@ -438,7 +438,7 @@ public class DataModelDraftService {
                 throw new IllegalArgumentException("发布字段编码无效");
             }
             String type = switch (field.fieldType()) {
-                case "STRING" -> "string";
+                case "STRING", "TEXT" -> "string";
                 case "INTEGER", "LONG" -> "integer";
                 case "DECIMAL" -> "number";
                 case "BOOLEAN" -> "boolean";
