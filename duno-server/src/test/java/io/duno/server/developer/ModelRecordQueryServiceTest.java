@@ -183,6 +183,10 @@ class ModelRecordQueryServiceTest {
                 () -> ModelRecordQueryService.validateRelationContracts(fields, List.of(
                         new DataModelRelationService.RelationDefinition(
                                 "customer", 42L, "customer_id", "id; DROP TABLE x", "RESTRICT", "NO ACTION", 0))));
+        assertThrows(IllegalStateException.class,
+                () -> ModelRecordQueryService.validateRelationContracts(fields, List.of(
+                        new DataModelRelationService.RelationDefinition(
+                                "customer", 42L, "customer_id", "id", null, "NO ACTION", 0))));
     }
 
     @Test
