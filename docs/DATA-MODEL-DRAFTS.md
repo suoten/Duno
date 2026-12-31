@@ -20,6 +20,7 @@ All endpoints require an authenticated session and check a database-backed permi
 | GET | /api/v1/developer/models/{id}/releases | developer.model.read | List immutable published schema snapshots |
 | GET | /api/v1/developer/models/{id}/releases/{releaseNumber}/crud-contract | developer.model.read | Preview CRUD route, field-validation and relation contracts from an integrity-verified immutable release (no runtime routes are registered) |
 | GET | /api/v1/developer/models/{id}/releases/{releaseNumber}/source-preview | developer.model.read | Generate deterministic Java record, TypeScript API types and Vue list-page source scaffolds from an integrity-verified immutable release (preview only) |
+| GET | /api/v1/developer/models/{id}/releases/{releaseNumber}/openapi | developer.model.read | Export an OpenAPI 3.1.0 JSON document from an integrity-verified immutable release contract (preview only) |
 | GET | /api/v1/developer/models/{id}/migration-records | developer.model.read | List immutable migration-plan audit records |
 | POST | /api/v1/developer/models/{id}/migration-records | developer.model.manage | Persist a deduplicated migration-plan snapshot (does not execute DDL) |
 | GET | /api/v1/developer/models/{id}/migration-approvals | developer.model.read | List approval decisions and validity |
@@ -69,6 +70,12 @@ The preview currently describes paginated LIST, single-record READ, CREATE and p
 The release history also offers deterministic source scaffolds derived from the same integrity-verified immutable release. The preview currently contains a Java record DTO, TypeScript record/page/API contracts and a Vue 3 paginated list-page scaffold. Each generated file includes a SHA-256 digest, and repeated generation from the same release produces byte-identical content. Model and field identifiers are validated before they are emitted into source; labels and free-form descriptions are not interpolated into code.
 
 This is a source preview, not an in-place project generator. The endpoint does not write files, alter the repository, compile generated code, register routes or execute SQL. The Vue scaffold accepts an API adapter through props; a production adapter and runtime CRUD service are not yet provided. Create/update forms, server-side validation, operation permissions, row-level data scope, relation-scope checks, concurrency handling and audit integration remain required before generated screens can be used for production data access.
+
+## OpenAPI 3.1 export preview
+
+The release history can export a deterministic OpenAPI 3.1.0 JSON document from the integrity-verified CRUD contract. It describes the planned paginated LIST, single-record READ, CREATE and partial UPDATE operations; path/query parameters; JSON request/response schemas; create-time required fields; string length and date formats; and standard error response statuses. The document includes Duno extensions for the intended permission code, row-data-scope requirement and source release fingerprint. The UI supports viewing and copying the JSON document.
+
+The export is descriptive metadata only. It does not register routes, execute SQL or provide a running CRUD service. Permission and row-scope extensions document requirements; generated API implementations must still enforce them server-side. Relation expansion/nested writes and DELETE are not generated. The OpenAPI output must not be treated as a runtime security boundary or proof that the physical business table exists.
 
 ## Physical schema drift inspection
 
