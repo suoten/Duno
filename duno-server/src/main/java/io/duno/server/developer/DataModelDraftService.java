@@ -226,7 +226,7 @@ public class DataModelDraftService {
                 return new ModelSchemaDrift(modelId, table,
                         inSync ? "IN_SYNC" : "DRIFTED", true, differences, indexDifferences,
                         List.of("列检查覆盖列名、类型、STRING 长度、NULL 约束、单列 UNIQUE 约束、DECIMAL 精度/小数位数及单列主键归属。",
-                                "索引检查覆盖声明式索引的物理名称、键字段及顺序、唯一性；表达式、部分索引、INCLUDE 列或无效索引不会被视为匹配。",
+                                "索引检查覆盖声明式索引的物理名称、键字段及顺序、唯一性和 PostgreSQL valid/ready/live 状态；表达式、部分索引、INCLUDE 列或无效、未就绪、已脱离索引不会被视为匹配。",
                                 "未由约束拥有的额外普通索引会报告为 UNEXPECTED；外键及数据内容仍不在检查范围内。",
                                 "IN_SYNC 仅代表上述已覆盖维度一致；本接口只读，不执行 DDL，也不会自动修复结构漂移。"));
             } catch (java.io.IOException | IllegalArgumentException invalidSnapshot) {
