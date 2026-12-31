@@ -2,6 +2,7 @@ package io.duno.server.developer;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -53,7 +54,9 @@ public final class BackupQuarantineFileStagerCrashWorker {
                 if (!rows.next()) throw new IllegalStateException("Could not identify PostgreSQL backend");
                 backendPid = rows.getLong(1);
             }
-            Files.writeString(readyFile, Long.toString(backendPid));
+            Path readyTemporary = readyFile.resolveSibling(readyFile.getFileName() + ".tmp");
+            Files.writeString(readyTemporary, Long.toString(backendPid));
+            Files.move(readyTemporary, readyFile, StandardCopyOption.ATOMIC_MOVE);
             try (Statement statement = connection.createStatement()) {
                 statement.execute("SELECT pg_sleep(120)");
             }
