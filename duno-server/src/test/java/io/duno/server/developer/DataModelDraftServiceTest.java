@@ -976,6 +976,50 @@ class DataModelDraftServiceTest {
                         "invalid", List.of(), List.of()));
     }
 
+    @Test
+    void crudSourcePreviewGeneratesDeterministicJavaTypeScriptAndVueScaffolds() {
+        var model = new DataModelDraftService.ModelSummary(
+                9L, "customer_profile", "Customer profile", null, "DRAFT", 3, 2,
+                java.time.Instant.parse("2026-12-31T00:00:00Z"));
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition(
+                        "display_name", "Display name", "STRING", true, false, 120, 0),
+                new DataModelDraftService.FieldDefinition(
+                        "is_active", "Active", "BOOLEAN", false, false, null, 1),
+                new DataModelDraftService.FieldDefinition(
+                        "registered_on", "Registered on", "DATE", false, false, null, 2));
+        var contract = DataModelDraftService.buildCrudContract(
+                model, 2, "duno_biz_customer_profile_a1b2c3d4",
+                "a".repeat(64), fields, List.of());
+
+        var first = DataModelDraftService.buildCrudSourcePreview(contract);
+        var second = DataModelDraftService.buildCrudSourcePreview(contract);
+
+        assertEquals(List.of("CustomerProfileRecord.java", "CustomerProfileApi.ts",
+                        "CustomerProfileList.vue"),
+                first.files().stream().map(DataModelDraftService.GeneratedSourceFile::fileName).toList());
+        assertEquals(first.files(), second.files());
+        assertTrue(first.files().get(0).content().contains("String display_name"));
+        assertTrue(first.files().get(0).content().contains("Boolean is_active"));
+        assertTrue(first.files().get(0).content().contains("LocalDate registered_on"));
+        assertTrue(first.files().get(1).content().contains("display_name: string"));
+        assertTrue(first.files().get(1).content().contains("is_active?: boolean"));
+        assertTrue(first.files().get(2).content().contains("props.api.list"));
+        assertTrue(first.files().get(2).content().contains("row.display_name"));
+        first.files().forEach(source ->
+                assertEquals(sha256ForTest(source.content()), source.sha256()));
+        assertTrue(first.notes().stream().anyMatch(note -> note.contains("不会写入仓库")));
+    }
+
+    @Test
+    void crudSourcePreviewRejectsInvalidModelIdentifiers() {
+        var invalid = new DataModelDraftService.CrudContract(
+                9L, "Bad-Model", "Invalid", 1, "table", "a".repeat(64), "/api",
+                List.of(), List.of(), List.of(), List.of());
+        assertThrows(IllegalArgumentException.class,
+                () -> DataModelDraftService.buildCrudSourcePreview(invalid));
+    }
+
     private static String sha256ForTest(String value) {
         try {
             return java.util.HexFormat.of().formatHex(
