@@ -10,6 +10,32 @@ import static org.junit.jupiter.api.Assertions.*;
 class ModelReleaseDdlManifestServiceTest {
 
     @Test
+    void mapsReleaseFieldTypesToPostgresCatalogFormatTypeValues() {
+        assertEquals("bigint", ModelReleaseDdlManifestService.expectedPostgresType("id", null));
+        assertEquals("character varying(64)", ModelReleaseDdlManifestService.expectedPostgresType(
+                "code", new DataModelDraftService.FieldDefinition(
+                        "code", "编码", "STRING", false, false, 64, 0)));
+        assertEquals("text", ModelReleaseDdlManifestService.expectedPostgresType(
+                "description", new DataModelDraftService.FieldDefinition(
+                        "description", "描述", "TEXT", false, false, null, 0)));
+        assertEquals("integer", ModelReleaseDdlManifestService.expectedPostgresType(
+                "count", new DataModelDraftService.FieldDefinition(
+                        "count", "数量", "INTEGER", false, false, null, 0)));
+        assertEquals("numeric(18,4)", ModelReleaseDdlManifestService.expectedPostgresType(
+                "amount", new DataModelDraftService.FieldDefinition(
+                        "amount", "金额", "DECIMAL", false, false, null, 0)));
+        assertEquals("boolean", ModelReleaseDdlManifestService.expectedPostgresType(
+                "active", new DataModelDraftService.FieldDefinition(
+                        "active", "启用", "BOOLEAN", false, false, null, 0)));
+        assertEquals("date", ModelReleaseDdlManifestService.expectedPostgresType(
+                "birthday", new DataModelDraftService.FieldDefinition(
+                        "birthday", "日期", "DATE", false, false, null, 0)));
+        assertEquals("timestamp with time zone", ModelReleaseDdlManifestService.expectedPostgresType(
+                "created_on", new DataModelDraftService.FieldDefinition(
+                        "created_on", "创建时间", "DATETIME", false, false, null, 0)));
+    }
+
+    @Test
     void releaseTableIdentityMustMatchBothSnapshotAndModelCode() {
         String expected = DataModelDraftService.physicalTableName("customer_profile");
         assertTrue(ModelReleaseDdlManifestService.snapshotIdentityMatches(
