@@ -52,6 +52,38 @@ class ModelReleaseDdlManifestServiceTest {
     }
 
     @Test
+    void installManifestDigestBindsDatabaseSchemaReleaseAndExactStatements() {
+        String releaseDigest = "a".repeat(64);
+        List<String> statements = List.of(
+                "CREATE TABLE \"tenant_data\".\"duno_biz_customer_12345678\" (\"id\" BIGINT NOT NULL);",
+                "CREATE INDEX \"duno_ix_123456789012345678901234\" ON \"tenant_data\".\"duno_biz_customer_12345678\" (\"id\");"
+        );
+
+        String digest = ModelReleaseDdlManifestService.installManifestSha256(
+                "duno", "tenant_data", releaseDigest, statements);
+
+        assertEquals(64, digest.length());
+        assertTrue(digest.matches("[0-9a-f]{64}"));
+        assertEquals(digest, ModelReleaseDdlManifestService.installManifestSha256(
+                "duno", "tenant_data", releaseDigest, List.copyOf(statements)));
+        assertNotEquals(digest, ModelReleaseDdlManifestService.installManifestSha256(
+                "duno_test", "tenant_data", releaseDigest, statements));
+        assertNotEquals(digest, ModelReleaseDdlManifestService.installManifestSha256(
+                "duno", "another_schema", releaseDigest, statements));
+        assertNotEquals(digest, ModelReleaseDdlManifestService.installManifestSha256(
+                "duno", "tenant_data", "b".repeat(64), statements));
+        assertNotEquals(digest, ModelReleaseDdlManifestService.installManifestSha256(
+                "duno", "tenant_data", releaseDigest,
+                List.of(statements.get(0), statements.get(1) + " ")));
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelReleaseDdlManifestService.installManifestSha256(
+                        "duno", "tenant_data", releaseDigest, List.of()));
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelReleaseDdlManifestService.installManifestSha256(
+                        "duno", "tenant_data", "invalid", statements));
+    }
+
+    @Test
     void mapsReleaseFieldTypesToPostgresCatalogFormatTypeValues() {
         assertEquals("bigint", ModelReleaseDdlManifestService.expectedPostgresType("id", null));
         assertEquals("character varying(64)", ModelReleaseDdlManifestService.expectedPostgresType(
