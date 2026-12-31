@@ -88,6 +88,13 @@ class ModelReleaseDdlManifestServiceTest {
         assertTrue(ModelReleaseDdlManifestService.validateRelation(source, toNonUnique, compatibleTarget)
                 .contains("单列唯一性"));
 
+        var requiredSource = List.of(new DataModelDraftService.FieldDefinition(
+                "account_id", "账户", "STRING", true, false, 64, 0));
+        var setNullRelation = new DataModelDraftService.ModelRelationDefinition(
+                "account_ref", 7L, "account_id", "external_ref", "SET NULL", "NO ACTION", 0);
+        assertTrue(ModelReleaseDdlManifestService.validateRelation(requiredSource,
+                setNullRelation, compatibleTarget).contains("必填外键源字段"));
+
         var mismatchedType = new DataModelDraftService.ModelRelationDefinition(
                 "external_ref", 7L, "external_ref", "id", "NO ACTION", "NO ACTION", 0);
         assertTrue(ModelReleaseDdlManifestService.validateRelation(source, mismatchedType, compatibleTarget)
