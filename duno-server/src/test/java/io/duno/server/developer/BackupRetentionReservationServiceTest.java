@@ -3,6 +3,7 @@ package io.duno.server.developer;
 import io.duno.server.identity.IdentityAccessDeniedException;
 import io.duno.server.identity.PermissionAuthorizationService;
 import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.UserDataScopeService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,9 +20,10 @@ class BackupRetentionReservationServiceTest {
     @TempDir Path storageRoot;
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PermissionAuthorizationService authorization = mock(PermissionAuthorizationService.class);
+    private final UserDataScopeService dataScopes = mock(UserDataScopeService.class);
 
     private BackupRetentionReservationService service() {
-        return new BackupRetentionReservationService(jdbc, authorization, storageRoot.toString());
+        return new BackupRetentionReservationService(jdbc, authorization, dataScopes, storageRoot.toString());
     }
 
     @Test
@@ -40,7 +42,7 @@ class BackupRetentionReservationServiceTest {
 
     @Test
     void refusesToReserveWhenStorageRootIsNotConfigured() {
-        var unconfigured = new BackupRetentionReservationService(jdbc, authorization, "");
+        var unconfigured = new BackupRetentionReservationService(jdbc, authorization, dataScopes, "");
         assertThrows(IllegalStateException.class, () -> unconfigured.reserve(1, 1));
         verifyNoInteractions(jdbc);
     }
@@ -68,6 +70,8 @@ class BackupRetentionReservationServiceTest {
                         "operator", "secret", java.util.List.of()));
         when(jdbc.queryForObject(eq("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'"),
                 eq(Long.class), eq("operator"))).thenReturn(42L);
+        when(jdbc.queryForObject(eq("SELECT created_by FROM duno_backup_artifact WHERE id = ?"),
+                eq(Long.class), eq(9L))).thenReturn(42L);
         when(jdbc.queryForObject(contains("SELECT backup_kind FROM duno_backup_artifact"),
                 eq(String.class), eq(9L))).thenReturn("FULL");
         when(jdbc.queryForObject(contains("FROM duno_backup_retention_evaluation"), eq(Long.class),
@@ -98,6 +102,8 @@ class BackupRetentionReservationServiceTest {
                         "operator", "secret", java.util.List.of()));
         when(jdbc.queryForObject(eq("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'"),
                 eq(Long.class), eq("operator"))).thenReturn(42L);
+        when(jdbc.queryForObject(eq("SELECT created_by FROM duno_backup_artifact WHERE id = ?"),
+                eq(Long.class), eq(9L))).thenReturn(42L);
         when(jdbc.queryForObject(contains("SELECT backup_kind FROM duno_backup_artifact"),
                 eq(String.class), eq(9L))).thenReturn("FULL");
         when(jdbc.queryForObject(eq("SELECT MAX(version) FROM duno_backup_retention_policy_version"),
@@ -117,6 +123,8 @@ class BackupRetentionReservationServiceTest {
                         "operator", "secret", java.util.List.of()));
         when(jdbc.queryForObject(eq("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'"),
                 eq(Long.class), eq("operator"))).thenReturn(42L);
+        when(jdbc.queryForObject(eq("SELECT created_by FROM duno_backup_artifact WHERE id = ?"),
+                eq(Long.class), eq(9L))).thenReturn(42L);
         when(jdbc.queryForObject(contains("FROM duno_backup_retention_evaluation"), eq(Long.class),
                 eq(6L), eq(9L))).thenThrow(new org.springframework.dao.EmptyResultDataAccessException(1));
         try {
@@ -135,6 +143,8 @@ class BackupRetentionReservationServiceTest {
                         "operator", "secret", java.util.List.of()));
         when(jdbc.queryForObject(eq("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'"),
                 eq(Long.class), eq("operator"))).thenReturn(42L);
+        when(jdbc.queryForObject(eq("SELECT created_by FROM duno_backup_artifact WHERE id = ?"),
+                eq(Long.class), eq(9L))).thenReturn(42L);
         when(jdbc.queryForObject(contains("FROM duno_backup_retention_evaluation"), eq(Long.class),
                 eq(6L), eq(9L))).thenReturn(6L);
         when(jdbc.queryForObject(eq("SELECT MAX(version) FROM duno_backup_retention_policy_version"),
