@@ -221,10 +221,14 @@ public class ModelReleaseDdlManifestService {
                     || statement.startsWith("CREATE UNIQUE INDEX ")) {
                 String prefix = statement.startsWith("CREATE UNIQUE INDEX ")
                         ? "CREATE UNIQUE INDEX " : "CREATE INDEX ";
-                String indexed = qualifyFirstIdentifier(statement, prefix, qualifiedSchema);
-                int on = indexed.indexOf(" ON ");
-                if (on < 0) throw new IllegalArgumentException("索引 DDL 格式无效");
-                qualified.add(qualifyIdentifierAfter(indexed, on + 4, qualifiedSchema));
+                // PostgreSQL creates an index in its table's schema; the index name itself
+                // must not be schema-qualified in CREATE INDEX syntax.
+                int on = statement.indexOf(" ON ");
+                if (on < prefix.length()) throw new IllegalArgumentException("索引 DDL 格式无效");
+                String indexName = statement.substring(prefix.length(), on);
+                if (!isQuotedIdentifier(indexName)) throw new IllegalArgumentException("索引名称必须使用双引号");
+                qualified.add(statement.substring(0, on + 4)
+                        + qualifyIdentifierAfter(statement, on + 4, qualifiedSchema));
             } else if (statement.startsWith("ALTER TABLE ")) {
                 String sourceQualified = qualifyFirstIdentifier(statement, "ALTER TABLE ", qualifiedSchema);
                 int references = sourceQualified.indexOf(" REFERENCES ");
@@ -241,6 +245,12 @@ public class ModelReleaseDdlManifestService {
     private static String qualifyFirstIdentifier(String statement, String prefix, String schema) {
         if (!statement.startsWith(prefix)) throw new IllegalArgumentException("DDL 标识符前缀无效");
         return qualifyIdentifierAfter(statement, prefix.length(), schema);
+    }
+
+    private static boolean isQuotedIdentifier(String value) {
+        return value.length() >= 2 && value.charAt(0) == '"'
+                && value.charAt(value.length() - 1) == '"'
+                && value.substring(1, value.length() - 1).indexOf('"') < 0;
     }
 
     private static String qualifyIdentifierAfter(String statement, int offset, String schema) {
