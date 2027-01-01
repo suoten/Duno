@@ -122,27 +122,31 @@ public class ModelRecordQueryService {
     static RelationOptionsSearchPredicate relationOptionsSearchPredicate(
             List<DataModelDraftService.FieldDefinition> readableTextFields,
             String fallbackColumn, String query) {
-        String normalized = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
+        if (fallbackColumn == null || !fallbackColumn.matches(
+                "target_row\\.\\\"(?:id|[a-z][a-z0-9_]{0,47})\\\"")) {
+            throw new IllegalArgumentException("关联搜索字段无效");
+        }
+        if (query == null || query.isBlank()) {
+            return new RelationOptionsSearchPredicate("TRUE", List.of());
+        }
+        String normalized = query.trim().toLowerCase(java.util.Locale.ROOT);
         String escaped = normalized.replace("!", "!!").replace("%", "!%").replace("_", "!_");
         String pattern = "%" + escaped + "%";
-        List<String> columns = readableTextFields.stream()
+        Set<String> columns = new LinkedHashSet<>();
+        readableTextFields.stream()
                 .filter(field -> "STRING".equals(field.fieldType()) || "TEXT".equals(field.fieldType()))
                 .map(DataModelDraftService.FieldDefinition::fieldCode)
                 .filter(code -> code != null && code.matches("[a-z][a-z0-9_]{0,47}"))
-                .map(code -> "LOWER(CAST(target_row.\"" + code + "\" AS TEXT)) LIKE ? ESCAPE '!'")
+                .map(code -> "target_row.\""+ code + "\"")
+                .forEach(columns::add);
+        // Search the relation key as well as readable labels, including numeric IDs.
+        columns.add(fallbackColumn);
+        List<String> predicates = columns.stream()
+                .map(column -> "LOWER(CAST(" + column + " AS TEXT)) LIKE ? ESCAPE '!'")
                 .toList();
-        if (columns.isEmpty()) {
-            if (fallbackColumn == null || !fallbackColumn.matches(
-                    "target_row\\.\\\"(?:id|[a-z][a-z0-9_]{0,47})\\\"")) {
-                throw new IllegalArgumentException("关联搜索字段无效");
-            }
-            return new RelationOptionsSearchPredicate(
-                    "LOWER(CAST(" + fallbackColumn + " AS TEXT)) LIKE ? ESCAPE '!'",
-                    List.of(pattern));
-        }
         return new RelationOptionsSearchPredicate(
-                columns.stream().collect(java.util.stream.Collectors.joining(" OR ", "(", ")")),
-                columns.stream().map(ignored -> (Object) pattern).toList());
+                predicates.stream().collect(java.util.stream.Collectors.joining(" OR ", "(", ")")),
+                predicates.stream().map(ignored -> (Object) pattern).toList());
     }
 
     record RelationOptionsSearchPredicate(String sql, List<Object> parameters) {}
