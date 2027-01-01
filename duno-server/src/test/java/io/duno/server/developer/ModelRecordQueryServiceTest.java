@@ -281,6 +281,30 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void retentionPolicyProposalRejectsInvalidAgeAndReasonBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.proposeRetentionPolicy(9L, 29, "too short"));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.proposeRetentionPolicy(9L, 3651, "too long"));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.proposeRetentionPolicy(9L, 90, " "));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.proposeRetentionPolicy(9L, 90, "x".repeat(1001)));
+        verifyNoInteractions(jdbc, authorization, dataScopes);
+    }
+
+    @Test
+    void retentionPolicyDecisionRejectsInvalidIdentityDecisionAndNoteBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.decideRetentionPolicy(0L, "APPROVED", ""));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.decideRetentionPolicy(1L, "EXECUTE", ""));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.decideRetentionPolicy(1L, "APPROVED", "x".repeat(1001)));
+        verifyNoInteractions(jdbc, authorization, dataScopes);
+    }
+
+    @Test
     void deletedRetentionPreviewRejectsUnsafeShortRetentionWithoutDatabaseAccess() {
         assertThrows(IllegalArgumentException.class,
                 () -> service.previewDeletedRetention(9L, 29, 1, 20));
