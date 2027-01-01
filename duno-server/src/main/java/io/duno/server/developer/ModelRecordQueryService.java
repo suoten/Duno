@@ -62,17 +62,20 @@ public class ModelRecordQueryService {
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
         ModelRecordDataScopeSql.SqlPredicate predicate =
                 ModelRecordDataScopeSql.forAlias("record_row", context.scope());
+        String active = activeRecordPredicate("record_row");
         String from = " FROM \"" + context.contract().tableName()
-                + "\" record_row WHERE " + predicate.sql();
+                + "\" record_row WHERE (" + predicate.sql() + ") AND " + active;
         List<Object> countParameters = new ArrayList<>(predicate.parameters());
+        countParameters.add(modelId);
         Long total = jdbc.queryForObject("SELECT COUNT(*)" + from, Long.class, countParameters.toArray());
         if (total == null) total = 0L;
 
         long offset = Math.multiplyExact((long) page - 1L, pageSize);
         FieldReadSelection fieldSelection = readableFields(context.contract());
         String select = buildSelectSql(context.contract().tableName(),
-                fieldSelection.fields(), predicate.sql());
+                fieldSelection.fields(), "(" + predicate.sql() + ") AND " + active);
         List<Object> queryParameters = new ArrayList<>(predicate.parameters());
+        queryParameters.add(modelId);
         queryParameters.add(pageSize);
         queryParameters.add(offset);
         List<Map<String, Object>> rows = immutableRows(jdbc.queryForList(select, queryParameters.toArray()));
@@ -94,10 +97,12 @@ public class ModelRecordQueryService {
         FieldReadSelection fieldSelection = readableFields(context.contract());
         String sql = "SELECT " + selectedColumns(fieldSelection.fields())
                 + " FROM \"" + context.contract().tableName() + "\" record_row"
-                + " WHERE record_row.\"id\" = ? AND " + predicate.sql();
+                + " WHERE record_row.\"id\" = ? AND (" + predicate.sql() + ") AND "
+                + activeRecordPredicate("record_row");
         List<Object> parameters = new ArrayList<>();
         parameters.add(recordId);
         parameters.addAll(predicate.parameters());
+        parameters.add(modelId);
         List<Map<String, Object>> rows = jdbc.queryForList(sql, parameters.toArray());
         if (rows.isEmpty()) throw new ModelRecordNotFoundException();
         auditSensitiveFieldAccess(context, recordId, "READ", sensitiveFieldCodes(fieldSelection.fields()),
@@ -128,10 +133,12 @@ public class ModelRecordQueryService {
                 ModelRecordDataScopeSql.forAlias("source_row", source.scope());
         String sourceSql = "SELECT source_row.\"" + sourceField.fieldCode() + "\" FROM \""
                 + source.contract().tableName() + "\" source_row"
-                + " WHERE source_row.\"id\" = ? AND " + sourceScope.sql();
+                + " WHERE source_row.\"id\" = ? AND (" + sourceScope.sql() + ") AND "
+                + activeRecordPredicate("source_row");
         List<Object> sourceParameters = new ArrayList<>();
         sourceParameters.add(recordId);
         sourceParameters.addAll(sourceScope.parameters());
+        sourceParameters.add(modelId);
         List<Object> sourceValues = jdbc.query(sourceSql,
                 (rs, rowNum) -> rs.getObject(1), sourceParameters.toArray());
         if (sourceValues.isEmpty()) throw new ModelRecordNotFoundException();
@@ -155,10 +162,11 @@ public class ModelRecordQueryService {
         String targetSql = "SELECT " + selectedColumns(targetFieldSelection.fields())
                 + " FROM \"" + target.contract().tableName() + "\" target_row"
                 + " WHERE target_row.\"" + relation.targetFieldCode() + "\" = ? AND "
-                + targetScope.sql() + " LIMIT 1";
+                + "(" + targetScope.sql() + ") AND " + activeRecordPredicate("target_row") + " LIMIT 1";
         List<Object> targetParameters = new ArrayList<>();
         targetParameters.add(targetValue);
         targetParameters.addAll(targetScope.parameters());
+        targetParameters.add(target.modelId());
         List<Map<String, Object>> targetRows = jdbc.queryForList(targetSql, targetParameters.toArray());
         if (targetRows.isEmpty()) throw new ModelRecordRelationTargetNotFoundException();
         auditSensitiveFieldAccess(target, null, "RELATION_TARGET",
@@ -263,10 +271,12 @@ public class ModelRecordQueryService {
         parameters.add(recordId);
         parameters.add(expectedVersion);
         parameters.addAll(predicate.parameters());
+        parameters.add(modelId);
         String sql = "UPDATE \"" + context.contract().tableName() + "\" record_row SET "
                 + String.join(", ", assignments)
                 + " WHERE record_row.\"id\" = ? AND record_row.\"version\" = ? AND "
-                + predicate.sql() + " RETURNING record_row.\"version\"";
+                + "(" + predicate.sql() + ") AND " + activeRecordPredicate("record_row")
+                + " RETURNING record_row.\"version\"";
         List<Long> versions;
         try {
             versions = jdbc.query(sql, (rs, rowNum) -> rs.getLong(1), parameters.toArray());
@@ -276,10 +286,12 @@ public class ModelRecordQueryService {
         if (versions.isEmpty()) {
             // Do not disclose records outside the actor's row scope.
             String visibleSql = "SELECT record_row.\"version\" FROM \"" + context.contract().tableName()
-                    + "\" record_row WHERE record_row.\"id\" = ? AND " + predicate.sql();
+                    + "\" record_row WHERE record_row.\"id\" = ? AND (" + predicate.sql() + ") AND "
+                    + activeRecordPredicate("record_row");
             List<Object> visibleParameters = new ArrayList<>();
             visibleParameters.add(recordId);
             visibleParameters.addAll(predicate.parameters());
+            visibleParameters.add(modelId);
             List<Long> current = jdbc.query(visibleSql,
                     (rs, rowNum) -> rs.getLong(1), visibleParameters.toArray());
             if (current.isEmpty()) throw new ModelRecordNotFoundException();
@@ -289,6 +301,121 @@ public class ModelRecordQueryService {
         auditRecordMutation(scope.actorId(), modelId, recordId,
                 "DATA_MODEL_RECORD_UPDATED", newVersion);
         return new UpdatedRecord(recordId, newVersion);
+    }
+
+    @Transactional
+    public RecordLifecycleResult softDelete(long modelId, long recordId, long expectedVersion) {
+        validateRecordIds(modelId, recordId);
+        if (expectedVersion < 1) throw new IllegalArgumentException("记录版本必须大于0");
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        UserDataScopeService.UserScope scope = context.scope();
+        ModelRecordDataScopeSql.SqlPredicate predicate =
+                ModelRecordDataScopeSql.forAlias("record_row", scope);
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(scope.actorId());
+        parameters.add(recordId);
+        parameters.add(expectedVersion);
+        parameters.addAll(predicate.parameters());
+        parameters.add(modelId);
+        String sql = "UPDATE \"" + context.contract().tableName() + "\" record_row"
+                + " SET \"updated_by\" = ?, \"updated_at\" = CURRENT_TIMESTAMP,"
+                + " \"version\" = \"version\" + 1"
+                + " WHERE record_row.\"id\" = ? AND record_row.\"version\" = ? AND ("
+                + predicate.sql() + ") AND " + activeRecordPredicate("record_row")
+                + " RETURNING record_row.\"version\"";
+        List<Long> versions = jdbc.query(sql, (rs, rowNum) -> rs.getLong(1), parameters.toArray());
+        if (versions.isEmpty()) {
+            List<Object> visibleParameters = new ArrayList<>();
+            visibleParameters.add(recordId);
+            visibleParameters.addAll(predicate.parameters());
+            visibleParameters.add(modelId);
+            List<Long> visible = jdbc.query(
+                    "SELECT record_row.\"version\" FROM \"" + context.contract().tableName()
+                            + "\" record_row WHERE record_row.\"id\" = ? AND (" + predicate.sql()
+                            + ") AND " + activeRecordPredicate("record_row"),
+                    (rs, rowNum) -> rs.getLong(1), visibleParameters.toArray());
+            if (visible.isEmpty()) throw new ModelRecordNotFoundException();
+            throw new ModelRecordVersionConflictException();
+        }
+
+        long newVersion = versions.get(0);
+        jdbc.update("""
+                INSERT INTO duno_data_model_record_state
+                    (model_id, record_id, state, deleted_at, deleted_by, state_version)
+                VALUES (?, ?, 'DELETED', CURRENT_TIMESTAMP, ?, 1)
+                ON CONFLICT (model_id, record_id) DO UPDATE
+                   SET state = 'DELETED', deleted_at = CURRENT_TIMESTAMP, deleted_by = EXCLUDED.deleted_by,
+                       restored_at = NULL, restored_by = NULL,
+                       state_version = duno_data_model_record_state.state_version + 1
+                 WHERE duno_data_model_record_state.state = 'RESTORED'
+                """, modelId, recordId, scope.actorId());
+        auditRecordMutation(scope.actorId(), modelId, recordId,
+                "DATA_MODEL_RECORD_SOFT_DELETED", newVersion);
+        return new RecordLifecycleResult(recordId, newVersion, "DELETED");
+    }
+
+    @Transactional
+    public RecordLifecycleResult restore(long modelId, long recordId, long expectedVersion) {
+        validateRecordIds(modelId, recordId);
+        if (expectedVersion < 1) throw new IllegalArgumentException("记录版本必须大于0");
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        UserDataScopeService.UserScope scope = context.scope();
+        ModelRecordDataScopeSql.SqlPredicate predicate =
+                ModelRecordDataScopeSql.forAlias("record_row", scope);
+
+        try {
+            jdbc.queryForMap("""
+                    SELECT state_version FROM duno_data_model_record_state
+                     WHERE model_id = ? AND record_id = ? AND state = 'DELETED'
+                     FOR UPDATE
+                    """, modelId, recordId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new ModelRecordNotFoundException();
+        }
+
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(scope.actorId());
+        parameters.add(recordId);
+        parameters.add(expectedVersion);
+        parameters.addAll(predicate.parameters());
+        String sql = "UPDATE \"" + context.contract().tableName() + "\" record_row"
+                + " SET \"updated_by\" = ?, \"updated_at\" = CURRENT_TIMESTAMP,"
+                + " \"version\" = \"version\" + 1"
+                + " WHERE record_row.\"id\" = ? AND record_row.\"version\" = ? AND ("
+                + predicate.sql() + ") RETURNING record_row.\"version\"";
+        List<Long> versions = jdbc.query(sql, (rs, rowNum) -> rs.getLong(1), parameters.toArray());
+        if (versions.isEmpty()) {
+            List<Object> visibleParameters = new ArrayList<>();
+            visibleParameters.add(recordId);
+            visibleParameters.addAll(predicate.parameters());
+            List<Long> visible = jdbc.query(
+                    "SELECT record_row.\"version\" FROM \"" + context.contract().tableName()
+                            + "\" record_row WHERE record_row.\"id\" = ? AND (" + predicate.sql() + ")",
+                    (rs, rowNum) -> rs.getLong(1), visibleParameters.toArray());
+            if (visible.isEmpty()) throw new ModelRecordNotFoundException();
+            throw new ModelRecordVersionConflictException();
+        }
+
+        int changed = jdbc.update("""
+                UPDATE duno_data_model_record_state
+                   SET state = 'RESTORED', restored_at = CURRENT_TIMESTAMP,
+                       restored_by = ?, state_version = state_version + 1
+                 WHERE model_id = ? AND record_id = ? AND state = 'DELETED'
+                """, scope.actorId(), modelId, recordId);
+        if (changed != 1) throw new IllegalStateException("记录恢复状态发生并发变化");
+        long newVersion = versions.get(0);
+        auditRecordMutation(scope.actorId(), modelId, recordId,
+                "DATA_MODEL_RECORD_RESTORED", newVersion);
+        return new RecordLifecycleResult(recordId, newVersion, "RESTORED");
+    }
+
+    static String activeRecordPredicate(String tableAlias) {
+        if (tableAlias == null || !tableAlias.matches("[a-z][a-z0-9_]{0,30}")) {
+            throw new IllegalArgumentException("业务记录别名无效");
+        }
+        return "NOT EXISTS (SELECT 1 FROM duno_data_model_record_state state_row"
+                + " WHERE state_row.model_id = ? AND state_row.record_id = "
+                + tableAlias + ".\"id\" AND state_row.state = 'DELETED')";
     }
 
     private void auditSensitiveFieldAccess(ModelContext context, Long recordId,
@@ -519,10 +646,11 @@ public class ModelRecordQueryService {
                     ModelRecordDataScopeSql.forAlias("target_row", target.scope());
             String sql = "SELECT 1 FROM \"" + target.contract().tableName() + "\" target_row"
                     + " WHERE target_row.\"" + relation.targetFieldCode() + "\" = ? AND "
-                    + predicate.sql() + " LIMIT 1";
+                    + "(" + predicate.sql() + ") AND " + activeRecordPredicate("target_row") + " LIMIT 1";
             List<Object> parameters = new ArrayList<>();
             parameters.add(targetValue);
             parameters.addAll(predicate.parameters());
+            parameters.add(target.modelId());
             List<Integer> matches = jdbc.query(sql, (rs, rowNum) -> rs.getInt(1), parameters.toArray());
             if (matches.isEmpty()) throw new ModelRecordRelationTargetNotFoundException();
         }
@@ -744,4 +872,5 @@ public class ModelRecordQueryService {
         }
     }
     public record UpdatedRecord(long recordId, long version) { }
+    public record RecordLifecycleResult(long recordId, long version, String state) { }
 }
