@@ -86,7 +86,7 @@ public class MenuCatalogService {
     private List<MenuRecord> queryAllRecords() {
         return jdbc.query("""
                 SELECT m.id, m.menu_code, m.parent_id, m.menu_label, m.icon_code, m.page_key,
-                       m.required_permission_code, m.sort_order, m.status, m.row_version,
+                       p.component_key, m.required_permission_code, m.sort_order, m.status, m.row_version,
                        m.permission_match_mode,
                        COALESCE((SELECT string_agg(r.permission_code, ',' ORDER BY r.permission_code)
                                    FROM duno_menu_permission_requirement r WHERE r.menu_id = m.id), '') AS required_permission_codes
@@ -319,7 +319,7 @@ public class MenuCatalogService {
     private MenuRecord findById(long id) {
         return jdbc.queryForObject("""
                 SELECT m.id, m.menu_code, m.parent_id, m.menu_label, m.icon_code, m.page_key,
-                       m.required_permission_code, m.sort_order, m.status, m.row_version,
+                       p.component_key, m.required_permission_code, m.sort_order, m.status, m.row_version,
                        m.permission_match_mode,
                        COALESCE((SELECT string_agg(r.permission_code, ',' ORDER BY r.permission_code)
                                    FROM duno_menu_permission_requirement r WHERE r.menu_id = m.id), '') AS required_permission_codes
