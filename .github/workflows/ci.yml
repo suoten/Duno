@@ -1630,6 +1630,30 @@ jobs:
           test "$grant_count" -eq 17
           test "$menu_admin_grants" -eq 2
           test "$position_table" = "t"
+      - name: Verify menu hierarchy cycle guard
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
+          DO $menu_cycle$
+          DECLARE
+              root_id BIGINT;
+              child_id BIGINT;
+          BEGIN
+              SELECT id INTO root_id FROM duno_menu_item WHERE menu_code = 'overview';
+              SELECT id INTO child_id FROM duno_menu_item WHERE menu_code = 'identity';
+              UPDATE duno_menu_item SET parent_id = root_id WHERE id = child_id;
+              BEGIN
+                  UPDATE duno_menu_item SET parent_id = child_id WHERE id = root_id;
+                  RAISE EXCEPTION 'Expected menu cycle to be rejected';
+              EXCEPTION WHEN check_violation THEN
+                  NULL;
+              END;
+              UPDATE duno_menu_item SET parent_id = NULL WHERE id = child_id;
+          END $menu_cycle$;
+          SQL
+
       - name: Verify developer model draft schema
         env:
           PGPASSWORD: duno_ci_only
