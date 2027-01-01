@@ -55,7 +55,7 @@ public class MenuCatalogService {
         List<NavigationService.NavigationItem> items = new ArrayList<>();
         for (MenuRecord item : active) {
             if (isVisible(item, byId, granted, visibleIds, visiting)) {
-                items.add(new NavigationService.NavigationItem(item.code(), item.label(), item.icon(),
+                items.add(new NavigationService.NavigationItem(item.pageKey(), item.label(), item.icon(),
                         item.pageKey(), item.parentId(), item.sortOrder()));
             }
         }
@@ -115,6 +115,7 @@ public class MenuCatalogService {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
         validate(body);
         if (menuCode == null || !CODE.matcher(menuCode).matches()) throw new IllegalArgumentException("菜单编码无效");
+        if (!menuCode.equals(body.code())) throw new IllegalArgumentException("更新请求不能修改菜单编码");
         Long currentId = findId(menuCode);
         Long parentId = resolveParent(body.parentCode(), currentId);
         int changed = jdbc.update("""
