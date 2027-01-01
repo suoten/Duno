@@ -75,6 +75,7 @@ public class ModelCleanupTaskService {
 
     @Transactional
     public List<TaskSummary> list(long modelId) {
+        if (modelId < 1) throw new IllegalArgumentException("数据模型 ID 无效");
         ModelAccess model = readModel(modelId);
         UserDataScopeService.UserScope scope = currentScope(model.createdBy());
         authorization.requireDataModelPermission(model.modelCode(), PermissionCodes.DataModel.Action.DELETE);
