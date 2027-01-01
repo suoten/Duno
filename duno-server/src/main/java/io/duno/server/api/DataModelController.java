@@ -182,6 +182,12 @@ public class DataModelController {
         return ApiResponse.ok(recordQueries.createCleanupBatch(modelId), traceId(request));
     }
 
+    @GetMapping("/{modelId}/cleanup-execution-authorizations")
+    public ApiResponse<List<ModelRecordQueryService.CleanupExecutionAuthorizationSummary>> cleanupExecutionAuthorizations(
+            @PathVariable @Min(1) long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.cleanupExecutionAuthorizations(modelId), traceId(request));
+    }
+
     @PostMapping("/{modelId}/cleanup-batches/{cleanupBatchId}/execution-authorization")
     public ApiResponse<ModelRecordQueryService.CleanupExecutionAuthorization> authorizeCleanupExecution(
             @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long cleanupBatchId,
