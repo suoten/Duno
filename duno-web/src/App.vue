@@ -1528,6 +1528,7 @@ const runtimeRecordSaving = ref(false)
 const runtimeRecordDeleteBusy = ref<number | null>(null)
 const runtimeCanDelete = computed(() => Boolean(modelCrudContract.value && hasPermission('data.' + modelCrudContract.value.modelCode + '.delete')))
 const runtimeRecordPageNumber = ref(1)
+const runtimeRecordSearch = ref('')
 const runtimeRelationOptions = ref<Record<string, RuntimeRelationOptions>>({})
 const runtimeRelationOptionsLoading = ref(false)
 const runtimeRelationOptionsErrors = ref<Record<string, string>>({})
@@ -2838,7 +2839,8 @@ async function loadRuntimeRecordPage(page: number, modelId = modelDraftId.value,
   runtimeRecordPageLoading.value = true
   runtimeRecordError.value = ''
   try {
-    const response = await fetch('/api/v1/developer/models/' + modelId + '/records?page=' + page + '&pageSize=20', {
+    const params = new URLSearchParams({ page: String(page), pageSize: '20', q: runtimeRecordSearch.value.trim() })
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/records?' + params.toString(), {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
     const body = await response.json() as ApiEnvelope<RuntimeRecordPage>
@@ -5092,6 +5094,11 @@ watch(securityTab, (tab) => {
                 <div><strong>记录列表</strong><span>{{ runtimeRecordPageLoading ? '正在读取…' : '共 ' + (runtimeRecordPage?.total ?? 0) + ' 条' }}</span></div>
                 <button v-if="runtimeCan('CREATE')" class="primary-button" type="button" @click="startRuntimeRecordCreate">新增记录</button>
               </div>
+              <form class="model-editor-footer" @submit.prevent="loadRuntimeRecordPage(1)">
+                <input v-model="runtimeRecordSearch" type="search" maxlength="100" placeholder="搜索可读取的文本字段…" aria-label="搜索业务记录">
+                <button class="back-button" type="submit" :disabled="runtimeRecordPageLoading">搜索</button>
+                <button class="text-button" type="button" :disabled="runtimeRecordPageLoading || !runtimeRecordSearch" @click="runtimeRecordSearch = ''; loadRuntimeRecordPage(1)">清除</button>
+              </form>
               <div class="table-scroll"><table><thead><tr><th>ID / 版本</th><th v-for="field in runtimeVisibleFields" :key="field.fieldCode">{{ field.fieldName }}</th><th>操作</th></tr></thead>
                 <tbody>
                   <template v-for="record in runtimeRecordPage?.records ?? []" :key="String(record.id)">
