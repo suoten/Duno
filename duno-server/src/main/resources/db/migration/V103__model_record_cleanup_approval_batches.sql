@@ -12,6 +12,10 @@ CREATE TABLE duno_data_model_cleanup_batch (
     snapshot_sha256 CHAR(64) NOT NULL CHECK (snapshot_sha256 ~ '^[0-9a-f]{64}$'),
     candidate_count INTEGER NOT NULL CHECK (candidate_count BETWEEN 0 AND 5000),
     requested_by BIGINT NOT NULL REFERENCES duno_user(id) ON DELETE RESTRICT,
+    requester_department_id BIGINT REFERENCES duno_department(id) ON DELETE RESTRICT,
+    requester_scope_all BOOLEAN NOT NULL,
+    requester_scope_department BOOLEAN NOT NULL,
+    requester_scope_department_tree BOOLEAN NOT NULL,
     requested_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uq_duno_cleanup_batch_identity UNIQUE (id, model_id)
 );
