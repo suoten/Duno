@@ -117,6 +117,10 @@ jobs:
             echo "Applying $migration"
             psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 --file "$migration"
           done < <(find duno-server/src/main/resources/db/migration -maxdepth 1 -type f -name 'V*.sql' -print | sort -V)
+      - name: Verify model cleanup authorization binds latest preflight
+        env:
+          PGPASSWORD: duno_ci_only
+        run: bash scripts/ci/verify-model-cleanup-execution-authorization.sh
       - name: Verify model-scoped CRUD permission registration
         env:
           PGPASSWORD: duno_ci_only
