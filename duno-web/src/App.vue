@@ -1504,6 +1504,7 @@ const runtimeFieldCanRead = (field: ModelCrudContract['fields'][number]) =>
 const runtimeFieldCanWrite = (field: ModelCrudContract['fields'][number]) =>
   field.writePermission === null || hasPermission(field.writePermission)
 const runtimeVisibleFields = computed(() => modelCrudContract.value?.fields.filter(runtimeFieldCanRead) ?? [])
+const latestModelReleaseNumber = computed(() => modelReleases.value.reduce((latest, item) => Math.max(latest, item.releaseNumber), 0))
 
 const fieldTypeOptions = [
   { value: 'STRING', label: '短文本' }, { value: 'TEXT', label: '长文本' },
@@ -1523,6 +1524,11 @@ async function copyModelPreview() {
 }
 
 function resetModelDraft() {
+  runtimeRecordRelease.value = null
+  runtimeRecordPage.value = null
+  runtimeRecordEditorOpen.value = false
+  runtimeRecordEditing.value = null
+  runtimeRecordValues.value = {}
   modelMigrationPlan.value = null
   modelMigrationRecords.value = []
   modelMigrationApprovals.value = []
@@ -2091,6 +2097,10 @@ async function openRuntimeRecords(releaseNumber: number) {
   if (modelDraftId.value === null || runtimeRecordPageLoading.value) return
   const modelId = modelDraftId.value
   runtimeRecordError.value = ''
+  if (releaseNumber !== latestModelReleaseNumber.value) {
+    runtimeRecordError.value = '业务记录工作台只对当前最新发布版本开放，历史版本仅用于契约和源码审查。'
+    return
+  }
   runtimeRecordPageLoading.value = true
   runtimeRecordRelease.value = releaseNumber
   runtimeRecordPage.value = null
@@ -2141,7 +2151,7 @@ function startRuntimeRecordCreate() {
   runtimeRecordError.value = ''
 }
 async function startRuntimeRecordEdit(record: Record<string, unknown>) {
-  if (!runtimeCan('UPDATE') || modelDraftId.value === null) return
+  if (!runtimeCan('UPDATE') || !runtimeCan('READ') || modelDraftId.value === null) return
   const recordId = Number(record.id)
   if (!Number.isSafeInteger(recordId) || recordId < 1) {
     runtimeRecordError.value = '记录缺少有效 ID，无法编辑。'
@@ -2178,7 +2188,7 @@ async function saveRuntimeRecord() {
   if (modelDraftId.value === null || runtimeRecordSaving.value || !modelCrudContract.value) return
   const creating = runtimeRecordEditing.value === null
   const operation = creating ? 'CREATE' : 'UPDATE'
-  if (!runtimeCan(operation)) return
+  if (!runtimeCan(operation) || (!creating && !runtimeCan('READ'))) return
   const values: Record<string, unknown> = {}
   try {
     for (const field of runtimeVisibleFields.value.filter(runtimeFieldCanWrite)) {
@@ -4140,7 +4150,7 @@ watch(securityTab, (tab) => {
                     {{ modelCrudContractLoading === release.releaseNumber ? '生成中…' : 'CRUD API 契约' }}
                   </button>
                   <button class="text-button" type="button"
-                    :disabled="runtimeRecordPageLoading || !release.integrityVerified"
+                    :disabled="runtimeRecordPageLoading || !release.integrityVerified || release.releaseNumber !== latestModelReleaseNumber"
                     @click="openRuntimeRecords(release.releaseNumber)">
                     {{ runtimeRecordPageLoading && runtimeRecordRelease === release.releaseNumber ? '读取中…' : '业务数据' }}
                   </button>
@@ -4196,8 +4206,8 @@ watch(securityTab, (tab) => {
                   {{ field.fieldName }} <span v-if="field.required" class="muted">必填</span>
                   <input v-if="field.sourceType === 'STRING' || field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' || field.sourceType === 'DATE' || field.sourceType === 'DATETIME'"
                     v-model="runtimeRecordValues[field.fieldCode]" :type="field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' ? 'number' : field.sourceType === 'DATE' ? 'date' : field.sourceType === 'DATETIME' ? 'datetime-local' : 'text'"
-                    :maxlength="field.maxLength ?? undefined" :required="field.required">
-                  <textarea v-else-if="field.sourceType === 'TEXT'" v-model="runtimeRecordValues[field.fieldCode]" rows="3" :required="field.required"></textarea>
+                    :maxlength="field.maxLength ?? undefined" :required="!runtimeRecordEditing && field.requiredOnCreate">
+                  <textarea v-else-if="field.sourceType === 'TEXT'" v-model="runtimeRecordValues[field.fieldCode]" rows="3" :required="!runtimeRecordEditing && field.requiredOnCreate"></textarea>
                   <input v-else-if="field.sourceType === 'BOOLEAN'" v-model="runtimeRecordValues[field.fieldCode]" type="checkbox">
                 </label>
                 <div class="model-editor-footer"><span>敏感字段仅在具备相应字段权限时显示和提交。</span><div>
