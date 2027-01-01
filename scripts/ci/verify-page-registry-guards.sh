@@ -58,7 +58,7 @@ BEGIN
     END;
 
     BEGIN
-        EXECUTE 'TRUNCATE TABLE duno_page_registry';
+        EXECUTE 'TRUNCATE TABLE duno_page_registry CASCADE';
         RAISE EXCEPTION 'Expected page registry truncation to be rejected';
     EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
     END;
