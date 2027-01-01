@@ -131,6 +131,165 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
+    public RetentionPolicyVersion proposeRetentionPolicy(long modelId, int minimumAgeDays, String reason) {
+        if (minimumAgeDays < 30 || minimumAgeDays > 3650) {
+            throw new IllegalArgumentException("minimumAgeDays 必须在30到3650之间");
+        }
+        if (reason == null || reason.isBlank() || reason.length() > 1000) {
+            throw new IllegalArgumentException("策略变更原因不能为空且不能超过1000个字符");
+        }
+        ModelAdminContext context = lockModelAdminContext(modelId);
+        Long version = jdbc.queryForObject("""
+                SELECT COALESCE(MAX(version), 0) + 1
+                  FROM duno_data_model_retention_policy_version
+                 WHERE model_id = ?
+                """, Long.class, modelId);
+        RetentionPolicyVersion proposal = jdbc.queryForObject("""
+                INSERT INTO duno_data_model_retention_policy_version
+                    (model_id, version, minimum_age_days, proposed_by, reason)
+                VALUES (?, ?, ?, ?, ?)
+                RETURNING id, model_id, version, minimum_age_days, proposed_by, proposed_at, reason
+                """, RETENTION_POLICY_MAPPER, modelId, version, minimumAgeDays,
+                context.scope().actorId(), reason.trim());
+        auditRetentionPolicy(context, proposal, "DATA_MODEL_RETENTION_POLICY_PROPOSED");
+        return proposal;
+    }
+
+    @Transactional
+    public RetentionPolicyDecision decideRetentionPolicy(long policyVersionId, String decision, String note) {
+        if (policyVersionId < 1) throw new IllegalArgumentException("策略版本 ID 无效");
+        if (!"APPROVED".equals(decision) && !"REJECTED".equals(decision)) {
+            throw new IllegalArgumentException("审批决定无效");
+        }
+        if (note == null || note.length() > 1000) {
+            throw new IllegalArgumentException("审批说明不能超过1000个字符");
+        }
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        Map<String, Object> row;
+        try {
+            row = jdbc.queryForMap("""
+                    SELECT p.id, p.model_id, p.version, p.proposed_by, m.model_code, m.created_by
+                      FROM duno_data_model_retention_policy_version p
+                      JOIN duno_data_model m ON m.id = p.model_id
+                     WHERE p.id = ?
+                     FOR UPDATE OF p, m
+                    """, policyVersionId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("保留策略版本不存在");
+        }
+        long modelId = ((Number) row.get("model_id")).longValue();
+        long proposer = ((Number) row.get("proposed_by")).longValue();
+        long creator = ((Number) row.get("created_by")).longValue();
+        String modelCode = stringValue(row.get("model_code"));
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null) throw new IdentityAccessDeniedException("无法解析当前账户数据范围，已拒绝访问");
+        dataScopes.requireUserWithinCurrentScope(creator);
+        if (scope.actorId() == proposer) throw new IllegalStateException("策略提案人不能审批自己的策略");
+        Boolean decided = jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM duno_data_model_retention_policy_approval
+                                WHERE policy_version_id = ?)
+                """, Boolean.class, policyVersionId);
+        if (Boolean.TRUE.equals(decided)) throw new IllegalStateException("该策略版本已经完成审批");
+        RetentionPolicyDecision result = jdbc.queryForObject("""
+                INSERT INTO duno_data_model_retention_policy_approval
+                    (policy_version_id, decision, decided_by, decision_note)
+                VALUES (?, ?, ?, ?)
+                RETURNING id, policy_version_id, decision, decided_by, decided_at, decision_note
+                """, RETENTION_POLICY_DECISION_MAPPER, policyVersionId, decision,
+                scope.actorId(), note.trim());
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES (?, ?, ?, jsonb_build_object('modelId', ?, 'modelCode', ?,
+                    'policyVersionId', ?, 'policyVersion', ?, 'decision', ?))
+                """, "DATA_MODEL_RETENTION_POLICY_" + decision, scope.actorId(), scope.actorId(),
+                modelId, modelCode, policyVersionId, ((Number) row.get("version")).longValue(), decision);
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public RetentionPolicyOverview retentionPolicy(long modelId) {
+        ModelAdminContext context = readModelAdminContext(modelId);
+        List<RetentionPolicyHistoryItem> history = jdbc.query("""
+                SELECT p.id, p.model_id, p.version, p.minimum_age_days, p.proposed_by, p.proposed_at,
+                       p.reason, a.id AS approval_id, a.decision, a.decided_by, a.decided_at, a.decision_note
+                  FROM duno_data_model_retention_policy_version p
+                  LEFT JOIN duno_data_model_retention_policy_approval a ON a.policy_version_id = p.id
+                 WHERE p.model_id = ?
+                 ORDER BY p.version DESC LIMIT 50
+                """, (rs, rowNum) -> new RetentionPolicyHistoryItem(
+                rs.getLong("id"), rs.getLong("model_id"), rs.getLong("version"),
+                rs.getInt("minimum_age_days"), rs.getLong("proposed_by"),
+                rs.getObject("proposed_at", OffsetDateTime.class), rs.getString("reason"),
+                rs.getObject("approval_id", Long.class), rs.getString("decision"),
+                rs.getObject("decided_by", Long.class), rs.getObject("decided_at", OffsetDateTime.class),
+                rs.getString("decision_note")), modelId);
+        RetentionPolicyHistoryItem effective = history.stream()
+                .filter(item -> "APPROVED".equals(item.decision())).findFirst().orElse(null);
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('DATA_MODEL_RETENTION_POLICY_HISTORY_LISTED', ?, ?, jsonb_build_object(
+                    'modelId', ?, 'modelCode', ?, 'resultCount', ?))
+                """, context.scope().actorId(), context.scope().actorId(),
+                modelId, context.modelCode(), history.size());
+        return new RetentionPolicyOverview(modelId, effective, history);
+    }
+
+    @Transactional(readOnly = true)
+    public int effectiveRetentionAgeDays(long modelId) {
+        ModelAdminContext context = readModelAdminContext(modelId);
+        Integer days = jdbc.query("""
+                SELECT p.minimum_age_days
+                  FROM duno_data_model_retention_policy_version p
+                  JOIN duno_data_model_retention_policy_approval a
+                    ON a.policy_version_id = p.id AND a.decision = 'APPROVED'
+                 WHERE p.model_id = ?
+                 ORDER BY p.version DESC LIMIT 1
+                """, rs -> rs.next() ? rs.getInt(1) : null, modelId);
+        if (days == null) throw new IllegalStateException("该模型尚无已批准的保留期限策略");
+        return days;
+    }
+
+    private ModelAdminContext lockModelAdminContext(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        return loadModelAdminContext(modelId, true);
+    }
+
+    private ModelAdminContext readModelAdminContext(long modelId) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+        return loadModelAdminContext(modelId, false);
+    }
+
+    private ModelAdminContext loadModelAdminContext(long modelId, boolean lock) {
+        if (modelId < 1) throw new IllegalArgumentException("数据模型 ID 无效");
+        Map<String, Object> row;
+        try {
+            row = jdbc.queryForMap("SELECT model_code, created_by FROM duno_data_model WHERE id = ?"
+                    + (lock ? " FOR UPDATE" : ""), modelId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("数据模型不存在");
+        }
+        long creator = ((Number) row.get("created_by")).longValue();
+        String modelCode = stringValue(row.get("model_code"));
+        if (modelCode == null || !modelCode.matches("[a-z][a-z0-9_]{1,62}")) {
+            throw new IllegalStateException("模型编码无效");
+        }
+        dataScopes.requireUserWithinCurrentScope(creator);
+        UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
+        if (scope == null) throw new IdentityAccessDeniedException("无法解析当前账户数据范围，已拒绝访问");
+        return new ModelAdminContext(modelCode, scope);
+    }
+
+    private void auditRetentionPolicy(ModelAdminContext context, RetentionPolicyVersion proposal, String event) {
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES (?, ?, ?, jsonb_build_object('modelId', ?, 'modelCode', ?,
+                    'policyVersionId', ?, 'policyVersion', ?, 'minimumAgeDays', ?))
+                """, event, context.scope().actorId(), context.scope().actorId(),
+                proposal.modelId(), context.modelCode(), proposal.id(), proposal.version(),
+                proposal.minimumAgeDays());
+    }
+
+    @Transactional
     public DeletedRetentionPreview previewDeletedRetention(long modelId, int minimumAgeDays, int page, int pageSize) {
         validatePage(modelId, page, pageSize);
         if (minimumAgeDays < 30 || minimumAgeDays > 3650) {
@@ -1004,6 +1163,15 @@ public class ModelRecordQueryService {
         return value == null ? null : value.toString();
     }
 
+    private static final org.springframework.jdbc.core.RowMapper<RetentionPolicyVersion> RETENTION_POLICY_MAPPER =
+            (rs, row) -> new RetentionPolicyVersion(rs.getLong("id"), rs.getLong("model_id"),
+                    rs.getLong("version"), rs.getInt("minimum_age_days"), rs.getLong("proposed_by"),
+                    rs.getObject("proposed_at", OffsetDateTime.class), rs.getString("reason"));
+    private static final org.springframework.jdbc.core.RowMapper<RetentionPolicyDecision> RETENTION_POLICY_DECISION_MAPPER =
+            (rs, row) -> new RetentionPolicyDecision(rs.getLong("id"), rs.getLong("policy_version_id"),
+                    rs.getString("decision"), rs.getLong("decided_by"),
+                    rs.getObject("decided_at", OffsetDateTime.class), rs.getString("decision_note"));
+    private record ModelAdminContext(String modelCode, UserDataScopeService.UserScope scope) { }
     record FieldReadSelection(List<DataModelDraftService.FieldDefinition> fields, List<String> redactedFields) { }
     private record ModelContext(long modelId, ReleaseContract contract, UserDataScopeService.UserScope scope) { }
     private record ReleaseContract(String modelCode, int releaseNumber, String tableName,
@@ -1032,6 +1200,18 @@ public class ModelRecordQueryService {
                                 long deletedBy, long stateVersion) { }
     public record DeletedRecordPage(long modelId, String modelCode, int releaseNumber,
                                     int page, int pageSize, long total, List<DeletedRecord> records) { }
+    public record RetentionPolicyVersion(long id, long modelId, long version, int minimumAgeDays,
+                                         long proposedBy, OffsetDateTime proposedAt, String reason) { }
+    public record RetentionPolicyDecision(long id, long policyVersionId, String decision, long decidedBy,
+                                          OffsetDateTime decidedAt, String decisionNote) { }
+    public record RetentionPolicyHistoryItem(long id, long modelId, long version, int minimumAgeDays,
+                                             long proposedBy, OffsetDateTime proposedAt, String reason,
+                                             Long approvalId, String decision, Long decidedBy,
+                                             OffsetDateTime decidedAt, String decisionNote) { }
+    public record RetentionPolicyOverview(long modelId, RetentionPolicyHistoryItem effectivePolicy,
+                                          List<RetentionPolicyHistoryItem> history) {
+        public RetentionPolicyOverview { history = List.copyOf(history); }
+    }
     public record DeletedRetentionCandidate(long recordId, long recordVersion, OffsetDateTime deletedAt,
                                              long deletedBy, long stateVersion, long auditEventId,
                                              String auditEventHash) { }
