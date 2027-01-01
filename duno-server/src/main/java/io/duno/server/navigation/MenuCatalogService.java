@@ -11,7 +11,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -46,21 +48,34 @@ public class MenuCatalogService {
         List<String> candidates = active.stream().map(MenuRecord::requiredPermissionCode)
                 .filter(code -> code != null && !code.isBlank()).distinct().toList();
         Set<String> granted = candidates.isEmpty() ? Set.of() : authorization.currentUserPermissions(candidates);
-        Set<String> visibleCodes = new HashSet<>();
+        Map<Long, MenuRecord> byId = new HashMap<>();
+        active.forEach(item -> byId.put(item.id(), item));
+        Set<Long> visibleIds = new HashSet<>();
+        Set<Long> visiting = new HashSet<>();
         List<NavigationService.NavigationItem> items = new ArrayList<>();
         for (MenuRecord item : active) {
-            boolean permissionVisible = item.requiredPermissionCode() == null
-                    || granted.contains(item.requiredPermissionCode());
-            boolean parentVisible = item.parentId() == null || active.stream()
-                    .filter(parent -> parent.id() == item.parentId())
-                    .anyMatch(parent -> visibleCodes.contains(parent.menuCode()));
-            if (permissionVisible && parentVisible) {
-                visibleCodes.add(item.menuCode());
-                items.add(new NavigationService.NavigationItem(item.menuCode(), item.label(), item.icon(),
+            if (isVisible(item, byId, granted, visibleIds, visiting)) {
+                items.add(new NavigationService.NavigationItem(item.code(), item.label(), item.icon(),
                         item.pageKey(), item.parentId(), item.sortOrder()));
             }
         }
         return new MenuCatalog(List.copyOf(items), granted);
+    }
+
+    private boolean isVisible(MenuRecord item, Map<Long, MenuRecord> byId, Set<String> granted,
+                               Set<Long> visible, Set<Long> visiting) {
+        if (visible.contains(item.id())) return true;
+        if (!visiting.add(item.id())) return false;
+        boolean permitted = item.requiredPermissionCode() == null
+                || granted.contains(item.requiredPermissionCode());
+        boolean parentVisible = item.parentId() == null;
+        if (item.parentId() != null) {
+            MenuRecord parent = byId.get(item.parentId());
+            parentVisible = parent != null && isVisible(parent, byId, granted, visible, visiting);
+        }
+        visiting.remove(item.id());
+        if (permitted && parentVisible) visible.add(item.id());
+        return visible.contains(item.id());
     }
 
     @Transactional(readOnly = true)
