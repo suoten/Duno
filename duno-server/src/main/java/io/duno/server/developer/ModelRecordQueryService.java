@@ -165,22 +165,32 @@ public class ModelRecordQueryService {
             throw new IllegalArgumentException("审批说明不能超过1000个字符");
         }
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        Map<String, Object> model;
+        try {
+            model = jdbc.queryForMap("""
+                    SELECT model_code, created_by
+                      FROM duno_data_model
+                     WHERE id = (SELECT model_id FROM duno_data_model_retention_policy_version WHERE id = ?)
+                     FOR UPDATE
+                    """, policyVersionId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("保留策略版本不存在");
+        }
         Map<String, Object> row;
         try {
             row = jdbc.queryForMap("""
-                    SELECT p.id, p.model_id, p.version, p.proposed_by, m.model_code, m.created_by
-                      FROM duno_data_model_retention_policy_version p
-                      JOIN duno_data_model m ON m.id = p.model_id
-                     WHERE p.id = ?
-                     FOR UPDATE OF p, m
+                    SELECT id, model_id, version, proposed_by
+                      FROM duno_data_model_retention_policy_version
+                     WHERE id = ?
+                     FOR UPDATE
                     """, policyVersionId);
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("保留策略版本不存在");
         }
         long modelId = ((Number) row.get("model_id")).longValue();
         long proposer = ((Number) row.get("proposed_by")).longValue();
-        long creator = ((Number) row.get("created_by")).longValue();
-        String modelCode = stringValue(row.get("model_code"));
+        long creator = ((Number) model.get("created_by")).longValue();
+        String modelCode = stringValue(model.get("model_code"));
         UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         if (scope == null) throw new IdentityAccessDeniedException("无法解析当前账户数据范围，已拒绝访问");
         dataScopes.requireUserWithinCurrentScope(creator);
@@ -206,7 +216,7 @@ public class ModelRecordQueryService {
         return result;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public RetentionPolicyOverview retentionPolicy(long modelId) {
         ModelAdminContext context = readModelAdminContext(modelId);
         List<RetentionPolicyHistoryItem> history = jdbc.query("""
