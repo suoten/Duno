@@ -220,6 +220,19 @@ async function editMenuItem(item: MenuRecord) {
     requiredPermissionCodes, permissionMatchMode, sortOrder,
   })
 }
+function canMoveMenuItem(item: MenuRecord, direction: 'UP' | 'DOWN') {
+  const siblings = menuRecords.value
+    .filter((candidate) => candidate.parentId === item.parentId)
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+  const index = siblings.findIndex((candidate) => candidate.id === item.id)
+  return direction === 'UP' ? index > 0 : index >= 0 && index < siblings.length - 1
+}
+async function moveMenuItem(item: MenuRecord, direction: 'UP' | 'DOWN') {
+  if (!canManageMenus.value || !canMoveMenuItem(item, direction)) return
+  await saveMenuItem(`/api/v1/system/menus/${encodeURIComponent(item.code)}/order`, 'PATCH', {
+    expectedVersion: item.version, direction,
+  })
+}
 async function toggleMenuItem(item: MenuRecord) {
   if (!canManageMenus.value) return
   const status = item.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'
@@ -3312,7 +3325,7 @@ watch(securityTab, (tab) => {
                 <td><div :style="{ paddingLeft: (item.depth * 22) + 'px' }"><strong>{{ item.depth ? '↳ ' : '◆ ' }}{{ item.label }}</strong><div class="muted">{{ item.code }} · #{{ item.id }}<span v-if="item.parentLabel"> · 父级：{{ item.parentLabel }}</span></div></div></td>
                 <td>{{ item.pageKey }}</td><td>{{ item.requiredPermissionCodes.length ? item.requiredPermissionCodes.join(item.permissionMatchMode === 'ALL' ? ' + ' : ' / ') : '登录可见' }}<div v-if="item.requiredPermissionCodes.length" class="muted">{{ item.permissionMatchMode === 'ALL' ? '必须全部满足' : '满足任意一项' }}</div></td><td>{{ item.sortOrder }}</td>
                 <td><span class="user-status" :class="item.status.toLowerCase()">{{ item.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td>
-                <td><button v-if="canManageMenus" class="text-button" type="button" @click="editMenuItem(item)">编辑 / 调整父级</button><button v-if="canManageMenus" class="text-button" type="button" @click="toggleMenuItem(item)">{{ item.status === 'ACTIVE' ? '停用' : '启用' }}</button></td>
+                <td><button v-if="canManageMenus" class="text-button" type="button" @click="editMenuItem(item)">编辑 / 调整父级</button><button v-if="canManageMenus && canMoveMenuItem(item, 'UP')" class="text-button" type="button" @click="moveMenuItem(item, 'UP')">上移</button><button v-if="canManageMenus && canMoveMenuItem(item, 'DOWN')" class="text-button" type="button" @click="moveMenuItem(item, 'DOWN')">下移</button><button v-if="canManageMenus" class="text-button" type="button" @click="toggleMenuItem(item)">{{ item.status === 'ACTIVE' ? '停用' : '启用' }}</button></td>
               </tr>
               <tr v-if="!menuRecords.length"><td colspan="6" class="empty-state">暂无菜单配置。</td></tr>
             </tbody></table></div>
