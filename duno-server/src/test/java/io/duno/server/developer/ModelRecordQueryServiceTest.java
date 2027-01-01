@@ -177,6 +177,51 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void softDeleteRequiresDeleteGrantAndWritesOverlayAndAuditAtomically() throws Exception {
+        stubPublishedModelContext();
+        doReturn(List.of(2L)).when(jdbc).query(startsWith("UPDATE \"duno_biz_"),
+                any(RowMapper.class), any(Object[].class));
+
+        var result = service.softDelete(9L, 42L, 1L);
+
+        assertEquals(new ModelRecordQueryService.RecordLifecycleResult(42L, 2L, "DELETED"), result);
+        verify(authorization).requireDataModelPermission(
+                "customer_profile", PermissionCodes.DataModel.Action.DELETE);
+        verify(jdbc).query(argThat(sql -> sql.contains("record_row.\"version\" = ?")
+                        && sql.contains("record_row.created_by = ?")
+                        && sql.contains("state_row.state = 'DELETED'")),
+                any(RowMapper.class), any(Object[].class));
+        verify(jdbc).update(contains("INSERT INTO duno_data_model_record_state"),
+                eq(9L), eq(42L), eq(7L));
+        verify(jdbc).update(contains("INSERT INTO duno_security_event"),
+                eq("DATA_MODEL_RECORD_SOFT_DELETED"), eq(7L), eq(7L), eq(9L), eq(42L), eq(2L));
+    }
+
+    @Test
+    void restoreRequiresDeletedStateAndUsesRecordBeforeStateMutation() throws Exception {
+        stubPublishedModelContext();
+        when(jdbc.queryForMap(contains("SELECT state_version"), eq(9L), eq(42L)))
+                .thenReturn(Map.of("state_version", 1L));
+        doReturn(List.of(3L)).when(jdbc).query(startsWith("UPDATE \"duno_biz_"),
+                any(RowMapper.class), any(Object[].class));
+        when(jdbc.update(contains("UPDATE duno_data_model_record_state"),
+                eq(7L), eq(9L), eq(42L))).thenReturn(1);
+
+        var result = service.restore(9L, 42L, 2L);
+
+        assertEquals(new ModelRecordQueryService.RecordLifecycleResult(42L, 3L, "RESTORED"), result);
+        verify(authorization).requireDataModelPermission(
+                "customer_profile", PermissionCodes.DataModel.Action.DELETE);
+        verify(jdbc).query(argThat(sql -> sql.contains("EXISTS (SELECT 1 FROM duno_data_model_record_state")
+                        && sql.contains("state_row.state = 'DELETED'")),
+                any(RowMapper.class), any(Object[].class));
+        verify(jdbc).update(contains("UPDATE duno_data_model_record_state"),
+                eq(7L), eq(9L), eq(42L));
+        verify(jdbc).update(contains("INSERT INTO duno_security_event"),
+                eq("DATA_MODEL_RECORD_RESTORED"), eq(7L), eq(7L), eq(9L), eq(42L), eq(3L));
+    }
+
+    @Test
     void deniedModelPermissionStopsBeforePhysicalTableInspection() {
         when(jdbc.queryForMap(contains("SELECT model_code"), eq(9L))).thenReturn(Map.of(
                 "model_code", "customer_profile", "status", "DRAFT",
@@ -382,6 +427,40 @@ class ModelRecordQueryServiceTest {
         assertTrue(updateSql.contains("record_row.created_by = ?"));
         assertTrue(updateSql.indexOf("record_row.\"id\" = ?")
                 < updateSql.indexOf("record_row.created_by = ?"));
+    }
+
+    private void stubPublishedModelContext() throws Exception {
+        String modelCode = "customer_profile";
+        String table = DataModelDraftService.physicalTableName(modelCode);
+        String ddl = "CREATE TABLE \"" + table + "\" (id BIGINT)";
+        String digest = sha256(ddl);
+        String snapshot = new ObjectMapper().writeValueAsString(Map.of(
+                "modelCode", modelCode, "tableName", table, "sql", ddl,
+                "fields", List.of(Map.of(
+                        "fieldCode", "display_name", "fieldName", "Display name",
+                        "fieldType", "STRING", "required", false, "uniqueValue", false,
+                        "lengthLimit", 120, "sortOrder", 0))));
+        when(jdbc.queryForMap(contains("SELECT model_code"), eq(9L))).thenReturn(Map.of(
+                "model_code", modelCode, "status", "DRAFT", "published_version", 1, "created_by", 2L));
+        when(jdbc.queryForMap(contains("SELECT table_name"), eq(9L), eq(1))).thenReturn(Map.of(
+                "table_name", table, "sql_sha256", digest, "snapshot", snapshot));
+        when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM information_schema.tables"),
+                eq(Integer.class), eq(table))).thenReturn(1);
+        doReturn(List.of()).when(jdbc).query(contains("constraint_type = 'UNIQUE'"),
+                any(RowMapper.class), eq(table));
+        doReturn(List.of("id")).when(jdbc).query(contains("constraint_type = 'PRIMARY KEY'"),
+                any(RowMapper.class), eq(table));
+        doReturn(List.of(
+                new DataModelDraftService.ActualColumn("id", "bigint", "int8", false, null, 64, 0, false, true),
+                new DataModelDraftService.ActualColumn("created_by", "bigint", "int8", false, null, 64, 0, false, false),
+                new DataModelDraftService.ActualColumn("updated_by", "bigint", "int8", false, null, 64, 0, false, false),
+                new DataModelDraftService.ActualColumn("version", "bigint", "int8", false, null, 64, 0, false, false),
+                new DataModelDraftService.ActualColumn("created_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("updated_at", "timestamp with time zone", "timestamptz", false, null, null, null, false, false),
+                new DataModelDraftService.ActualColumn("display_name", "character varying", "varchar", true, 120, null, null, false, false)))
+                .when(jdbc).query(contains("SELECT column_name, data_type"), any(RowMapper.class), eq(table));
+        when(dataScopes.currentUserScope()).thenReturn(
+                new UserDataScopeService.UserScope(7L, 20L, false, false, false));
     }
 
     private static String sha256(String value) throws Exception {
