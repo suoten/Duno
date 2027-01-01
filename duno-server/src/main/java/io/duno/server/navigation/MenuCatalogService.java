@@ -133,7 +133,8 @@ public class MenuCatalogService {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
         lockMenuCatalog();
         validate(body);
-        validatePermissionReference(body.requiredPermissionCode());
+        List<String> requirements = permissionCodes(body);
+        validatePermissionReferences(requirements, body.permissionMatchMode());
         if (menuCode == null || !CODE.matcher(menuCode).matches()) throw new IllegalArgumentException("菜单编码无效");
         if (!menuCode.equals(body.code())) throw new IllegalArgumentException("更新请求不能修改菜单编码");
         Long currentId = findId(menuCode);
@@ -184,12 +185,13 @@ public class MenuCatalogService {
     }
 
     private void validatePermissionReferences(List<String> codes, String matchMode) {
-        if (!Set.of("ANY", "ALL").contains(matchMode)) throw new IllegalArgumentException("权限匹配模式无效");
+        if (matchMode == null || !Set.of("ANY", "ALL").contains(matchMode)) throw new IllegalArgumentException("权限匹配模式无效");
         if (codes.size() > 20) throw new IllegalArgumentException("单个菜单最多配置20项权限");
         if (!codes.isEmpty()) {
+            String placeholders = String.join(",", java.util.Collections.nCopies(codes.size(), "?"));
             Integer found = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM duno_permission WHERE permission_code = ANY (?)",
-                    Integer.class, jdbc.getDataSource().getConnection().createArrayOf("varchar", codes.toArray()));
+                    "SELECT COUNT(*) FROM duno_permission WHERE permission_code IN (" + placeholders + ")",
+                    Integer.class, codes.toArray());
             if (found == null || found != codes.size()) throw new IllegalArgumentException("菜单所需权限编码包含不存在的项目");
         }
     }
@@ -255,10 +257,7 @@ public class MenuCatalogService {
                        COALESCE((SELECT string_agg(r.permission_code, ',' ORDER BY r.permission_code)
                                    FROM duno_menu_permission_requirement r WHERE r.menu_id = m.id), '') AS required_permission_codes
                   FROM duno_menu_item m WHERE m.id = ?
-                """, (rs, n) -> new MenuRecord(rs.getLong("id"), rs.getString("menu_code"),
-                (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
-                rs.getString("page_key"), rs.getString("required_permission_code"),
-                rs.getInt("sort_order"), rs.getString("status"), rs.getLong("row_version")), id);
+                """, (rs, n) -> mapMenuRecord(rs), id);
     }
 
     private void audit(String actorName, String event, String menuCode) {
