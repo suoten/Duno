@@ -167,6 +167,8 @@ public class ModelCleanupTaskService {
             row = jdbc.queryForMap("""
                     SELECT t.id, t.cleanup_batch_id, t.execution_authorization_id, t.created_by,
                            t.created_at, t.task_note, a.authorized_by,
+                           b.requester_department_id, b.requester_scope_all,
+                           b.requester_scope_department, b.requester_scope_department_tree,
                            (SELECT e.to_status FROM duno_data_model_cleanup_task_event e
                              WHERE e.cleanup_task_id = t.id
                              ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1) AS current_status
