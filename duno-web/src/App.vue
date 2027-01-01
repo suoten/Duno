@@ -164,11 +164,14 @@ async function createMenuItem() {
   const pageKey = window.prompt(`选择未占用页面标识：${availableMenuPageKeys.value.join(' / ')}`)?.trim()
   if (!pageKey) return
   const parentCode = window.prompt('父级菜单编码（留空表示顶级菜单）')?.trim() || null
-  const requiredPermissionCodes = (window.prompt('所需权限编码，多个用逗号分隔；留空表示所有已登录用户可见') ?? '')
-    .split(',').map((code) => code.trim()).filter(Boolean)
-  const permissionMatchMode = requiredPermissionCodes.length
-    ? window.prompt('权限匹配模式：ANY=满足任意一项，ALL=必须全部满足', 'ANY')?.trim().toUpperCase() || 'ANY'
+  const requirementsInput = window.prompt('所需权限编码，多个用逗号分隔；留空表示所有已登录用户可见')
+  if (requirementsInput === null) return
+  const requiredPermissionCodes = requirementsInput.split(',').map((code) => code.trim()).filter(Boolean)
+  const matchModeInput = requiredPermissionCodes.length
+    ? window.prompt('权限匹配模式：ANY=满足任意一项，ALL=必须全部满足', 'ANY')
     : 'ANY'
+  if (matchModeInput === null) return
+  const permissionMatchMode = matchModeInput.trim().toUpperCase() || 'ANY'
   if (!['ANY', 'ALL'].includes(permissionMatchMode) || requiredPermissionCodes.length > 20) {
     menuError.value = '权限匹配模式无效，或权限数量超过20项。'
     return
@@ -190,11 +193,14 @@ async function editMenuItem(item: MenuRecord) {
   if (!label) return
   const currentParent = item.parentId ? menuRecords.value.find((candidate) => candidate.id === item.parentId)?.code ?? '' : ''
   const parentCode = window.prompt('父级菜单编码（留空表示顶级菜单）', currentParent)?.trim() || null
-  const requiredPermissionCodes = (window.prompt('所需权限编码，多个用逗号分隔；留空表示所有已登录用户可见', item.requiredPermissionCodes.join(', ')) ?? '')
-    .split(',').map((code) => code.trim()).filter(Boolean)
-  const permissionMatchMode = requiredPermissionCodes.length
-    ? window.prompt('权限匹配模式：ANY=满足任意一项，ALL=必须全部满足', item.permissionMatchMode)?.trim().toUpperCase() || item.permissionMatchMode
+  const requirementsInput = window.prompt('所需权限编码，多个用逗号分隔；留空表示所有已登录用户可见', item.requiredPermissionCodes.join(', '))
+  if (requirementsInput === null) return
+  const requiredPermissionCodes = requirementsInput.split(',').map((code) => code.trim()).filter(Boolean)
+  const matchModeInput = requiredPermissionCodes.length
+    ? window.prompt('权限匹配模式：ANY=满足任意一项，ALL=必须全部满足', item.permissionMatchMode)
     : 'ANY'
+  if (matchModeInput === null) return
+  const permissionMatchMode = matchModeInput.trim().toUpperCase() || item.permissionMatchMode
   if (!['ANY', 'ALL'].includes(permissionMatchMode) || requiredPermissionCodes.length > 20) {
     menuError.value = '权限匹配模式无效，或权限数量超过20项。'
     return
