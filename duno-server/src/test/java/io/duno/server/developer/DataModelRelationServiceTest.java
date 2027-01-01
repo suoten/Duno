@@ -50,6 +50,15 @@ class DataModelRelationServiceTest {
     }
 
     @Test
+    void relationPreviewExplainsPhysicalActionsDoNotApplyToLogicalSoftDelete() {
+        var notes = DataModelRelationService.relationPreviewNotes();
+
+        assertTrue(notes.stream().anyMatch(note -> note.contains("不执行任何 DDL")));
+        assertTrue(notes.stream().anyMatch(note -> note.contains("不代表平台记录软删除或恢复")));
+        assertTrue(notes.stream().anyMatch(note -> note.contains("独立审批和数据校验")));
+    }
+
+    @Test
     void comparesPublishedForeignKeysAndDetectsMissingMismatchAndUnexpectedConstraints() {
         var expected = List.of(
                 new DataModelRelationService.ExpectedForeignKey("duno_fk_customer_account",
