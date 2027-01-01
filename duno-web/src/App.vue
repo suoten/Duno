@@ -3478,7 +3478,7 @@ watch(securityTab, (tab) => {
                     <p v-else class="role-detail-empty">尚无清理前复核记录。</p>
                     <div v-if="selectedCleanupBatch.decision === 'APPROVED'
                       && cleanupPreflights[0]?.status === 'READY_FOR_REVIEW'
-                      && !cleanupAuthorizations.some(item => item.cleanupBatchId === selectedCleanupBatch.id)"
+                      && !cleanupAuthorizations.some(item => item.cleanupBatchId === selectedCleanupBatch?.id)"
                       class="model-editor-actions">
                       <button class="secondary-button" type="button"
                         :disabled="cleanupAuthorizationBusy !== null"
