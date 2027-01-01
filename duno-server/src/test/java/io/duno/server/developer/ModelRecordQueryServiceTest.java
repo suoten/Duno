@@ -251,12 +251,12 @@ class ModelRecordQueryServiceTest {
     @Test
     void deletedRetentionPreviewIsReadOnlyAndRequiresScopedAuditEvidence() throws Exception {
         stubPublishedModelContext();
-        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM \\"duno_biz_"),
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM \"duno_biz_"),
                 eq(Long.class), any(Object[].class))).thenReturn(1L);
         doReturn(List.of(new ModelRecordQueryService.DeletedRetentionCandidate(
                 42L, 3L, java.time.OffsetDateTime.parse("2026-10-01T00:00:00Z"),
                 7L, 2L, 501L, "a".repeat(64))))
-                .when(jdbc).query(startsWith("SELECT record_row.\\"id\\" AS record_id"),
+                .when(jdbc).query(startsWith("SELECT record_row.\"id\" AS record_id"),
                         any(RowMapper.class), any(Object[].class));
 
         var result = service.previewDeletedRetention(9L, 90, 1, 20);
