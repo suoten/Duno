@@ -197,6 +197,40 @@ public class MenuCatalogService {
         return findById(id);
     }
 
+    @Transactional
+    public MenuRecord moveSibling(String menuCode, long expectedVersion, String direction) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
+        lockMenuCatalog();
+        if (!Set.of("UP", "DOWN").contains(direction)) throw new IllegalArgumentException("排序方向无效");
+        List<MenuRecord> all = listAll();
+        MenuRecord current = all.stream().filter(item -> item.code().equals(menuCode)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("菜单不存在"));
+        if (current.version() != expectedVersion) throw new IllegalStateException("菜单已被其他管理员修改，请刷新后重试");
+        List<MenuRecord> siblings = all.stream()
+                .filter(item -> java.util.Objects.equals(item.parentId(), current.parentId()))
+                .sorted(java.util.Comparator.comparingInt(MenuRecord::sortOrder).thenComparingLong(MenuRecord::id))
+                .toList();
+        int index = siblings.indexOf(current);
+        int targetIndex = direction.equals("UP") ? index - 1 : index + 1;
+        if (targetIndex < 0 || targetIndex >= siblings.size()) return current;
+        MenuRecord target = siblings.get(targetIndex);
+        int currentChanged = jdbc.update("""
+                UPDATE duno_menu_item SET sort_order = ?, row_version = row_version + 1,
+                       updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND row_version = ?
+                """, target.sortOrder(), current.id(), current.version());
+        int targetChanged = jdbc.update("""
+                UPDATE duno_menu_item SET sort_order = ?, row_version = row_version + 1,
+                       updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND row_version = ?
+                """, current.sortOrder(), target.id(), target.version());
+        if (currentChanged != 1 || targetChanged != 1) {
+            throw new IllegalStateException("同级菜单已被其他管理员修改，请刷新后重试");
+        }
+        audit(actorName(), "MENU_ITEM_REORDERED", menuCode);
+        return findById(current.id());
+    }
+
     private void lockMenuCatalog() {
         // Serialize hierarchy mutations so concurrent parent changes cannot create cycles.
         jdbc.execute("SELECT pg_advisory_xact_lock(108, 1)");
