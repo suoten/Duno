@@ -40,6 +40,51 @@ class BackupQuarantineDeletionExecutionServiceTest {
     }
 
     @Test
+    void rejectsMissingOrOutOfRangeIntegrityEvidenceAgeBeforeDatabaseAccess() {
+        var missing = new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "/tmp/duno",
+                null, Duration.ofHours(2), transactions);
+        var zero = new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "/tmp/duno",
+                Duration.ZERO, Duration.ofHours(2), transactions);
+        var negative = new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "/tmp/duno",
+                Duration.ofSeconds(-1), Duration.ofHours(2), transactions);
+        var tooLong = new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "/tmp/duno",
+                Duration.ofDays(1).plusNanos(1), Duration.ofHours(2), transactions);
+
+        assertThrows(IllegalStateException.class, () -> missing.execute(1));
+        assertThrows(IllegalStateException.class, () -> zero.execute(1));
+        assertThrows(IllegalStateException.class, () -> negative.execute(1));
+        assertThrows(IllegalStateException.class, () -> tooLong.execute(1));
+        verifyNoInteractions(jdbc, transactions);
+    }
+
+    @Test
+    void rejectsMissingOrOutOfRangeDeletionTimeoutBeforeDatabaseAccess() {
+        var missing = new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "/tmp/duno",
+                Duration.ofHours(24), null, transactions);
+        var zero = new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "/tmp/duno",
+                Duration.ofHours(24), Duration.ZERO, transactions);
+        var negative = new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "/tmp/duno",
+                Duration.ofHours(24), Duration.ofSeconds(-1), transactions);
+        var tooLong = new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, "/tmp/duno",
+                Duration.ofHours(24), Duration.ofDays(7).plusNanos(1), transactions);
+
+        assertThrows(IllegalStateException.class, () -> missing.execute(1));
+        assertThrows(IllegalStateException.class, () -> zero.execute(1));
+        assertThrows(IllegalStateException.class, () -> negative.execute(1));
+        assertThrows(IllegalStateException.class, () -> tooLong.execute(1));
+        verifyNoInteractions(jdbc, transactions);
+    }
+
+    @Test
+    void refusesPhysicalDeletionWhenLocalStorageRootIsNotConfigured() {
+        var unconfigured = new BackupQuarantineDeletionExecutionService(jdbc, authorization, dataScopes, " ",
+                Duration.ofHours(24), Duration.ofHours(2), transactions);
+
+        assertThrows(IllegalStateException.class, () -> unconfigured.execute(1));
+        verifyNoInteractions(jdbc, transactions);
+    }
+
+    @Test
     void listingRequiresReadPermissionBeforeDatabaseAccess() {
         doThrow(new IdentityAccessDeniedException("denied")).when(authorization)
                 .requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
