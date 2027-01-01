@@ -76,7 +76,9 @@ public class ModelRecordQueryService {
         queryParameters.add(pageSize);
         queryParameters.add(offset);
         List<Map<String, Object>> rows = immutableRows(jdbc.queryForList(select, queryParameters.toArray()));
-        auditSensitiveFieldRead(context, null, "LIST", sensitiveFieldCodes(fieldSelection.fields()), rows.size());
+        if (!rows.isEmpty()) {
+            auditSensitiveFieldRead(context, null, "LIST", sensitiveFieldCodes(fieldSelection.fields()), rows.size());
+        }
         return new RecordPage(modelId, context.contract().modelCode(), context.contract().releaseNumber(),
                 context.contract().releaseSha256(), page, pageSize, total, rows,
                 fieldSelection.redactedFields());
