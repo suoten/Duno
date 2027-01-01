@@ -363,36 +363,36 @@ public class ModelRecordQueryService {
         ModelRecordDataScopeSql.SqlPredicate predicate =
                 ModelRecordDataScopeSql.forAlias("record_row", scope);
 
-        try {
-            jdbc.queryForMap("""
-                    SELECT state_version FROM duno_data_model_record_state
-                     WHERE model_id = ? AND record_id = ? AND state = 'DELETED'
-                     FOR UPDATE
-                    """, modelId, recordId);
-        } catch (EmptyResultDataAccessException missing) {
-            throw new ModelRecordNotFoundException();
-        }
-
+        // Lock order is always physical record first, then lifecycle state. This matches
+        // softDelete() and avoids a record/state lock inversion under concurrent requests.
         List<Object> parameters = new ArrayList<>();
         parameters.add(scope.actorId());
         parameters.add(recordId);
         parameters.add(expectedVersion);
         parameters.addAll(predicate.parameters());
+        parameters.add(modelId);
         String sql = "UPDATE \"" + context.contract().tableName() + "\" record_row"
                 + " SET \"updated_by\" = ?, \"updated_at\" = CURRENT_TIMESTAMP,"
                 + " \"version\" = \"version\" + 1"
                 + " WHERE record_row.\"id\" = ? AND record_row.\"version\" = ? AND ("
-                + predicate.sql() + ") RETURNING record_row.\"version\"";
+                + predicate.sql() + ") AND EXISTS (SELECT 1 FROM duno_data_model_record_state state_row"
+                + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
+                + " AND state_row.state = 'DELETED') RETURNING record_row.\"version\"";
         List<Long> versions = jdbc.query(sql, (rs, rowNum) -> rs.getLong(1), parameters.toArray());
         if (versions.isEmpty()) {
             List<Object> visibleParameters = new ArrayList<>();
             visibleParameters.add(recordId);
             visibleParameters.addAll(predicate.parameters());
-            List<Long> visible = jdbc.query(
-                    "SELECT record_row.\"version\" FROM \"" + context.contract().tableName()
-                            + "\" record_row WHERE record_row.\"id\" = ? AND (" + predicate.sql() + ")",
-                    (rs, rowNum) -> rs.getLong(1), visibleParameters.toArray());
-            if (visible.isEmpty()) throw new ModelRecordNotFoundException();
+            List<Map<String, Object>> visible = jdbc.queryForList(
+                    "SELECT record_row.\"version\", EXISTS (SELECT 1 FROM duno_data_model_record_state state_row"
+                            + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
+                            + " AND state_row.state = 'DELETED') AS deleted FROM \""
+                            + context.contract().tableName() + "\" record_row WHERE record_row.\"id\" = ? AND ("
+                            + predicate.sql() + ")",
+                    modelId, recordId, predicate.parameters().toArray());
+            if (visible.isEmpty() || !Boolean.TRUE.equals(visible.get(0).get("deleted"))) {
+                throw new ModelRecordNotFoundException();
+            }
             throw new ModelRecordVersionConflictException();
         }
 
