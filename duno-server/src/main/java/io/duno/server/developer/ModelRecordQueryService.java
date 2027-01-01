@@ -559,7 +559,8 @@ public class ModelRecordQueryService {
             throw new IllegalStateException("无法序列化清理预检阻断项", impossible);
         }
         Object approvalValue = batch.get("approval_id");
-        Long approvalId = approvalValue instanceof Number number ? number.longValue() : null;
+        Long approvalId = "APPROVED".equals(decision) && approvalValue instanceof Number number
+                ? number.longValue() : null;
         Long preflightId = jdbc.queryForObject("""
                 INSERT INTO duno_data_model_cleanup_preflight
                     (cleanup_batch_id, cleanup_batch_decision_id, model_id, retention_policy_version_id,
