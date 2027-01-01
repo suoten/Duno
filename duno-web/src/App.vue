@@ -31,7 +31,7 @@ const loginError = ref('')
 const loginMessage = ref('')
 const activeSection = ref('overview')
 type NavigationItem = { id: string; label: string; icon: string; pageKey: string; parentId: number | null; sortOrder: number }
-const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫' }])
+const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', parentId: null, sortOrder: 10 }])
 const navigationPermissions = ref<string[]>([])
 const navigationLoading = ref(false)
 const canReadRoles = computed(() => navigationPermissions.value.includes('security.role.read'))
@@ -125,7 +125,7 @@ async function loadNavigation() {
     }
     if (navigationPermissions.value.includes('security.menu.read')) await loadMenuCatalog()
   } catch {
-    sections.value = [{ id: 'overview', label: '总览', icon: '◫' }]
+    sections.value = [{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', parentId: null, sortOrder: 10 }]
     navigationPermissions.value = []
     activeSection.value = 'overview'
   } finally {
