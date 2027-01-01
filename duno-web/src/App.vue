@@ -2477,13 +2477,24 @@ async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<
   })
   const contractBody = await contractResponse.json() as ApiEnvelope<ModelCrudContract>
   if (!contractResponse.ok || !contractBody.success) throw new Error(contractBody.message || '关联模型 CRUD 契约读取失败。')
+
+  // The relation-detail response is only a navigation hint. Re-read the target record
+  // under the current READ permission and data scope before putting it in the path;
+  // the target may have been deleted, changed, or become invisible since expansion.
+  const recordResponse = await fetch('/api/v1/developer/models/' + modelId + '/records/' + recordId, {
+    credentials: 'same-origin', headers: { Accept: 'application/json' },
+  })
+  const recordBody = await recordResponse.json() as ApiEnvelope<Record<string, unknown>>
+  if (!recordResponse.ok || !recordBody.success) {
+    throw new Error(recordBody.message || '关联记录已不可见或已失效，已停止继续导航。')
+  }
   const latestPath = runtimeRelationNavigator.value.map(node => node.modelId + ':' + node.recordId)
   if (generation !== runtimeRelationNavigatorGeneration.value
       || latestPath.length !== expectedPath.length
       || latestPath.some((key, index) => key !== expectedPath[index])) return
   runtimeRelationNavigator.value = [...runtimeRelationNavigator.value, {
     modelId, modelName: contractBody.data.modelName || modelNameFallback,
-    releaseNumber: release.releaseNumber, recordId, record, redactedFields,
+    releaseNumber: release.releaseNumber, recordId, record: recordBody.data, redactedFields,
     fields: contractBody.data.fields.filter(field =>
       field.readPermission === null || hasPermission(field.readPermission) || redactedFields.includes(field.fieldCode)),
     relations: contractBody.data.relations, contract: contractBody.data,
