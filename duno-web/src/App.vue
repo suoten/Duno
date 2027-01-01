@@ -1046,6 +1046,15 @@ type DeletedModelRecord = { recordId: number; recordVersion: number; deletedAt: 
 type DeletedModelRecordPage = { modelId: number; modelCode: string; releaseNumber: number; page: number; pageSize: number; total: number; records: DeletedModelRecord[] }
 type RecordLifecycleHistoryEvent = { eventId: number; eventType: string; actorUserId: number | null; occurredAt: string; recordVersion: number; chainPosition: number; eventHash: string }
 type RecordLifecycleHistoryPage = { modelId: number; recordId: number; page: number; pageSize: number; total: number; events: RecordLifecycleHistoryEvent[] }
+type RetentionPolicyHistoryItem = {
+  id: number; modelId: number; version: number; minimumAgeDays: number; proposedBy: number
+  proposedAt: string; reason: string; approvalId: number | null; decision: 'APPROVED' | 'REJECTED' | null
+  decidedBy: number | null; decidedAt: string | null; decisionNote: string | null
+}
+type RetentionPolicyOverview = {
+  modelId: number; effectivePolicy: RetentionPolicyHistoryItem | null
+  history: RetentionPolicyHistoryItem[]
+}
 type DeletedRetentionPreview = {
   modelId: number; modelCode: string; releaseNumber: number; minimumAgeDays: number
   page: number; pageSize: number; total: number; previewOnly: boolean; executionStatus: string
@@ -1128,6 +1137,12 @@ const lifecycleHistoryLoading = ref(false)
 const deletedRetentionPreview = ref<DeletedRetentionPreview | null>(null)
 const deletedRetentionPreviewLoading = ref(false)
 const deletedRetentionMinimumAgeDays = ref(90)
+const retentionPolicy = ref<RetentionPolicyOverview | null>(null)
+const retentionPolicyLoading = ref(false)
+const retentionPolicySaving = ref(false)
+const retentionPolicyDecisionBusy = ref<number | null>(null)
+const retentionPolicyProposalAgeDays = ref(90)
+const retentionPolicyProposalReason = ref('')
 const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
 const modelReleaseDdlPlanLoading = ref<number | null>(null)
 const modelCrudContract = ref<ModelCrudContract | null>(null)
@@ -1210,6 +1225,11 @@ async function openDataModel(modelId: number) {
   lifecycleHistoryLoading.value = false
   deletedRetentionPreview.value = null
   deletedRetentionPreviewLoading.value = false
+  retentionPolicy.value = null
+  retentionPolicyLoading.value = false
+  retentionPolicySaving.value = false
+  retentionPolicyDecisionBusy.value = null
+  retentionPolicyProposalReason.value = ''
   modelMigrationTaskManifestBindings.value = {}
   modelReleaseDdlPlan.value = null
   modelReleaseDdlPlanLoading.value = null
@@ -1282,6 +1302,66 @@ async function loadDeletedModelRecords(page = 1) {
     dataModelError.value = cause instanceof Error ? cause.message : '已删除记录暂时不可用。'
   } finally {
     deletedModelRecordsLoading.value = false
+  }
+}
+async function loadRetentionPolicy() {
+  if (modelDraftId.value === null || retentionPolicyLoading.value) return
+  const modelId = modelDraftId.value
+  retentionPolicyLoading.value = true
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/retention-policy', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RetentionPolicyOverview>
+    if (!response.ok || !body.success) throw new Error(body.message || '读取保留策略失败。')
+    if (modelDraftId.value === modelId) retentionPolicy.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '读取保留策略失败。'
+  } finally {
+    retentionPolicyLoading.value = false
+  }
+}
+async function proposeRetentionPolicy() {
+  if (modelDraftId.value === null || retentionPolicySaving.value) return
+  const reason = retentionPolicyProposalReason.value.trim()
+  if (!reason) { dataModelError.value = '请填写策略变更原因。'; return }
+  const modelId = modelDraftId.value
+  retentionPolicySaving.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/retention-policy', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ minimumAgeDays: retentionPolicyProposalAgeDays.value, reason }),
+    })
+    const body = await response.json() as ApiEnvelope<unknown>
+    if (!response.ok || !body.success) throw new Error(body.message || '提交保留策略提案失败。')
+    retentionPolicyProposalReason.value = ''
+    await loadRetentionPolicy()
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '提交保留策略提案失败。'
+  } finally {
+    retentionPolicySaving.value = false
+  }
+}
+async function decideRetentionPolicy(policyVersionId: number, decision: 'approve' | 'reject') {
+  if (retentionPolicyDecisionBusy.value !== null) return
+  retentionPolicyDecisionBusy.value = policyVersionId
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/retention-policy-versions/'
+      + policyVersionId + '/' + decision, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ note: '' }),
+    })
+    const body = await response.json() as ApiEnvelope<unknown>
+    if (!response.ok || !body.success) throw new Error(body.message || '保留策略审批失败。')
+    await loadRetentionPolicy()
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '保留策略审批失败。'
+  } finally {
+    retentionPolicyDecisionBusy.value = null
   }
 }
 async function previewDeletedRecordRetention(page = 1) {
@@ -2915,12 +2995,62 @@ watch(securityTab, (tab) => {
                       {{ deletedRetentionPreviewLoading ? '分析中…' : '预览清理候选' }}
                     </button>
                     <button class="secondary-button" type="button"
+                      :disabled="deletedRetentionPreviewLoading || !retentionPolicy?.effectivePolicy"
+                      @click="previewDeletedRecordRetentionUsingPolicy(1)">
+                      按已批准策略预览
+                    </button>
+                    <button class="secondary-button" type="button"
                       :disabled="deletedModelRecordsLoading"
                       @click="loadDeletedModelRecords(1)">
                       {{ deletedModelRecordsLoading ? '读取中…' : '查看已删除记录' }}
                     </button>
                   </div>
                 </div>
+                <section class="security-event-list">
+                  <div class="model-fields-heading">
+                    <div><strong>模型保留策略</strong><span>策略版本不可修改，必须由不同用户独立审批后生效</span></div>
+                    <button class="secondary-button" type="button" :disabled="retentionPolicyLoading" @click="loadRetentionPolicy">
+                      {{ retentionPolicyLoading ? '读取中…' : '刷新策略' }}
+                    </button>
+                  </div>
+                  <p v-if="retentionPolicy?.effectivePolicy" class="role-detail-empty">
+                    当前生效：版本 v{{ retentionPolicy.effectivePolicy.version }} · 最少保留
+                    {{ retentionPolicy.effectivePolicy.minimumAgeDays }} 天 · 审批人 #{{ retentionPolicy.effectivePolicy.decidedBy }}
+                  </p>
+                  <p v-else class="role-detail-empty">尚无已批准的保留策略；需先提交提案并由另一位管理员审批。</p>
+                  <div class="model-editor-actions">
+                    <label class="inline-field">新保留期限
+                      <select v-model.number="retentionPolicyProposalAgeDays">
+                        <option :value="30">30 天</option><option :value="90">90 天</option>
+                        <option :value="180">180 天</option><option :value="365">365 天</option>
+                        <option :value="730">730 天</option>
+                      </select>
+                    </label>
+                    <input v-model="retentionPolicyProposalReason" class="text-input"
+                      maxlength="1000" placeholder="填写策略变更原因" />
+                    <button class="secondary-button" type="button"
+                      :disabled="retentionPolicySaving || !retentionPolicyProposalReason.trim()"
+                      @click="proposeRetentionPolicy">
+                      {{ retentionPolicySaving ? '提交中…' : '提交策略提案' }}
+                    </button>
+                  </div>
+                  <div v-if="retentionPolicy?.history.length" class="security-event-list">
+                    <div v-for="policy in retentionPolicy.history" :key="policy.id" class="model-release-row">
+                      <div><strong>策略 v{{ policy.version }} · {{ policy.minimumAgeDays }} 天</strong>
+                        <small>提案人 #{{ policy.proposedBy }} · {{ new Date(policy.proposedAt).toLocaleString() }}</small></div>
+                      <div><span>{{ policy.decision || '待审批' }}</span><small>{{ policy.reason }}</small></div>
+                      <div v-if="!policy.decision" class="model-editor-actions">
+                        <button class="text-button" type="button"
+                          :disabled="retentionPolicyDecisionBusy !== null"
+                          @click="decideRetentionPolicy(policy.id, 'approve')">批准</button>
+                        <button class="text-button danger-text" type="button"
+                          :disabled="retentionPolicyDecisionBusy !== null"
+                          @click="decideRetentionPolicy(policy.id, 'reject')">拒绝</button>
+                      </div>
+                      <small v-else>审批人 #{{ policy.decidedBy }} · {{ policy.decisionNote || '无审批说明' }}</small>
+                    </div>
+                  </div>
+                </section>
                 <div v-if="deletedRetentionPreview" class="security-event-list">
                   <div class="model-fields-heading">
                     <div><strong>保留期限预览</strong><span>超过 {{ deletedRetentionPreview.minimumAgeDays }} 天且审计证据完整的已删除记录</span></div>
