@@ -141,8 +141,8 @@ public class PageRegistryService {
                 SELECT page_key, route_path, component_key, model_id, page_label, status, row_version
                   FROM duno_page_registry WHERE page_key = ?
                 """, (rs, n) -> new PageRecord(rs.getString("page_key"), rs.getString("route_path"),
-                rs.getString("component_key"), rs.getString("page_label"), rs.getString("status"),
-                rs.getLong("row_version")), key);
+                rs.getString("component_key"), (Long) rs.getObject("model_id"), rs.getString("page_label"),
+                rs.getString("status"), rs.getLong("row_version")), key);
     }
 
     private void audit(String actorName, String event, String key, String route, String component) {
