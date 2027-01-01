@@ -178,6 +178,20 @@ public class DataModelController {
         return ApiResponse.ok(recordQueries.createCleanupBatch(modelId), traceId(request));
     }
 
+    @PostMapping("/{modelId}/cleanup-batches/{cleanupBatchId}/preflight")
+    public ApiResponse<ModelRecordQueryService.CleanupPreflight> preflightCleanupBatch(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long cleanupBatchId,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.preflightCleanupBatch(cleanupBatchId), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/cleanup-batches/{cleanupBatchId}/preflights")
+    public ApiResponse<java.util.List<ModelRecordQueryService.CleanupPreflight>> cleanupPreflights(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long cleanupBatchId,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.cleanupPreflights(modelId, cleanupBatchId), traceId(request));
+    }
+
     @PostMapping("/cleanup-batches/{cleanupBatchId}/approve")
     public ApiResponse<ModelRecordQueryService.CleanupBatchDecision> approveCleanupBatch(
             @PathVariable @Min(1) long cleanupBatchId,
