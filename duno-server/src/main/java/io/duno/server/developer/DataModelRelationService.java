@@ -238,7 +238,7 @@ public class DataModelRelationService {
             }
             FieldShape source = field(sourceModelId, relation.sourceFieldCode(), false);
             FieldShape target = field(relation.targetModelId(), relation.targetFieldCode(), true);
-            if (!source.type().equals(target.type()) || !java.util.Objects.equals(source.length(), target.length())) {
+            if (!compatibleFieldShapes(source.type(), source.length(), target.type(), target.length())) {
                 throw new IllegalArgumentException("外键源字段与目标字段类型或长度不兼容");
             }
             Integer published = jdbc.queryForObject(
@@ -248,6 +248,15 @@ public class DataModelRelationService {
                 throw new IllegalArgumentException("外键目标模型必须至少有一个已发布版本");
             }
         }
+    }
+
+    static boolean compatibleFieldShapes(String sourceType, Integer sourceLength,
+                                          String targetType, Integer targetLength) {
+        boolean sameType = sourceType.equals(targetType);
+        // PostgreSQL supports integer-to-bigint foreign-key equality; the model's platform id is BIGINT.
+        boolean integerToId = "INTEGER".equals(sourceType) && "BIGINT".equals(targetType);
+        boolean sameLength = java.util.Objects.equals(sourceLength, targetLength);
+        return (sameType || integerToId) && sameLength;
     }
 
     private FieldShape field(long modelId, String code, boolean target) {
