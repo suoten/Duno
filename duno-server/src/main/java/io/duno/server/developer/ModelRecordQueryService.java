@@ -1497,13 +1497,37 @@ public class ModelRecordQueryService {
         parameters.add(expectedVersion);
         parameters.addAll(predicate.parameters());
         parameters.add(modelId);
-        String sql = "UPDATE \"" + context.contract().tableName() + "\" record_row"
-                + " SET \"updated_by\" = ?, \"updated_at\" = CURRENT_TIMESTAMP,"
-                + " \"version\" = \"version\" + 1"
-                + " WHERE record_row.\"id\" = ? AND record_row.\"version\" = ? AND ("
+        List<String> relationPredicates = new ArrayList<>();
+        for (int index = 0; index < context.contract().relations().size(); index++) {
+            DataModelRelationService.RelationDefinition relation =
+                    context.contract().relations().get(index);
+            ModelContext target = resolveContext(
+                    relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
+            DataModelDraftService.FieldDefinition sourceField = context.contract().fields().stream()
+                    .filter(field -> relation.sourceFieldCode().equals(field.fieldCode()))
+                    .findFirst().orElseThrow(() -> new IllegalStateException("关联源字段不在发布契约中"));
+            validateRelationFieldCompatibility(
+                    sourceField, target.contract().fields(), relation.targetFieldCode());
+            String targetAlias = "relation_target_" + index;
+            ModelRecordDataScopeSql.SqlPredicate targetScope =
+                    ModelRecordDataScopeSql.forAlias(targetAlias, target.scope());
+            relationPredicates.add(restoreRelationTargetPredicate(
+                    target.contract().tableName(), relation.sourceFieldCode(),
+                    relation.targetFieldCode(), targetAlias, targetScope.sql(),
+                    activeRecordPredicate(targetAlias), relation.targetModelId() == modelId));
+            parameters.addAll(targetScope.parameters());
+            parameters.add(relation.targetModelId());
+        }
+        String relationGuard = relationPredicates.isEmpty() ? ""
+                : " AND " + String.join(" AND ", relationPredicates);
+        String sql = "UPDATE \\"" + context.contract().tableName() + "\\" record_row"
+                + " SET \\"updated_by\\" = ?, \\"updated_at\\" = CURRENT_TIMESTAMP,"
+                + " \\"version\\" = \\"version\\" + 1"
+                + " WHERE record_row.\\"id\\" = ? AND record_row.\\"version\\" = ? AND ("
                 + predicate.sql() + ") AND EXISTS (SELECT 1 FROM duno_data_model_record_state state_row"
-                + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
-                + " AND state_row.state = 'DELETED') RETURNING record_row.\"version\"";
+                + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\\"id\\""
+                + " AND state_row.state = 'DELETED')" + relationGuard
+                + " RETURNING record_row.\\"version\\"";
         List<Long> versions = jdbc.query(sql, (rs, rowNum) -> rs.getLong(1), parameters.toArray());
         if (versions.isEmpty()) {
             List<Object> visibleParameters = new ArrayList<>();
@@ -1534,6 +1558,27 @@ public class ModelRecordQueryService {
         auditRecordMutation(scope.actorId(), modelId, recordId,
                 "DATA_MODEL_RECORD_RESTORED", newVersion);
         return new RecordLifecycleResult(recordId, newVersion, "RESTORED");
+    }
+
+    static String restoreRelationTargetPredicate(
+            String targetTable, String sourceFieldCode, String targetFieldCode, String targetAlias,
+            String targetScopePredicate, String targetActivePredicate, boolean allowSelfReference) {
+        if (targetTable == null || !targetTable.matches("[a-z][a-z0-9_]{1,62}")
+                || sourceFieldCode == null || !sourceFieldCode.matches("[a-z][a-z0-9_]{0,62}")
+                || targetFieldCode == null || !targetFieldCode.matches("[a-z][a-z0-9_]{0,62}")
+                || targetAlias == null || !targetAlias.matches("[a-z][a-z0-9_]{0,30}")
+                || targetScopePredicate == null || targetScopePredicate.isBlank()
+                || targetActivePredicate == null || targetActivePredicate.isBlank()) {
+            throw new IllegalArgumentException("恢复关联完整性条件无效");
+        }
+        String targetValue = targetAlias + ".\\"" + targetFieldCode + "\\"";
+        String selfReference = allowSelfReference
+                ? " OR " + targetAlias + ".\\"id\\" = record_row.\\"id\\""
+                : "";
+        return "(record_row.\\"" + sourceFieldCode + "\\" IS NULL OR EXISTS (SELECT 1 FROM \\"" 
+                + targetTable + "\\" " + targetAlias + " WHERE " + targetValue
+                + " = record_row.\\"" + sourceFieldCode + "\\" AND (" + targetScopePredicate
+                + ") AND (" + targetActivePredicate + selfReference + ")))";
     }
 
     static String activeRecordPredicate(String tableAlias) {
