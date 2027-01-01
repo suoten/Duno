@@ -41,6 +41,13 @@ public class MenuCatalogController {
         return ApiResponse.ok(menus.update(menuCode, body.expectedVersion(), body.toCommand()), traceId(request));
     }
 
+    @PatchMapping("/{menuCode}/order")
+    public ApiResponse<MenuCatalogService.MenuRecord> moveSibling(
+            @PathVariable @NotBlank @Size(max = 64) String menuCode,
+            @RequestBody @Valid MenuOrderRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(menus.moveSibling(menuCode, body.expectedVersion(), body.direction()), traceId(request));
+    }
+
     @PatchMapping("/{menuCode}/status")
     public ApiResponse<MenuCatalogService.MenuRecord> changeStatus(
             @PathVariable @NotBlank @Size(max = 64) String menuCode,
@@ -82,6 +89,9 @@ public class MenuCatalogController {
                     permissionMatchMode == null ? "ANY" : permissionMatchMode, sortOrder);
         }
     }
+
+    public record MenuOrderRequest(@Min(0) long expectedVersion,
+                                   @NotBlank @Size(max = 8) String direction) { }
 
     public record MenuStatusRequest(@Min(0) long expectedVersion,
                                     @NotBlank @Size(max = 16) String status) { }
