@@ -4476,7 +4476,8 @@ watch(securityTab, (tab) => {
               </div>
               <div class="table-scroll"><table><thead><tr><th>ID / 版本</th><th v-for="field in runtimeVisibleFields" :key="field.fieldCode">{{ field.fieldName }}</th><th>操作</th></tr></thead>
                 <tbody>
-                  <tr v-for="record in runtimeRecordPage?.records ?? []" :key="String(record.id)">
+                  <template v-for="record in runtimeRecordPage?.records ?? []" :key="String(record.id)">
+                  <tr>
                     <td><strong>#{{ record.id }}</strong><small class="muted">v{{ record.version }}</small></td>
                     <td v-for="field in runtimeVisibleFields" :key="field.fieldCode">{{ record[field.fieldCode] === null || record[field.fieldCode] === undefined ? '—' : String(record[field.fieldCode]) }}</td>
                     <td><button v-if="runtimeCan('UPDATE') && runtimeCan('READ')" class="text-button" type="button" @click="startRuntimeRecordEdit(record)">编辑</button><button v-if="runtimeCanDelete" class="text-button danger-text" type="button" :disabled="runtimeRecordDeleteBusy === Number(record.id)" @click="softDeleteRuntimeRecord(record)">{{ runtimeRecordDeleteBusy === Number(record.id) ? '处理中…' : '移入回收站' }}</button><button v-if="modelCrudContract?.relations.length" class="text-button" type="button" @click="toggleRuntimeRecordRelations(record)">{{ runtimeExpandedRelationRecordId === Number(record.id) ? '收起关联' : '查看关联' }}</button><span v-if="!runtimeCan('UPDATE') && !runtimeCanDelete && !modelCrudContract?.relations.length" class="muted">只读</span></td>
@@ -4495,6 +4496,7 @@ watch(securityTab, (tab) => {
                       </div>
                     </td>
                   </tr>
+                  </template>
                   <tr v-if="!runtimeRecordPageLoading && !(runtimeRecordPage?.records.length)"><td :colspan="runtimeVisibleFields.length + 2" class="empty-state">暂无业务记录。若物理业务表尚未完成受控安装，服务端会明确返回不可用原因。</td></tr>
                 </tbody>
               </table></div>
