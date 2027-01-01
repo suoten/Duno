@@ -36,6 +36,20 @@ class DataModelRelationServiceTest {
     }
 
     @Test
+    void setNullActionsRequireNullableRelationSourceFields() {
+        assertDoesNotThrow(() -> DataModelRelationService.validateSetNullCompatibility(
+                false, "SET NULL", "NO ACTION"));
+        assertDoesNotThrow(() -> DataModelRelationService.validateSetNullCompatibility(
+                false, "RESTRICT", "SET NULL"));
+        assertDoesNotThrow(() -> DataModelRelationService.validateSetNullCompatibility(
+                true, "RESTRICT", "CASCADE"));
+        assertThrows(IllegalArgumentException.class, () ->
+                DataModelRelationService.validateSetNullCompatibility(true, "SET NULL", "NO ACTION"));
+        assertThrows(IllegalArgumentException.class, () ->
+                DataModelRelationService.validateSetNullCompatibility(true, "RESTRICT", "SET NULL"));
+    }
+
+    @Test
     void comparesPublishedForeignKeysAndDetectsMissingMismatchAndUnexpectedConstraints() {
         var expected = List.of(
                 new DataModelRelationService.ExpectedForeignKey("duno_fk_customer_account",
