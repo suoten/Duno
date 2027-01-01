@@ -15,6 +15,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 
@@ -284,16 +285,71 @@ public class DataModelRelationService {
 
     private FieldShape field(long modelId, String code, boolean target) {
         if ("id".equals(code)) return new FieldShape("BIGINT", null);
+        if (target) return publishedTargetField(modelId, code);
         return jdbc.query("""
-                SELECT field_type, length_limit, unique_value
+                SELECT field_type, length_limit
                   FROM duno_data_model_field WHERE model_id = ? AND field_code = ?
                 """, rs -> {
             if (!rs.next()) throw new IllegalArgumentException("模型关系引用了不存在的字段: " + code);
-            if (target && !rs.getBoolean("unique_value")) {
-                throw new IllegalArgumentException("外键目标字段必须是单列唯一字段或平台 id");
-            }
             return new FieldShape(rs.getString("field_type"), (Integer) rs.getObject("length_limit"));
         }, modelId, code);
+    }
+
+    private FieldShape publishedTargetField(long modelId, String code) {
+        Map<String, Object> model = jdbc.query("""
+                SELECT model_code, published_version FROM duno_data_model WHERE id = ?
+                """, rs -> rs.next() ? java.util.Map.of(
+                "modelCode", rs.getString("model_code"),
+                "releaseNumber", rs.getInt("published_version")) : null, modelId);
+        if (model == null || !(model.get("releaseNumber") instanceof Number releaseNumber)
+                || releaseNumber.intValue() < 1) {
+            throw new IllegalArgumentException("外键目标模型必须有有效的已发布版本");
+        }
+        Map<String, Object> release = jdbc.query("""
+                SELECT table_name, sql_sha256, snapshot::text AS snapshot
+                  FROM duno_data_model_release WHERE model_id = ? AND release_number = ?
+                """, rs -> rs.next() ? java.util.Map.of(
+                "tableName", rs.getString("table_name"),
+                "digest", rs.getString("sql_sha256"),
+                "snapshot", rs.getString("snapshot")) : null,
+                modelId, releaseNumber.intValue());
+        if (release == null) throw new IllegalArgumentException("外键目标模型发布版本记录不存在");
+        String tableName = (String) release.get("tableName");
+        String digest = (String) release.get("digest");
+        String snapshot = (String) release.get("snapshot");
+        String modelCode = (String) model.get("modelCode");
+        if (!DataModelDraftService.verifyReleaseSnapshot(tableName, digest, snapshot)
+                || !DataModelDraftService.physicalTableName(modelCode).equals(tableName)) {
+            throw new IllegalStateException("外键目标模型发布快照完整性校验失败");
+        }
+        try {
+            var root = JSON.readTree(snapshot);
+            if (!modelCode.equals(root.path("modelCode").asText(null))
+                    || !tableName.equals(root.path("tableName").asText(null))) {
+                throw new IllegalStateException("外键目标模型发布快照身份不一致");
+            }
+            List<DataModelDraftService.FieldDefinition> fields = JSON.readValue(
+                    root.path("fields").toString(),
+                    new TypeReference<List<DataModelDraftService.FieldDefinition>>() { });
+            return publishedTargetFieldShape(fields, code);
+        } catch (java.io.IOException invalidSnapshot) {
+            throw new IllegalStateException("外键目标模型发布字段快照无法读取", invalidSnapshot);
+        }
+    }
+
+    static FieldShape publishedTargetFieldShape(
+            List<DataModelDraftService.FieldDefinition> fields, String code) {
+        if (fields == null || code == null) {
+            throw new IllegalArgumentException("外键目标字段发布定义无效");
+        }
+        DataModelDraftService.FieldDefinition field = fields.stream()
+                .filter(candidate -> code.equals(candidate.fieldCode()))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException(
+                        "外键目标字段不存在于当前已发布版本: " + code));
+        if (!field.uniqueValue()) {
+            throw new IllegalArgumentException("外键目标字段必须是已发布版本中的单列唯一字段或平台 id");
+        }
+        return new FieldShape(field.fieldType(), field.lengthLimit());
     }
 
     private Boolean fieldRequired(long modelId, String code) {
