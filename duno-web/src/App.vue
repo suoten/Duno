@@ -5141,6 +5141,7 @@ watch(securityTab, (tab) => {
                 <div class="model-fields-heading">
                   <div><strong>独立编辑关联记录 #{{ runtimeRelationEditor.recordId }}</strong>
                     <span>模型 {{ runtimeRelationEditor.contract.modelCode }} · 发布版本 v{{ runtimeRelationEditor.releaseNumber }} · 记录版本 v{{ runtimeRelationEditor.expectedVersion }}</span>
+                    <span v-if="runtimeRelationEditorHasUnsavedChanges()" class="muted">有未保存更改</span>
                   </div>
                   <div class="toolbar-actions">
                     <button v-if="runtimeRelationEditorConflict" class="text-button" type="button" :disabled="runtimeRelationEditorSaving || runtimeRelationEditorLoading" @click="reloadRuntimeRelationRecord">重新加载服务器版本</button>
