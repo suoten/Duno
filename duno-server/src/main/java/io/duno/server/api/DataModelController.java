@@ -128,6 +128,20 @@ public class DataModelController {
                 body.expectedVersion(), body.values()), traceId(request));
     }
 
+    @DeleteMapping("/{modelId}/records/{recordId}")
+    public ApiResponse<ModelRecordQueryService.RecordLifecycleResult> softDeleteRecord(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
+            @RequestParam @Min(1) long expectedVersion, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.softDelete(modelId, recordId, expectedVersion), traceId(request));
+    }
+
+    @PostMapping("/{modelId}/records/{recordId}/restore")
+    public ApiResponse<ModelRecordQueryService.RecordLifecycleResult> restoreRecord(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
+            @RequestParam @Min(1) long expectedVersion, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.restore(modelId, recordId, expectedVersion), traceId(request));
+    }
+
     @GetMapping("/{modelId}/releases")
     public ApiResponse<List<DataModelDraftService.ModelRelease>> releases(
             @PathVariable long modelId, HttpServletRequest request) {
