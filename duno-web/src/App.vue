@@ -2446,7 +2446,14 @@ async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<
   }]
 }
 async function openRuntimeRelatedRecord(detail: RuntimeRelationRecord) {
-  if (!detail.targetRecord || runtimeRelationNavigatorLoading.value) return
+  if (!detail.targetRecord || runtimeRelationNavigatorLoading.value || runtimeRelationEditorSaving.value) return
+  if (runtimeRelationEditor.value && !confirmDiscardRuntimeRelationEditorChanges()) return
+  if (runtimeRelationEditor.value || runtimeRelationEditorLoading.value) {
+    runtimeRelationEditorGeneration.value += 1
+    runtimeRelationEditor.value = null
+    runtimeRelationEditorLoading.value = false
+    runtimeRelationEditorError.value = ''
+  }
   runtimeRelationNavigatorGeneration.value += 1
   const generation = runtimeRelationNavigatorGeneration.value
   runtimeRelationNavigator.value = []
