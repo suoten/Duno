@@ -1545,6 +1545,11 @@ const runtimeRelationEditor = ref<{
   modelId: number; releaseNumber: number; recordId: number; expectedVersion: number
   nodeKey: string; record: Record<string, unknown>; contract: ModelCrudContract
   values: Record<string, unknown>
+  relationOptions: Record<string, RuntimeRelationOptions>
+  relationSearch: Record<string, string>
+  relationOptionsLoading: Record<string, boolean>
+  relationOptionsErrors: Record<string, string>
+  relationOptionsRequestIds: Record<string, number>
 } | null>(null)
 const runtimeRelationEditorLoading = ref(false)
 const runtimeRelationEditorGeneration = ref(0)
@@ -1558,10 +1563,8 @@ const runtimeRelationEditorCanUpdate = computed(() => {
 const runtimeRelationEditorFields = computed(() => {
   const editor = runtimeRelationEditor.value
   if (!editor) return []
-  const relationFields = new Set(editor.contract.relations.map(relation => relation.sourceFieldCode))
   return editor.contract.fields.filter(field =>
-    !relationFields.has(field.fieldCode)
-    && (field.readPermission === null || hasPermission(field.readPermission))
+    (field.readPermission === null || hasPermission(field.readPermission))
     && (field.writePermission === null || hasPermission(field.writePermission)))
 })
 const runtimeRecordOperation = (name: string) => modelCrudContract.value?.operations.find(item => item.operation === name)
@@ -2538,7 +2541,11 @@ async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNod
     runtimeRelationEditor.value = {
       modelId: node.modelId, releaseNumber: node.releaseNumber, recordId: node.recordId,
       expectedVersion, nodeKey, record: body.data, contract: node.contract, values,
+      relationOptions: {}, relationSearch: {}, relationOptionsLoading: {},
+      relationOptionsErrors: {}, relationOptionsRequestIds: {},
     }
+    await Promise.all(node.contract.relations.map(relation =>
+      loadRuntimeRelationEditorOptions(relation.relationCode)))
   } catch (cause) {
     if (generation === runtimeRelationEditorGeneration.value) {
       runtimeRelationEditorError.value = cause instanceof Error ? cause.message : '关联记录详情读取失败。'
@@ -2554,6 +2561,76 @@ function setRuntimeRelationEditorValue(fieldCode: string, value: unknown) {
     values: { ...runtimeRelationEditor.value.values, [fieldCode]: value },
   }
 }
+function runtimeRelationEditorRelation(fieldCode: string) {
+  return runtimeRelationEditor.value?.contract.relations.find(relation => relation.sourceFieldCode === fieldCode) ?? null
+}
+async function loadRuntimeRelationEditorOptions(relationCode: string, query = '', page = 1) {
+  const editor = runtimeRelationEditor.value
+  if (!editor) return
+  const relation = editor.contract.relations.find(item => item.relationCode === relationCode)
+  if (!relation) return
+  const requestId = (editor.relationOptionsRequestIds[relationCode] ?? 0) + 1
+  const generation = runtimeRelationEditorGeneration.value
+  runtimeRelationEditor.value = {
+    ...editor,
+    relationOptionsLoading: { ...editor.relationOptionsLoading, [relationCode]: true },
+    relationOptionsErrors: { ...editor.relationOptionsErrors, [relationCode]: '' },
+    relationOptionsRequestIds: { ...editor.relationOptionsRequestIds, [relationCode]: requestId },
+    relationSearch: { ...editor.relationSearch, [relationCode]: query },
+  }
+  try {
+    const params = new URLSearchParams({ q: query, page: String(page), pageSize: '50' })
+    const response = await fetch('/api/v1/developer/models/' + editor.modelId + '/records/relations/'
+      + encodeURIComponent(relationCode) + '/options?' + params.toString(), {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RuntimeRelationOptions>
+    if (!response.ok || !body.success) throw new Error(body.message || '关联选项读取失败。')
+    const latest = runtimeRelationEditor.value
+    if (generation !== runtimeRelationEditorGeneration.value || !latest
+        || latest.relationOptionsRequestIds[relationCode] !== requestId) return
+    const previous = latest.relationOptions[relationCode]
+    const incoming = body.data
+    const merged = page > 1 && previous
+      ? [...previous.options, ...incoming.options.filter(option =>
+          !previous.options.some(existing => String(existing.value) === String(option.value)))]
+      : [...incoming.options]
+    const selectedValue = latest.values[relation.sourceFieldCode]
+    if (selectedValue !== null && selectedValue !== undefined && selectedValue !== ''
+        && !merged.some(option => String(option.value) === String(selectedValue))) {
+      merged.unshift({ value: selectedValue, label: '当前值：' + String(selectedValue) })
+    }
+    runtimeRelationEditor.value = {
+      ...latest,
+      relationOptions: { ...latest.relationOptions, [relationCode]: { ...incoming, options: merged } },
+      relationOptionsLoading: { ...latest.relationOptionsLoading, [relationCode]: false },
+      relationOptionsErrors: { ...latest.relationOptionsErrors, [relationCode]: '' },
+    }
+  } catch (cause) {
+    const latest = runtimeRelationEditor.value
+    if (generation === runtimeRelationEditorGeneration.value && latest
+        && latest.relationOptionsRequestIds[relationCode] === requestId) {
+      runtimeRelationEditor.value = {
+        ...latest,
+        relationOptionsLoading: { ...latest.relationOptionsLoading, [relationCode]: false },
+        relationOptionsErrors: {
+          ...latest.relationOptionsErrors,
+          [relationCode]: cause instanceof Error ? cause.message : '关联选项读取失败。',
+        },
+      }
+    }
+  }
+}
+function searchRuntimeRelationEditorOptions(relationCode: string, query: string) {
+  void loadRuntimeRelationEditorOptions(relationCode, query, 1)
+}
+function loadMoreRuntimeRelationEditorOptions(relationCode: string) {
+  const editor = runtimeRelationEditor.value
+  const current = editor?.relationOptions[relationCode]
+  if (!editor || !current || current.page * current.pageSize >= current.total
+      || editor.relationOptionsLoading[relationCode]) return
+  void loadRuntimeRelationEditorOptions(relationCode, editor.relationSearch[relationCode] ?? '', current.page + 1)
+}
 async function saveRuntimeRelationRecord() {
   const editor = runtimeRelationEditor.value
   if (!editor || runtimeRelationEditorSaving.value || !runtimeRelationEditorCanUpdate.value) return
@@ -2562,13 +2639,21 @@ async function saveRuntimeRelationRecord() {
     runtimeRelationEditorError.value = '当前账号已不具备该模型的更新权限。'
     return
   }
-  const relationFields = new Set(editor.contract.relations.map(relation => relation.sourceFieldCode))
-  const writableFields = editor.contract.fields.filter(field =>
-    !relationFields.has(field.fieldCode)
-    && (field.readPermission === null || hasPermission(field.readPermission))
-    && (field.writePermission === null || hasPermission(field.writePermission)))
+  const writableFields = runtimeRelationEditorFields.value
   const values: Record<string, unknown> = {}
   try {
+    for (const relation of editor.contract.relations) {
+      const field = writableFields.find(item => item.fieldCode === relation.sourceFieldCode)
+      if (!field) continue
+      const selected = editor.values[field.fieldCode]
+      const previous = editor.record[field.fieldCode]
+      const unchanged = String(selected ?? '') === String(previous ?? '')
+      if (unchanged || selected === null || selected === undefined || selected === '') continue
+      const options = editor.relationOptions[relation.relationCode]
+      if (!options || !options.options.some(option => String(option.value) === String(selected))) {
+        throw new Error('关联字段“' + field.fieldName + '”的目标值尚未从当前可访问选项中确认，请重新搜索并选择。')
+      }
+    }
     for (const field of writableFields) {
       if (Object.prototype.hasOwnProperty.call(editor.values, field.fieldCode)) {
         values[field.fieldCode] = runtimePayloadValue(field, editor.values[field.fieldCode])
@@ -2579,7 +2664,7 @@ async function saveRuntimeRelationRecord() {
     return
   }
   if (!Object.keys(values).length) {
-    runtimeRelationEditorError.value = '没有可提交的普通字段；关联字段仍需通过具备权限的关联选择器维护。'
+    runtimeRelationEditorError.value = '没有可提交的字段，请检查字段写入权限。'
     return
   }
   runtimeRelationEditorSaving.value = true
@@ -4944,7 +5029,24 @@ watch(securityTab, (tab) => {
                 </div>
                 <label v-for="field in runtimeRelationEditorFields" :key="field.fieldCode">
                   {{ field.fieldName }}
-                  <input v-if="field.sourceType === 'STRING' || field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' || field.sourceType === 'DATE' || field.sourceType === 'DATETIME'"
+                  <template v-if="runtimeRelationEditorRelation(field.fieldCode)">
+                    <input type="search" :value="runtimeRelationEditor.relationSearch[runtimeRelationEditorRelation(field.fieldCode)!.relationCode] ?? ''"
+                      placeholder="搜索可访问的关联记录…" @input="searchRuntimeRelationEditorOptions(runtimeRelationEditorRelation(field.fieldCode)!.relationCode, ($event.target as HTMLInputElement).value)">
+                    <select :value="String(runtimeRelationEditor.values[field.fieldCode] ?? '')"
+                      @change="setRuntimeRelationEditorValue(field.fieldCode, ($event.target as HTMLSelectElement).value === '' ? null : ($event.target as HTMLSelectElement).value)">
+                      <option value="">未关联</option>
+                      <option v-for="option in runtimeRelationEditor.relationOptions[runtimeRelationEditorRelation(field.fieldCode)!.relationCode]?.options ?? []"
+                        :key="String(option.value)" :value="String(option.value)">{{ option.label }}</option>
+                    </select>
+                    <small v-if="runtimeRelationEditor.relationOptionsLoading[runtimeRelationEditorRelation(field.fieldCode)!.relationCode]" class="muted">正在加载关联选项…</small>
+                    <button v-if="(runtimeRelationEditor.relationOptions[runtimeRelationEditorRelation(field.fieldCode)!.relationCode]?.page ?? 1) * (runtimeRelationEditor.relationOptions[runtimeRelationEditorRelation(field.fieldCode)!.relationCode]?.pageSize ?? 50) < (runtimeRelationEditor.relationOptions[runtimeRelationEditorRelation(field.fieldCode)!.relationCode]?.total ?? 0)"
+                      class="text-button" type="button" :disabled="runtimeRelationEditor.relationOptionsLoading[runtimeRelationEditorRelation(field.fieldCode)!.relationCode]"
+                      @click="loadMoreRuntimeRelationEditorOptions(runtimeRelationEditorRelation(field.fieldCode)!.relationCode)">加载更多</button>
+                    <small v-if="runtimeRelationEditor.relationOptionsErrors[runtimeRelationEditorRelation(field.fieldCode)!.relationCode]" class="danger-text">
+                      {{ runtimeRelationEditor.relationOptionsErrors[runtimeRelationEditorRelation(field.fieldCode)!.relationCode] }}
+                    </small>
+                  </template>
+                  <input v-else-if="field.sourceType === 'STRING' || field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' || field.sourceType === 'DATE' || field.sourceType === 'DATETIME'"
                     :value="String(runtimeRelationEditor.values[field.fieldCode] ?? '')"
                     @input="setRuntimeRelationEditorValue(field.fieldCode, ($event.target as HTMLInputElement).value)"
                     :type="field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' ? 'number' : field.sourceType === 'DATE' ? 'date' : field.sourceType === 'DATETIME' ? 'datetime-local' : 'text'"
@@ -4956,7 +5058,7 @@ watch(securityTab, (tab) => {
                     @change="setRuntimeRelationEditorValue(field.fieldCode, ($event.target as HTMLInputElement).checked)">
                 </label>
                 <p v-if="runtimeRelationEditor.contract.relations.length" class="security-note">
-                  关联字段未在此简化编辑器中提交，避免跨模型选择器状态串用；其他字段采用部分更新，不会覆盖未提交的关联字段。
+                  关联字段使用目标模型独立的可访问选项、搜索和分页；服务端仍会重新校验关联目标的数据范围与字段权限。
                 </p>
                 <p v-if="runtimeRelationEditorError" class="danger-text" role="alert">{{ runtimeRelationEditorError }}</p>
                 <div class="model-editor-footer">
