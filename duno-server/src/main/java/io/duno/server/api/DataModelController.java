@@ -99,8 +99,9 @@ public class DataModelController {
             @PathVariable @Min(1) long modelId,
             @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize,
+            @RequestParam(defaultValue = "") String q,
             HttpServletRequest request) {
-        return ApiResponse.ok(recordQueries.list(modelId, page, pageSize), traceId(request));
+        return ApiResponse.ok(recordQueries.list(modelId, page, pageSize, q), traceId(request));
     }
 
     @GetMapping("/{modelId}/records/deleted")
