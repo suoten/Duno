@@ -2456,6 +2456,13 @@ async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, rel
     runtimeRelationNavigatorBusy.value = ''
   }
 }
+function navigateRuntimeRelationAncestor(index: number) {
+  if (!Number.isInteger(index) || index < 0 || index >= runtimeRelationNavigator.value.length) return
+  runtimeRelationNavigatorGeneration.value += 1
+  runtimeRelationNavigator.value = runtimeRelationNavigator.value.slice(0, index + 1)
+  runtimeRelationNavigatorError.value = ''
+  runtimeRelationNavigatorBusy.value = ''
+}
 function closeRuntimeRelationNavigator() {
   runtimeRelationNavigatorGeneration.value += 1
   runtimeRelationNavigator.value = []
@@ -4736,9 +4743,9 @@ watch(securityTab, (tab) => {
           <div v-if="runtimeRelationNavigatorLoading || runtimeRelationNavigator.length" class="model-preview-backdrop" role="presentation" @click.self="closeRuntimeRelationNavigator">
             <section class="model-preview-panel" role="dialog" aria-modal="true" aria-label="关联记录导航">
               <header class="model-preview-header">
-                <div><strong>关联记录导航</strong><p v-if="runtimeRelationNavigator.length">{{ runtimeRelationNavigator.map(node => node.modelName + ' #' + node.recordId).join(' / ') }}</p><p v-else>正在读取关联模型与发布契约…</p><small v-if="runtimeRelationNavigator.length" class="muted">导航层级：{{ runtimeRelationNavigator.length }} / {{ runtimeRelationNavigatorMaxDepth }}</small></div>
+                <div><strong>关联记录导航</strong><p v-if="!runtimeRelationNavigator.length">正在读取关联模型与发布契约…</p><nav v-else aria-label="关联导航路径" class="relation-navigator-breadcrumbs"><template v-for="(node, index) in runtimeRelationNavigator" :key="node.modelId + ':' + node.recordId"><button v-if="index < runtimeRelationNavigator.length - 1" class="text-button" type="button" @click="navigateRuntimeRelationAncestor(index)">{{ node.modelName }} #{{ node.recordId }}</button><strong v-else>{{ node.modelName }} #{{ node.recordId }}</strong><span v-if="index < runtimeRelationNavigator.length - 1" aria-hidden="true"> / </span></template></nav><small v-if="runtimeRelationNavigator.length" class="muted">导航层级：{{ runtimeRelationNavigator.length }} / {{ runtimeRelationNavigatorMaxDepth }}</small></div>
                 <div class="model-editor-footer">
-                  <button v-if="runtimeRelationNavigator.length > 1" class="back-button" type="button" @click="runtimeRelationNavigator = runtimeRelationNavigator.slice(0, -1)">返回上层</button>
+                  <button v-if="runtimeRelationNavigator.length > 1" class="back-button" type="button" @click="navigateRuntimeRelationAncestor(runtimeRelationNavigator.length - 2)">返回上层</button>
                   <button class="text-button" type="button" @click="closeRuntimeRelationNavigator">关闭</button>
                 </div>
               </header>
