@@ -1188,6 +1188,9 @@ async function loadDataModels() {
   }
 }
 async function openDataModel(modelId: number) {
+  deletedModelRecords.value = null
+  deletedModelRecordsPage.value = 1
+  deletedModelRestoreBusy.value = null
   modelMigrationTaskManifestBindings.value = {}
   modelReleaseDdlPlan.value = null
   modelReleaseDdlPlanLoading.value = null
