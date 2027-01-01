@@ -119,6 +119,46 @@ public class DataModelController {
                 modelId, minimumAgeDays, page, pageSize), traceId(request));
     }
 
+    @GetMapping("/{modelId}/retention-policy")
+    public ApiResponse<ModelRecordQueryService.RetentionPolicyOverview> retentionPolicy(
+            @PathVariable @Min(1) long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.retentionPolicy(modelId), traceId(request));
+    }
+
+    @PostMapping("/{modelId}/retention-policy")
+    public ApiResponse<ModelRecordQueryService.RetentionPolicyVersion> proposeRetentionPolicy(
+            @PathVariable @Min(1) long modelId, @Valid @RequestBody RetentionPolicyProposalRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.proposeRetentionPolicy(
+                modelId, body.minimumAgeDays(), body.reason()), traceId(request));
+    }
+
+    @PostMapping("/retention-policy-versions/{policyVersionId}/approve")
+    public ApiResponse<ModelRecordQueryService.RetentionPolicyDecision> approveRetentionPolicy(
+            @PathVariable @Min(1) long policyVersionId, @Valid @RequestBody MigrationDecisionRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.decideRetentionPolicy(policyVersionId, "APPROVED", body.note()),
+                traceId(request));
+    }
+
+    @PostMapping("/retention-policy-versions/{policyVersionId}/reject")
+    public ApiResponse<ModelRecordQueryService.RetentionPolicyDecision> rejectRetentionPolicy(
+            @PathVariable @Min(1) long policyVersionId, @Valid @RequestBody MigrationDecisionRequest body,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.decideRetentionPolicy(policyVersionId, "REJECTED", body.note()),
+                traceId(request));
+    }
+
+    @GetMapping("/{modelId}/records/deleted/retention-preview/current")
+    public ApiResponse<ModelRecordQueryService.DeletedRetentionPreview> deletedRetentionPreviewUsingPolicy(
+            @PathVariable @Min(1) long modelId,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.previewDeletedRetentionUsingPolicy(modelId, page, pageSize),
+                traceId(request));
+    }
+
     @GetMapping("/{modelId}/records/{recordId}")
     public ApiResponse<java.util.Map<String, Object>> record(
             @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
@@ -383,6 +423,9 @@ public class DataModelController {
 
     public record PublishRequest(@Min(1) int expectedVersion) { }
     public record MigrationDecisionRequest(@Size(max = 1000) String note) { }
+    public record RetentionPolicyProposalRequest(
+            @Min(30) @Max(3650) int minimumAgeDays,
+            @NotBlank @Size(max = 1000) String reason) { }
     public record ExecutionAttemptRequest(
             @NotBlank @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._:-]{7,127}") String idempotencyKey) { }
 
