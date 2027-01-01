@@ -83,7 +83,7 @@ class ModelRecordQueryServiceTest {
         assertTrue(predicate.sql().contains("target_row.\"notes\""));
         assertFalse(predicate.sql().contains("tax_identifier"));
         assertFalse(predicate.sql().contains("target_row.\"age\""));
-        assertEquals(List.of("%a!!!_!%%", "%a!!!_!%%"), predicate.parameters());
+        assertEquals(List.of("%a!!!_!%%", "%a!!!_!%%", "%a!!!_!%%"), predicate.parameters());
 
         var fallback = ModelRecordQueryService.relationOptionsSearchPredicate(
                 List.of(), "target_row.\"id\"", "42");
