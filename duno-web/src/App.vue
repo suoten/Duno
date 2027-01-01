@@ -1593,6 +1593,12 @@ async function loadDataModels() {
   }
 }
 async function openRegisteredModelPage(item: NavigationItem) {
+  runtimeRecordRelease.value = null
+  runtimeRecordPage.value = null
+  runtimeRecordEditorOpen.value = false
+  runtimeRecordEditing.value = null
+  modelCrudContract.value = null
+  modelReleases.value = []
   if (item.modelId === null) {
     runtimeRecordError.value = '该业务数据页面缺少模型绑定，请联系菜单管理员修复注册项。'
     return
@@ -3674,13 +3680,13 @@ watch(securityTab, (tab) => {
             </div>
             <div v-if="pageRegistryError" class="feedback error-feedback" role="alert"><strong>页面注册操作失败</strong><p>{{ pageRegistryError }}</p></div>
             <div v-if="pageRegistryMessage" class="action-success" role="status">{{ pageRegistryMessage }}</div>
-            <div class="table-scroll"><table><thead><tr><th>页面标识</th><th>名称</th><th>站内路径</th><th>组件白名单</th><th>状态</th><th>操作</th></tr></thead><tbody>
+            <div class="table-scroll"><table><thead><tr><th>页面标识</th><th>名称</th><th>站内路径</th><th>组件白名单</th><th>绑定模型</th><th>状态</th><th>操作</th></tr></thead><tbody>
               <tr v-for="pageItem in pageRegistry" :key="pageItem.pageKey">
-                <td><strong>{{ pageItem.pageKey }}</strong></td><td>{{ pageItem.label }}</td><td><code>{{ pageItem.routePath }}</code></td><td>{{ pageItem.componentKey }}</td>
+                <td><strong>{{ pageItem.pageKey }}</strong></td><td>{{ pageItem.label }}</td><td><code>{{ pageItem.routePath }}</code></td><td>{{ pageItem.componentKey }}</td><td>{{ pageItem.modelId ?? '—' }}</td>
                 <td><span class="user-status" :class="pageItem.status.toLowerCase()">{{ pageItem.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td>
                 <td><button v-if="canManageMenus && pageItem.status === 'ACTIVE'" class="text-button" type="button" @click="editPageRegistration(pageItem)">编辑</button><button v-if="canManageMenus" class="text-button" type="button" @click="togglePageRegistration(pageItem)">{{ pageItem.status === 'ACTIVE' ? '停用' : '启用' }}</button></td>
               </tr>
-              <tr v-if="!pageRegistry.length"><td colspan="6" class="empty-state">暂无页面注册。</td></tr>
+              <tr v-if="!pageRegistry.length"><td colspan="7" class="empty-state">暂无页面注册。</td></tr>
             </tbody></table></div>
             <div v-if="canManageMenus" class="page-toolbar"><p>新增页面只能选择当前前端已打包的六种组件；一个组件可被多个独立页面标识复用。</p><button class="primary-button" type="button" @click="createPageRegistration">注册页面</button></div>
           </template>
