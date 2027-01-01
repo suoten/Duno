@@ -1625,8 +1625,10 @@ jobs:
           permission_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_permission WHERE permission_code NOT LIKE 'data.%'")
           grant_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_role_permission")
           position_table=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT to_regclass('public.duno_position') IS NOT NULL AND to_regclass('public.duno_user_position') IS NOT NULL")
-          test "$permission_count" -eq 15
-          test "$grant_count" -eq 15
+          menu_admin_grants=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_role_permission rp JOIN duno_role r ON r.id = rp.role_id JOIN duno_permission p ON p.id = rp.permission_id WHERE r.role_code = 'sec_admin' AND p.permission_code IN ('security.menu.read', 'security.menu.manage')")
+          test "$permission_count" -eq 17
+          test "$grant_count" -eq 17
+          test "$menu_admin_grants" -eq 2
           test "$position_table" = "t"
       - name: Verify developer model draft schema
         env:
