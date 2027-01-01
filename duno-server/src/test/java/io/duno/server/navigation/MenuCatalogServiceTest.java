@@ -29,7 +29,7 @@ class MenuCatalogServiceTest {
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any())).thenReturn(List.of(
                 menu(2, "child", 1L, null, 10),
                 menu(1, "parent", null, PermissionCodes.Security.ROLE_READ, 20)));
-        when(authorization.currentUserPermissions(any())).thenReturn(Set.of());
+        when(authorization.currentUserPermissions()).thenReturn(Set.of());
 
         MenuCatalogService.MenuCatalog result = service.visibleMenus();
 
@@ -41,7 +41,7 @@ class MenuCatalogServiceTest {
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any())).thenReturn(List.of(
                 menu(2, "child", 1L, null, 10),
                 menu(1, "parent", null, PermissionCodes.Security.ROLE_READ, 20)));
-        when(authorization.currentUserPermissions(any()))
+        when(authorization.currentUserPermissions())
                 .thenReturn(Set.of(PermissionCodes.Security.ROLE_READ));
 
         MenuCatalogService.MenuCatalog result = service.visibleMenus();
@@ -55,7 +55,7 @@ class MenuCatalogServiceTest {
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any()))
                 .thenReturn(List.of(menuWithRequirements(3, "reports-any", List.of(
                         PermissionCodes.Security.ROLE_READ, PermissionCodes.Security.ROLE_MANAGE), "ANY")));
-        when(authorization.currentUserPermissions(any())).thenReturn(Set.of(PermissionCodes.Security.ROLE_READ));
+        when(authorization.currentUserPermissions()).thenReturn(Set.of(PermissionCodes.Security.ROLE_READ));
 
         MenuCatalogService.MenuCatalog result = service.visibleMenus();
 
@@ -68,7 +68,7 @@ class MenuCatalogServiceTest {
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any()))
                 .thenReturn(List.of(menuWithRequirements(4, "reports-all", List.of(
                         PermissionCodes.Security.ROLE_READ, PermissionCodes.Security.ROLE_MANAGE), "ALL")));
-        when(authorization.currentUserPermissions(any())).thenReturn(Set.of(PermissionCodes.Security.ROLE_READ));
+        when(authorization.currentUserPermissions()).thenReturn(Set.of(PermissionCodes.Security.ROLE_READ));
 
         MenuCatalogService.MenuCatalog result = service.visibleMenus();
 
@@ -80,7 +80,7 @@ class MenuCatalogServiceTest {
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any()))
                 .thenReturn(List.of(menuWithRequirements(5, "reports-all", List.of(
                         PermissionCodes.Security.ROLE_READ, PermissionCodes.Security.ROLE_MANAGE), "ALL")));
-        when(authorization.currentUserPermissions(any())).thenReturn(Set.of(
+        when(authorization.currentUserPermissions()).thenReturn(Set.of(
                 PermissionCodes.Security.ROLE_READ, PermissionCodes.Security.ROLE_MANAGE));
 
         MenuCatalogService.MenuCatalog result = service.visibleMenus();
