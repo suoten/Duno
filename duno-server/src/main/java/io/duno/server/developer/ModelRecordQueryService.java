@@ -795,6 +795,13 @@ public class ModelRecordQueryService {
             throw new IllegalStateException("最新清理复核未通过或已不再匹配已批准批次");
         }
 
+        long actorId = context.scope().actorId();
+        if (actorId == ((Number) batch.get("requested_by")).longValue()
+                || actorId == ((Number) batch.get("decided_by")).longValue()
+                || actorId == ((Number) preflight.get("performed_by")).longValue()) {
+            throw new IdentityAccessDeniedException("执行授权人必须区别于批次申请人、批次审批人和最新复核执行人");
+        }
+
         List<DeletedRetentionCandidate> current = queryRetentionCandidates(
                 context, ((Number) batch.get("minimum_age_days")).intValue(), 5001);
         String currentSnapshot;
