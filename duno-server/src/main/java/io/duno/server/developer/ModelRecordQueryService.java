@@ -492,13 +492,15 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
-    public CleanupPreflight preflightCleanupBatch(long cleanupBatchId) {
+    public CleanupPreflight preflightCleanupBatch(long modelId, long cleanupBatchId) {
         if (cleanupBatchId < 1) throw new IllegalArgumentException("清理批次 ID 无效");
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
-        Long modelId = jdbc.query("""
+        Long batchModelId = jdbc.query("""
                 SELECT model_id FROM duno_data_model_cleanup_batch WHERE id = ?
                 """, rs -> rs.next() ? rs.getLong(1) : null, cleanupBatchId);
-        if (modelId == null) throw new IllegalArgumentException("清理批次不存在");
+        if (batchModelId == null || batchModelId.longValue() != modelId) {
+            throw new IllegalArgumentException("清理批次不存在");
+        }
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
         lockModelRow(modelId);
         context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
