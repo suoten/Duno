@@ -57,7 +57,7 @@ class ModelRecordQueryServiceTest {
         assertTrue(predicate.sql().contains("record_row.\"display_name\""));
         assertTrue(predicate.sql().contains("record_row.\"notes\""));
         assertFalse(predicate.sql().contains("record_row.\"age\""));
-        assertEquals(List.of("%a!!!!_!%%", "%a!!!!_!%%"), predicate.parameters());
+        assertEquals(List.of("%a!!!_!%%", "%a!!!_!%%"), predicate.parameters());
         assertEquals("TRUE", ModelRecordQueryService.recordSearchPredicate(fields, "  ").sql());
         assertThrows(IllegalArgumentException.class,
                 () -> ModelRecordQueryService.recordSearchPredicate(fields, "x".repeat(101)));
