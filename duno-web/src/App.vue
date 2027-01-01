@@ -166,7 +166,7 @@ async function editMenuItem(item: MenuRecord) {
   const label = window.prompt('修改菜单名称', item.label)?.trim()
   if (!label || label === item.label) return
   await saveMenuItem(`/api/v1/system/menus/${encodeURIComponent(item.code)}`, 'PUT', {
-    expectedVersion: item.version, code: item.code, parentCode: null, label,
+    expectedVersion: item.version, code: item.code, parentCode: item.parentId ? menuRecords.value.find((candidate) => candidate.id === item.parentId)?.code ?? null : null, label,
     icon: item.icon, pageKey: item.pageKey, requiredPermissionCode: item.requiredPermissionCode,
     sortOrder: item.sortOrder,
   })
