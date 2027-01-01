@@ -588,6 +588,8 @@ public class ModelRecordQueryService {
 
     @Transactional
     public List<CleanupPreflight> cleanupPreflights(long modelId, long cleanupBatchId) {
+        if (modelId < 1) throw new IllegalArgumentException("数据模型 ID 无效");
+        if (cleanupBatchId < 1) throw new IllegalArgumentException("清理批次 ID 无效");
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
         Map<String, Object> batch;
         try {
