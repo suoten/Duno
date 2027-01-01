@@ -1166,6 +1166,7 @@ const selectedCleanupBatch = ref<CleanupBatch | null>(null)
 const cleanupBatchDetailLoading = ref<number | null>(null)
 const cleanupPreflights = ref<CleanupPreflight[]>([])
 const cleanupPreflightsLoading = ref(false)
+const cleanupPreflightBatchId = ref<number | null>(null)
 const cleanupPreflightBusy = ref<number | null>(null)
 const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
 const modelReleaseDdlPlanLoading = ref<number | null>(null)
@@ -1262,6 +1263,7 @@ async function openDataModel(modelId: number) {
   cleanupBatchDetailLoading.value = null
   cleanupPreflights.value = []
   cleanupPreflightsLoading.value = false
+  cleanupPreflightBatchId.value = null
   cleanupPreflightBusy.value = null
   modelMigrationTaskManifestBindings.value = {}
   modelReleaseDdlPlan.value = null
@@ -1400,6 +1402,8 @@ async function createCleanupBatch() {
 async function loadCleanupBatch(batchId: number) {
   if (modelDraftId.value === null || cleanupBatchDetailLoading.value !== null) return
   const modelId = modelDraftId.value
+  cleanupPreflights.value = []
+  cleanupPreflightBatchId.value = batchId
   cleanupBatchDetailLoading.value = batchId
   try {
     const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-batches/' + batchId, {
@@ -1416,8 +1420,9 @@ async function loadCleanupBatch(batchId: number) {
   }
 }
 async function loadCleanupPreflights(batchId: number) {
-  if (modelDraftId.value === null || cleanupPreflightsLoading.value) return
+  if (modelDraftId.value === null) return
   const modelId = modelDraftId.value
+  cleanupPreflightBatchId.value = batchId
   cleanupPreflightsLoading.value = true
   try {
     const response = await fetch('/api/v1/developer/models/' + modelId
@@ -1426,7 +1431,8 @@ async function loadCleanupPreflights(batchId: number) {
     })
     const body = await response.json() as ApiEnvelope<CleanupPreflight[]>
     if (!response.ok || !body.success) throw new Error(body.message || '读取清理前复核历史失败。')
-    if (modelDraftId.value === modelId) cleanupPreflights.value = body.data
+    if (modelDraftId.value === modelId && cleanupPreflightBatchId.value === batchId
+      && selectedCleanupBatch.value?.id === batchId) cleanupPreflights.value = body.data
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '读取清理前复核历史失败。'
   } finally {
@@ -1445,7 +1451,8 @@ async function preflightCleanupBatch(batchId: number) {
     })
     const body = await response.json() as ApiEnvelope<CleanupPreflight>
     if (!response.ok || !body.success) throw new Error(body.message || '清理前复核失败。')
-    if (modelDraftId.value === modelId) {
+    if (modelDraftId.value === modelId && cleanupPreflightBatchId.value === batchId
+      && selectedCleanupBatch.value?.id === batchId) {
       cleanupPreflights.value = [body.data, ...cleanupPreflights.value.filter(item => item.id !== body.data.id)]
     }
   } catch (cause) {
