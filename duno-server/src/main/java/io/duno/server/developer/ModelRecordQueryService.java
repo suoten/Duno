@@ -1756,6 +1756,23 @@ public class ModelRecordQueryService {
         }
     }
 
+    static String relationTargetValidationSql(String tableName, String targetFieldCode,
+                                               String scopePredicate) {
+        if (tableName == null || !tableName.matches("duno_biz_[a-z][a-z0-9_]*_[0-9a-f]{8}")
+                || targetFieldCode == null
+                || !("id".equals(targetFieldCode) || targetFieldCode.matches("[a-z][a-z0-9_]{0,62}"))
+                || scopePredicate == null || scopePredicate.isBlank()) {
+            throw new IllegalArgumentException("关联目标校验契约无效");
+        }
+        // Hold a shared row lock until the source mutation commits. This serializes
+        // relation writes against target updates/soft-deletes and prevents a target
+        // from becoming inactive between validation and the source INSERT/UPDATE.
+        return "SELECT 1 FROM \"" + tableName + "\" target_row"
+                + " WHERE target_row.\"" + targetFieldCode + "\" = ? AND ("
+                + scopePredicate + ") AND " + activeRecordPredicate("target_row")
+                + " LIMIT 1 FOR SHARE OF target_row";
+    }
+
     private void validateRelationTargets(ReleaseContract sourceContract, Map<String, Object> values) {
         for (DataModelRelationService.RelationDefinition relation : sourceContract.relations()) {
             if (!values.containsKey(relation.sourceFieldCode())) continue;
@@ -1771,9 +1788,8 @@ public class ModelRecordQueryService {
             requireRelationTargetFieldReadPermission(target.contract(), relation.targetFieldCode());
             ModelRecordDataScopeSql.SqlPredicate predicate =
                     ModelRecordDataScopeSql.forAlias("target_row", target.scope());
-            String sql = "SELECT 1 FROM \"" + target.contract().tableName() + "\" target_row"
-                    + " WHERE target_row.\"" + relation.targetFieldCode() + "\" = ? AND "
-                    + "(" + predicate.sql() + ") AND " + activeRecordPredicate("target_row") + " LIMIT 1";
+            String sql = relationTargetValidationSql(target.contract().tableName(),
+                    relation.targetFieldCode(), predicate.sql());
             List<Object> parameters = new ArrayList<>();
             parameters.add(targetValue);
             parameters.addAll(predicate.parameters());
