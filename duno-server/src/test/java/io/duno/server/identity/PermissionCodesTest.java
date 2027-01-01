@@ -32,7 +32,7 @@ class PermissionCodesTest {
             }
         }
 
-        assertEquals(13, codes.size(), "Permission constants must match the permission catalog");
+        assertEquals(15, codes.size(), "Permission constants must match the permission catalog");
     }
     @Test
     void fieldPermissionCodesAreStableAndFitCatalogColumn() {
