@@ -2543,6 +2543,7 @@ async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNod
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
       throw new Error('关联记录缺少有效版本号，已停止编辑。')
     }
+    const serverRecord = body.data as Record<string, unknown> & { version: number }
     const writableFields = node.contract.fields.filter(field =>
       (field.readPermission === null || hasPermission(field.readPermission))
       && (field.writePermission === null || hasPermission(field.writePermission)))
@@ -2551,7 +2552,7 @@ async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNod
     ]))
     runtimeRelationEditor.value = {
       modelId: node.modelId, releaseNumber: node.releaseNumber, recordId: node.recordId,
-      expectedVersion, nodeKey, record: body.data, contract: node.contract, values,
+      expectedVersion, nodeKey, record: serverRecord, contract: node.contract, values,
       relationOptions: {}, relationSearch: {}, relationOptionsLoading: {},
       relationOptionsErrors: {}, relationOptionsRequestIds: {},
     }
@@ -2669,7 +2670,7 @@ async function reloadRuntimeRelationRecord() {
       (field.readPermission === null || hasPermission(field.readPermission))
       && (field.writePermission === null || hasPermission(field.writePermission)))
     const values = Object.fromEntries(writableFields.map(field => [
-      field.fieldCode, body.data[field.fieldCode] ?? '',
+      field.fieldCode, serverRecord[field.fieldCode] ?? '',
     ]))
     runtimeRelationEditor.value = {
       ...editor, record: serverRecord, expectedVersion, values,
@@ -2745,15 +2746,16 @@ async function saveRuntimeRelationRecord() {
       throw new Error(body.message || '关联记录更新失败。')
     }
     runtimeRelationEditorConflict.value = false
-    let nextRecord = { ...editor.record, ...values, version: body.data.version }
+    let nextRecord: typeof editor.record = { ...editor.record, ...values, version: body.data.version }
     try {
       const refreshed = await fetch('/api/v1/developer/models/' + editor.modelId + '/records/' + editor.recordId, {
         credentials: 'same-origin', headers: { Accept: 'application/json' },
       })
       const refreshedBody = await refreshed.json() as ApiEnvelope<Record<string, unknown>>
+      const refreshedRecord = refreshedBody.data as Record<string, unknown> & { version: number }
       if (refreshed.ok && refreshedBody.success
-          && Number(refreshedBody.data.version) >= Number(body.data.version)) {
-        nextRecord = refreshedBody.data
+          && Number(refreshedRecord.version) >= Number(body.data.version)) {
+        nextRecord = refreshedRecord
       } else {
         runtimeRelationEditorError.value = '记录已保存，但服务器最新数据暂时无法重新读取；导航已使用本次提交结果，请稍后刷新。'
       }
