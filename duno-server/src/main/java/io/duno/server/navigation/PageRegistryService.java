@@ -41,6 +41,7 @@ public class PageRegistryService {
     @Transactional
     public PageRecord create(PageWrite body) {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
+        lockPageMenuCatalog();
         validate(body);
         String actor = actorName();
         jdbc.update("""
@@ -54,6 +55,7 @@ public class PageRegistryService {
     @Transactional
     public PageRecord update(String pageKey, long expectedVersion, PageUpdate body) {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
+        lockPageMenuCatalog();
         if (pageKey == null || !KEY.matcher(pageKey).matches()) throw new IllegalArgumentException("页面标识无效");
         if (body == null) throw new IllegalArgumentException("页面更新内容不能为空");
         validateRoute(body.routePath());
@@ -74,6 +76,7 @@ public class PageRegistryService {
     @Transactional
     public PageRecord changeStatus(String pageKey, long expectedVersion, String status) {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
+        lockPageMenuCatalog();
         if (!Set.of("ACTIVE", "DISABLED").contains(status)) throw new IllegalArgumentException("页面状态无效");
         if ("DISABLED".equals(status)) {
             Integer references = jdbc.queryForObject("""
@@ -93,6 +96,10 @@ public class PageRegistryService {
         audit(actorName(), "ACTIVE".equals(status) ? "PAGE_REGISTRY_ENABLED" : "PAGE_REGISTRY_DISABLED",
                 pageKey, null, null);
         return find(pageKey);
+    }
+
+    private void lockPageMenuCatalog() {
+        jdbc.execute("SELECT pg_advisory_xact_lock(108, 1)");
     }
 
     private void validate(PageWrite body) {
