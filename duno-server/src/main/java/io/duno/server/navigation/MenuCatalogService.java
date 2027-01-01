@@ -22,9 +22,6 @@ import java.util.regex.Pattern;
 @Service
 public class MenuCatalogService {
     private static final Pattern CODE = Pattern.compile("[a-z][a-z0-9_.-]{1,63}");
-    private static final Set<String> PAGE_KEYS = Set.of(
-            "overview", "identity", "security", "developer", "backups", "audit");
-
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
 
@@ -168,6 +165,14 @@ public class MenuCatalogService {
                 throw new IllegalArgumentException("请先停用该菜单下的启用子菜单，再停用父级菜单");
             }
         } else {
+            Integer registeredPage = jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM duno_page_registry
+                     WHERE page_key = (SELECT page_key FROM duno_menu_item WHERE id = ?)
+                       AND status = 'ACTIVE'
+                    """, Integer.class, id);
+            if (registeredPage == null || registeredPage != 1) {
+                throw new IllegalArgumentException("页面未注册或已停用，不能启用菜单");
+            }
             Long parentId = jdbc.queryForObject(
                     "SELECT parent_id FROM duno_menu_item WHERE id = ?",
                     (rs, n) -> (Long) rs.getObject(1), id);
@@ -289,7 +294,14 @@ public class MenuCatalogService {
         if (body == null || body.code() == null || !CODE.matcher(body.code()).matches()) throw new IllegalArgumentException("菜单编码无效");
         if (body.label() == null || body.label().isBlank() || body.label().length() > 128) throw new IllegalArgumentException("菜单名称无效");
         if (body.icon() == null || body.icon().length() > 64) throw new IllegalArgumentException("菜单图标编码无效");
-        if (!PAGE_KEYS.contains(body.pageKey())) throw new IllegalArgumentException("页面标识尚未注册");
+        if (body.pageKey() == null || body.pageKey().isBlank()) throw new IllegalArgumentException("页面标识无效");
+        Integer registeredPage = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM duno_page_registry
+                 WHERE page_key = ? AND status = 'ACTIVE'
+                """, Integer.class, body.pageKey());
+        if (registeredPage == null || registeredPage != 1) {
+            throw new IllegalArgumentException("页面标识尚未注册或已停用");
+        }
         if (body.sortOrder() < 0 || body.sortOrder() > 100000) throw new IllegalArgumentException("菜单排序值无效");
         if (body.requiredPermissionCode() != null && body.requiredPermissionCode().isBlank()) throw new IllegalArgumentException("权限编码无效");
     }
