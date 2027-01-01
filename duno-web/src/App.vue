@@ -2410,6 +2410,17 @@ async function startRuntimeRecordEdit(record: Record<string, unknown>) {
         : { relationCode: relation.relationCode, targetModelId: relation.targetModelId,
             targetFieldCode: relation.targetFieldCode, labelFieldCode: null, options: [option] }
     })
+    for (const relation of relations) {
+      const currentValue = body.data[relation.sourceFieldCode]
+      if (currentValue === null || currentValue === undefined || currentValue === '') continue
+      const existing = options[relation.relationCode]
+      if (existing?.options.some(item => String(item.value) === String(currentValue))) continue
+      const fallback = { value: currentValue, label: '当前关联记录 · ' + String(currentValue) }
+      options[relation.relationCode] = existing
+        ? { ...existing, options: [fallback, ...existing.options] }
+        : { relationCode: relation.relationCode, targetModelId: relation.targetModelId,
+            targetFieldCode: relation.targetFieldCode, labelFieldCode: null, options: [fallback] }
+    }
     runtimeRelationOptions.value = options
     runtimeRecordEditorOpen.value = true
   } catch (cause) {
