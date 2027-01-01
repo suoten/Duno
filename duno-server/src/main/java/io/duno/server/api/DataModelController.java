@@ -165,6 +165,13 @@ public class DataModelController {
         return ApiResponse.ok(recordQueries.cleanupBatches(modelId), traceId(request));
     }
 
+    @GetMapping("/{modelId}/cleanup-batches/{cleanupBatchId}")
+    public ApiResponse<ModelRecordQueryService.CleanupBatch> cleanupBatch(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long cleanupBatchId,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.cleanupBatch(modelId, cleanupBatchId), traceId(request));
+    }
+
     @PostMapping("/{modelId}/cleanup-batches/current")
     public ApiResponse<ModelRecordQueryService.CleanupBatch> createCleanupBatch(
             @PathVariable @Min(1) long modelId, HttpServletRequest request) {
