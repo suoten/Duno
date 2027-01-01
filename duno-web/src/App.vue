@@ -35,6 +35,8 @@ const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon:
 const navigationPermissions = ref<string[]>([])
 const navigationLoading = ref(false)
 const canReadRoles = computed(() => navigationPermissions.value.includes('security.role.read'))
+const canReadMenus = computed(() => navigationPermissions.value.includes('security.menu.read'))
+const canManageMenus = computed(() => navigationPermissions.value.includes('security.menu.manage'))
 const title = computed(() => sections.value.find((item) => item.id === activeSection.value)?.label ?? '总览')
 const keyword = ref('')
 const status = ref('')
@@ -119,14 +121,79 @@ async function loadNavigation() {
     navigationPermissions.value = body.data.grantedPermissionCodes
     if (!sections.value.some((item) => item.id === activeSection.value)) activeSection.value = 'overview'
     if (!navigationPermissions.value.includes('security.role.read') && securityTab.value === 'roles') {
-      securityTab.value = 'mfa'
+      securityTab.value = navigationPermissions.value.includes('security.menu.read') ? 'menus' : 'mfa'
     }
+    if (navigationPermissions.value.includes('security.menu.read')) await loadMenuCatalog()
   } catch {
     sections.value = [{ id: 'overview', label: '总览', icon: '◫' }]
     navigationPermissions.value = []
     activeSection.value = 'overview'
   } finally {
     navigationLoading.value = false
+  }
+}
+
+async function loadMenuCatalog() {
+  if (!canReadMenus.value || menuLoading.value) return
+  menuLoading.value = true
+  menuError.value = ''
+  try {
+    const response = await fetch('/api/v1/system/menus', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    const body = await response.json() as ApiEnvelope<MenuRecord[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '菜单目录读取失败。')
+    menuRecords.value = body.data
+  } catch (cause) {
+    menuError.value = cause instanceof Error ? cause.message : '菜单目录读取失败。'
+  } finally {
+    menuLoading.value = false
+  }
+}
+async function createMenuItem() {
+  if (!canManageMenus.value) return
+  const code = window.prompt('菜单编码（例如 reports）')?.trim()
+  if (!code) return
+  const label = window.prompt('菜单名称')?.trim()
+  if (!label) return
+  const pageKey = window.prompt('页面标识（overview / identity / security / developer / backups / audit）')?.trim()
+  if (!pageKey) return
+  await saveMenuItem('/api/v1/system/menus', 'POST', {
+    code, parentCode: null, label, icon: '▦', pageKey,
+    requiredPermissionCode: null, sortOrder: 100,
+  })
+}
+async function editMenuItem(item: MenuRecord) {
+  if (!canManageMenus.value) return
+  const label = window.prompt('修改菜单名称', item.label)?.trim()
+  if (!label || label === item.label) return
+  await saveMenuItem(`/api/v1/system/menus/${encodeURIComponent(item.code)}`, 'PUT', {
+    expectedVersion: item.version, code: item.code, parentCode: null, label,
+    icon: item.icon, pageKey: item.pageKey, requiredPermissionCode: item.requiredPermissionCode,
+    sortOrder: item.sortOrder,
+  })
+}
+async function toggleMenuItem(item: MenuRecord) {
+  if (!canManageMenus.value) return
+  const status = item.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'
+  await saveMenuItem(`/api/v1/system/menus/${encodeURIComponent(item.code)}/status`, 'PATCH', {
+    expectedVersion: item.version, status,
+  })
+}
+async function saveMenuItem(url: string, method: string, payload: unknown) {
+  menuError.value = ''
+  menuMessage.value = ''
+  try {
+    const response = await fetch(url, {
+      method, credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const body = await response.json() as ApiEnvelope<MenuRecord>
+    if (!response.ok || !body.success) throw new Error(body.message || '菜单保存失败。')
+    menuMessage.value = '菜单配置已保存，导航将在刷新后按新权限重新计算。'
+    await loadMenuCatalog()
+    await loadNavigation()
+  } catch (cause) {
+    menuError.value = cause instanceof Error ? cause.message : '菜单保存失败。'
   }
 }
 
@@ -321,7 +388,12 @@ async function disablePosition(position: Position) {
 
 
 type MfaStatus = { enabled: boolean; confirmed: boolean; pending: boolean; pendingExpiresAt: string | null }
-const securityTab = ref<'roles' | 'mfa' | 'sessions'>('roles')
+const securityTab = ref<'roles' | 'menus' | 'mfa' | 'sessions'>('roles')
+type MenuRecord = { id: number; code: string; parentId: number | null; label: string; icon: string; pageKey: string; requiredPermissionCode: string | null; sortOrder: number; status: 'ACTIVE' | 'DISABLED'; version: number }
+const menuRecords = ref<MenuRecord[]>([])
+const menuLoading = ref(false)
+const menuError = ref('')
+const menuMessage = ref('')
 type UserSession = { sessionToken: string; createdAt: string; lastSeenAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null; revoked: boolean; current: boolean }
 const userSessions = ref<UserSession[]>([])
 const sessionsLoading = ref(false)
@@ -3092,6 +3164,7 @@ watch(securityTab, (tab) => {
         <template v-else-if="activeSection === 'security'">
           <div class="security-tabs" role="tablist" aria-label="安全中心功能">
             <button v-if="canReadRoles" type="button" role="tab" :aria-selected="securityTab === 'roles'" :class="{ active: securityTab === 'roles' }" @click="securityTab = 'roles'">角色与权限</button>
+            <button v-if="canReadMenus" type="button" role="tab" :aria-selected="securityTab === 'menus'" :class="{ active: securityTab === 'menus' }" @click="securityTab = 'menus'; loadMenuCatalog()">菜单管理</button>
             <button type="button" role="tab" :aria-selected="securityTab === 'mfa'" :class="{ active: securityTab === 'mfa' }" @click="securityTab = 'mfa'">多因素认证</button>
             <button type="button" role="tab" :aria-selected="securityTab === 'sessions'" :class="{ active: securityTab === 'sessions' }" @click="securityTab = 'sessions'">登录会话</button>
           </div>
@@ -3151,6 +3224,24 @@ watch(securityTab, (tab) => {
                 <div v-else class="role-detail-empty"><span class="placeholder-icon">◇</span><strong>选择一个角色</strong><p>从左侧角色目录选择角色，查看权限并进行授权管理。</p></div>
               </section>
             </div>
+          </template>
+          <template v-else-if="securityTab === 'menus' && canReadMenus">
+            <div class="page-toolbar">
+              <div><h2>工作台菜单目录</h2><p>菜单数据由数据库维护；页面标识仍受服务端注册表约束，菜单可见性不替代业务 API 授权。</p></div>
+              <button class="primary-button" type="button" :disabled="menuLoading" @click="loadMenuCatalog">{{ menuLoading ? '正在加载…' : '刷新目录' }}</button>
+            </div>
+            <div v-if="menuError" class="feedback error-feedback" role="alert"><strong>菜单管理暂不可用</strong><p>{{ menuError }}</p></div>
+            <div v-if="menuMessage" class="feedback success-feedback" role="status">{{ menuMessage }}</div>
+            <div class="table-scroll"><table><thead><tr><th>菜单</th><th>页面</th><th>所需权限</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
+              <tr v-for="item in menuRecords" :key="item.code">
+                <td><strong>{{ item.label }}</strong><div class="muted">{{ item.code }} · #{{ item.id }}</div></td>
+                <td>{{ item.pageKey }}</td><td>{{ item.requiredPermissionCode || '登录可见' }}</td><td>{{ item.sortOrder }}</td>
+                <td><span class="user-status" :class="item.status.toLowerCase()">{{ item.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td>
+                <td><button v-if="canManageMenus" class="text-button" type="button" @click="editMenuItem(item)">编辑</button><button v-if="canManageMenus" class="text-button" type="button" @click="toggleMenuItem(item)">{{ item.status === 'ACTIVE' ? '停用' : '启用' }}</button></td>
+              </tr>
+              <tr v-if="!menuRecords.length"><td colspan="6" class="empty-state">暂无菜单配置。</td></tr>
+            </tbody></table></div>
+            <div v-if="canManageMenus" class="page-toolbar"><p>当前仅允许注册页面标识：overview、identity、security、developer、backups、audit。</p><button class="primary-button" type="button" @click="createMenuItem">新增菜单</button></div>
           </template>
           <template v-else-if="securityTab === 'mfa'">
             <div class="page-toolbar">
