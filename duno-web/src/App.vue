@@ -48,6 +48,8 @@ const canReadMenus = computed(() => navigationPermissions.value.includes('securi
 const canManageMenus = computed(() => navigationPermissions.value.includes('security.menu.manage'))
 const title = computed(() => sections.value.find((item) => item.id === activeSection.value)?.label ?? '总览')
 const activeComponent = computed(() => sections.value.find((item) => item.id === activeSection.value)?.componentKey ?? 'overview')
+const activeModelNavigationItem = computed(() => sections.value.find((item) => item.id === activeSection.value && item.componentKey === 'model-records') ?? null)
+function refreshActiveModelPage() { if (activeModelNavigationItem.value) void openRegisteredModelPage(activeModelNavigationItem.value) }
 function navigateToComponent(componentKey: string) {
   const destination = sections.value.find((item) => item.componentKey === componentKey)
   if (destination) navigateToMenu(destination)
@@ -3822,7 +3824,7 @@ watch(securityTab, (tab) => {
         <template v-else-if="activeComponent === 'model-records'">
           <div class="page-toolbar">
             <div><h2>{{ title }}</h2><p>这是绑定在线数据模型的通用业务数据页面。记录操作始终由模型级、字段级和行级服务端权限控制。</p></div>
-            <button class="primary-button" type="button" :disabled="runtimeRecordPageLoading" @click="activeSection = activeSection; openRegisteredModelPage(sections.find(item => item.id === activeSection)!)">刷新业务数据</button>
+            <button class="primary-button" type="button" :disabled="runtimeRecordPageLoading" @click="refreshActiveModelPage">刷新业务数据</button>
           </div>
           <div v-if="runtimeRecordError" class="feedback error-feedback" role="alert"><strong>业务数据页面暂不可用</strong><p>{{ runtimeRecordError }}</p></div>
           <div v-if="runtimeRecordPage" class="security-note">已载入模型 {{ runtimeRecordPage.modelCode }} · 发布版本 v{{ runtimeRecordPage.releaseNumber }}。业务数据操作窗口已打开；关闭窗口后可从此页面重新进入。</div>
