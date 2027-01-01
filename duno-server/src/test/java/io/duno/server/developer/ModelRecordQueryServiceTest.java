@@ -141,6 +141,10 @@ class ModelRecordQueryServiceTest {
                 any(Object[].class));
         verify(jdbc).queryForList(argThat(sql -> sql.contains("record_row.created_by = ?")
                 && !sql.contains("tax_identifier")), any(Object[].class));
+        verify(jdbc).update(contains("INSERT INTO duno_security_event"),
+                eq("DATA_MODEL_SENSITIVE_FIELD_ACCESS"), eq(7L), eq(7L), eq(9L),
+                eq(modelCode), eq(1), eq(digest), isNull(), eq("LIST"),
+                eq("[]"), eq("[\\"tax_identifier\\"]"), eq(1));
     }
 
     @Test
