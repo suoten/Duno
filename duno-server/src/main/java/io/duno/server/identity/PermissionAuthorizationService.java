@@ -7,6 +7,10 @@ import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.List;
+import java.util.Set;
+
 /**
  * Performs database-backed permission checks for the currently authenticated principal.
  * The caller cannot supply an actor id or username, preventing identity substitution
@@ -54,6 +58,41 @@ public class PermissionAuthorizationService {
                    AND p.permission_code = ?
                 """, Integer.class, authentication.getName(), permissionCode);
         return granted != null && granted > 0;
+    }
+
+    /**
+     * Returns only the requested permission codes currently granted to the authenticated user.
+     * The candidate set is supplied by trusted server code and all values remain SQL parameters.
+     */
+    @Transactional(readOnly = true)
+    public Set<String> currentUserPermissions(Collection<String> permissionCodes) {
+        if (permissionCodes == null || permissionCodes.stream().anyMatch(code -> code == null || code.isBlank())) {
+            throw new IllegalArgumentException("权限编码集合无效");
+        }
+        if (permissionCodes.isEmpty()) return Set.of();
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken
+                || authentication.getName() == null || authentication.getName().isBlank()) {
+            return Set.of();
+        }
+        List<String> candidates = List.copyOf(permissionCodes);
+        String placeholders = String.join(", ", java.util.Collections.nCopies(candidates.size(), "?"));
+        Object[] arguments = new Object[candidates.size() + 1];
+        arguments[0] = authentication.getName();
+        for (int i = 0; i < candidates.size(); i++) arguments[i + 1] = candidates.get(i);
+        return Set.copyOf(jdbc.queryForList("""
+                SELECT DISTINCT p.permission_code
+                  FROM duno_user u
+                  JOIN duno_user_role ur ON ur.user_id = u.id
+                  JOIN duno_role r ON r.id = ur.role_id
+                  JOIN duno_role_permission rp ON rp.role_id = r.id
+                  JOIN duno_permission p ON p.id = rp.permission_id
+                 WHERE u.username = ?
+                   AND u.status = 'ACTIVE'
+                   AND r.status = 'ACTIVE'
+                   AND p.permission_code IN (%s)
+                """.formatted(placeholders), String.class, arguments));
     }
 
     @Transactional(readOnly = true)
