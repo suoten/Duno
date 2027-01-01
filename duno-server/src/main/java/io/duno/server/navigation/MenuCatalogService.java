@@ -45,10 +45,19 @@ public class MenuCatalogService {
                 (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
                 rs.getString("page_key"), rs.getString("required_permission_code"),
                 rs.getInt("sort_order"), rs.getString("status"), rs.getLong("row_version")));
-        List<String> candidates = new ArrayList<>(active.stream().map(MenuRecord::requiredPermissionCode)
-                .filter(code -> code != null && !code.isBlank()).distinct().toList());
-        candidates.add(PermissionCodes.Security.MENU_READ);
-        candidates.add(PermissionCodes.Security.MENU_MANAGE);
+        List<String> candidates = new ArrayList<>(List.of(
+                PermissionCodes.Identity.USER_READ, PermissionCodes.Identity.USER_MANAGE,
+                PermissionCodes.Identity.USER_UNLOCK, PermissionCodes.Identity.DEPARTMENT_READ,
+                PermissionCodes.Identity.DEPARTMENT_MANAGE, PermissionCodes.Identity.POSITION_READ,
+                PermissionCodes.Identity.POSITION_MANAGE, PermissionCodes.Security.ROLE_READ,
+                PermissionCodes.Security.ROLE_MANAGE, PermissionCodes.Security.PERMISSION_MANAGE,
+                PermissionCodes.Security.MENU_READ, PermissionCodes.Security.MENU_MANAGE,
+                PermissionCodes.Developer.MODEL_READ, PermissionCodes.Developer.MODEL_MANAGE,
+                PermissionCodes.Audit.EVENT_READ, PermissionCodes.Audit.EVENT_EXPORT,
+                PermissionCodes.Audit.CHAIN_VERIFY));
+        active.stream().map(MenuRecord::requiredPermissionCode)
+                .filter(code -> code != null && !code.isBlank())
+                .filter(code -> !candidates.contains(code)).forEach(candidates::add);
         Set<String> granted = candidates.isEmpty() ? Set.of() : authorization.currentUserPermissions(candidates);
         Map<Long, MenuRecord> byId = new HashMap<>();
         active.forEach(item -> byId.put(item.id(), item));
