@@ -589,7 +589,8 @@ class ModelRecordQueryServiceTest {
     void updateValueValidationAllowsPartialPatchButRejectsEmptyAndUnknownFields() {
         var fields = List.of(
                 new DataModelDraftService.FieldDefinition("display_name", "Display name", "STRING", true, false, 40, 0),
-                new DataModelDraftService.FieldDefinition("age", "Age", "INTEGER", false, false, null, 1));
+                new DataModelDraftService.FieldDefinition("age", "Age", "INTEGER", false, false, null, 1),
+                new DataModelDraftService.FieldDefinition("manager_id", "Manager", "INTEGER", false, false, null, 2));
 
         assertThrows(IllegalArgumentException.class,
                 () -> ModelRecordQueryService.normalizeValues(fields, Map.of(), false));
@@ -601,6 +602,14 @@ class ModelRecordQueryServiceTest {
         var normalized = ModelRecordQueryService.normalizeValues(fields, Map.of("age", 28), false);
         assertEquals(28, normalized.get("age"));
         assertFalse(normalized.containsKey("display_name"));
+
+        var clearedRelation = ModelRecordQueryService.normalizeValues(fields,
+                java.util.Collections.singletonMap("manager_id", null), false);
+        assertTrue(clearedRelation.containsKey("manager_id"));
+        assertNull(clearedRelation.get("manager_id"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.normalizeValues(fields,
+                        java.util.Collections.singletonMap("display_name", null), false));
     }
 
     @Test
