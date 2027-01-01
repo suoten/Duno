@@ -405,6 +405,7 @@ public class ModelRecordQueryService {
         if (policy == null) throw new IllegalStateException("该模型尚无已批准的保留期限策略");
         List<DeletedRetentionCandidate> candidates = queryRetentionCandidates(context,
                 policy.minimumAgeDays(), 5001);
+        if (candidates.isEmpty()) throw new IllegalStateException("当前策略下没有符合条件的清理候选");
         if (candidates.size() > 5000) {
             throw new IllegalStateException("候选记录超过单批次5000条上限，请先缩小清理范围");
         }
@@ -548,7 +549,7 @@ public class ModelRecordQueryService {
                 throw new IllegalStateException("无法重新计算清理候选快照", impossible);
             }
             String storedSnapshot = stringValue(batch.get("candidate_snapshot"));
-            String storedDigest = stringValue(batch.get("snapshot_sha256"));
+            String storedDigest = stringValue(batch.get("snapshot_sha256")).trim();
             if (current.size() > 5000 || current.size() != ((Number) batch.get("candidate_count")).intValue()
                     || !storedDigest.equals(sha256(canonicalCandidateSnapshot(storedSnapshot)))
                     || !storedDigest.equals(sha256(currentSnapshot))) {
@@ -595,13 +596,6 @@ public class ModelRecordQueryService {
                          AND b.requester_scope_department_tree = ?))
                  ORDER BY b.requested_at DESC, b.id DESC LIMIT 50
                 """, (rs, rowNum) -> {
-            List<DeletedRetentionCandidate> candidates;
-            try {
-                candidates = JSON.readValue(rs.getString("candidate_snapshot"),
-                        new TypeReference<List<DeletedRetentionCandidate>>() { });
-            } catch (java.io.IOException invalid) {
-                throw new IllegalStateException("清理批次候选快照无法读取", invalid);
-            }
             return new CleanupBatch(rs.getLong("id"), rs.getLong("model_id"),
                     rs.getLong("retention_policy_version_id"), rs.getLong("policy_version"),
                     rs.getInt("release_number"), rs.getString("release_sha256").trim(),
