@@ -40,6 +40,19 @@ class PageRegistryServiceTest {
     }
 
     @Test
+    void modelRecordPagesRequireAnAlreadyPublishedModel() {
+        when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM duno_data_model"),
+                eq(Integer.class), eq(17L))).thenReturn(0);
+
+        assertThrows(IllegalArgumentException.class, () -> service.create(
+                new PageRegistryService.PageWrite("customer-page", "/app/customer-page",
+                        "model-records", 17L, "客户数据")));
+        verify(authorization).requireCurrentUserPermission(
+                io.duno.server.identity.PermissionCodes.Developer.MODEL_READ);
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
     void nonModelPagesCannotCarryAModelBinding() {
         assertThrows(IllegalArgumentException.class, () -> service.create(
                 new PageRegistryService.PageWrite("overview-copy", "/app/overview-copy",
