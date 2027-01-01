@@ -1510,6 +1510,10 @@ const modelOpenApiPreviewLoading = ref<number | null>(null)
 type RuntimeRecordPage = { modelId: number; modelCode: string; releaseNumber: number; page: number; pageSize: number; total: number; records: Record<string, unknown>[]; redactedFields: string[] }
 type RuntimeRelationOptions = { relationCode: string; targetModelId: number; targetFieldCode: string; labelFieldCode: string | null; page: number; pageSize: number; total: number; options: { value: unknown; label: string }[] }
 type RuntimeRelationRecord = { relationCode: string; targetModelId: number; targetRecord: Record<string, unknown> | null; redactedFields: string[] }
+type RuntimeRelationNavigatorNode = {
+  modelId: number; modelName: string; recordId: number; record: Record<string, unknown>
+  fields: ModelCrudContract['fields']; relations: ModelCrudContract['relations']
+}
 const runtimeRecordPage = ref<RuntimeRecordPage | null>(null)
 const runtimeRecordPageLoading = ref(false)
 const runtimeRecordError = ref('')
@@ -1529,6 +1533,10 @@ const runtimeRelationSearch = ref<Record<string, string>>({})
 const runtimeExpandedRelationRecordId = ref<number | null>(null)
 const runtimeRelationDetails = ref<Record<string, RuntimeRelationRecord>>({})
 const runtimeRelationDetailsLoading = ref(false)
+const runtimeRelationNavigator = ref<RuntimeRelationNavigatorNode[]>([])
+const runtimeRelationNavigatorLoading = ref(false)
+const runtimeRelationNavigatorError = ref('')
+const runtimeRelationNavigatorBusy = ref('')
 const runtimeRecordOperation = (name: string) => modelCrudContract.value?.operations.find(item => item.operation === name)
 const runtimeCan = (name: string) => {
   const permission = runtimeRecordOperation(name)?.requiredPermission
@@ -2367,6 +2375,64 @@ async function toggleRuntimeRecordRelations(record: Record<string, unknown>) {
       Object.entries(loaded).map(([code, detail]) => [recordId + ':' + code, detail])) }
   }
   runtimeRelationDetailsLoading.value = false
+}
+async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<string, unknown>, modelNameFallback: string) {
+  const recordId = Number(record.id)
+  if (!Number.isSafeInteger(recordId) || recordId < 1) throw new Error('关联记录缺少有效记录编号，无法继续导航。')
+  const releasesResponse = await fetch('/api/v1/developer/models/' + modelId + '/releases', {
+    credentials: 'same-origin', headers: { Accept: 'application/json' },
+  })
+  const releasesBody = await releasesResponse.json() as ApiEnvelope<{ releaseNumber: number; integrityVerified: boolean }[]>
+  if (!releasesResponse.ok || !releasesBody.success) throw new Error(releasesBody.message || '关联模型发布版本读取失败。')
+  const release = releasesBody.data.filter(item => item.integrityVerified)
+    .sort((left, right) => right.releaseNumber - left.releaseNumber)[0]
+  if (!release) throw new Error('关联模型没有可验证的发布版本，已停止继续导航。')
+  const contractResponse = await fetch('/api/v1/developer/models/' + modelId + '/releases/' + release.releaseNumber + '/crud-contract', {
+    credentials: 'same-origin', headers: { Accept: 'application/json' },
+  })
+  const contractBody = await contractResponse.json() as ApiEnvelope<ModelCrudContract>
+  if (!contractResponse.ok || !contractBody.success) throw new Error(contractBody.message || '关联模型 CRUD 契约读取失败。')
+  runtimeRelationNavigator.value = [...runtimeRelationNavigator.value, {
+    modelId, modelName: contractBody.data.modelName || modelNameFallback, recordId, record,
+    fields: contractBody.data.fields, relations: contractBody.data.relations,
+  }]
+}
+async function openRuntimeRelatedRecord(detail: RuntimeRelationRecord) {
+  if (!detail.targetRecord) return
+  runtimeRelationNavigator.value = []
+  runtimeRelationNavigatorError.value = ''
+  runtimeRelationNavigatorLoading.value = true
+  try {
+    await loadRuntimeRelationNavigatorNode(detail.targetModelId, detail.targetRecord, '关联模型 #' + detail.targetModelId)
+  } catch (cause) {
+    runtimeRelationNavigatorError.value = cause instanceof Error ? cause.message : '关联记录导航失败。'
+  } finally {
+    runtimeRelationNavigatorLoading.value = false
+  }
+}
+async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, relation: ModelCrudContract['relations'][number]) {
+  const key = node.recordId + ':' + relation.relationCode
+  if (runtimeRelationNavigatorBusy.value) return
+  runtimeRelationNavigatorBusy.value = key
+  runtimeRelationNavigatorError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + node.modelId + '/records/' + node.recordId + '/relations/' + encodeURIComponent(relation.relationCode), {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RuntimeRelationRecord>
+    if (!response.ok || !body.success) throw new Error(body.message || '下一层关联记录读取失败。')
+    if (!body.data.targetRecord) throw new Error('该字段当前没有关联记录。')
+    await loadRuntimeRelationNavigatorNode(body.data.targetModelId, body.data.targetRecord, '关联模型 #' + body.data.targetModelId)
+  } catch (cause) {
+    runtimeRelationNavigatorError.value = cause instanceof Error ? cause.message : '下一层关联记录读取失败。'
+  } finally {
+    runtimeRelationNavigatorBusy.value = ''
+  }
+}
+function closeRuntimeRelationNavigator() {
+  runtimeRelationNavigator.value = []
+  runtimeRelationNavigatorError.value = ''
+  runtimeRelationNavigatorBusy.value = ''
 }
 async function loadRuntimeRecordPage(page: number, modelId = modelDraftId.value, releaseNumber = runtimeRecordRelease.value) {
   if (modelId === null || releaseNumber === null) return
@@ -4582,6 +4648,7 @@ watch(securityTab, (tab) => {
                           <strong>{{ relation.relationCode }}</strong>
                           <span v-if="runtimeRelationDetails[record.id + ':' + relation.relationCode]?.targetRecord">
                             {{ Object.entries(runtimeRelationDetails[record.id + ':' + relation.relationCode].targetRecord!).filter(([key]) => !['created_by', 'updated_by', 'created_at', 'updated_at', 'version'].includes(key)).map(([key, value]) => key + ': ' + String(value ?? '—')).join(' · ') }}
+                            <button v-if="runtimeRelationDetails[record.id + ':' + relation.relationCode]?.targetRecord?.id" class="text-button" type="button" @click="openRuntimeRelatedRecord(runtimeRelationDetails[record.id + ':' + relation.relationCode])">打开记录</button>
                           </span>
                           <span v-else>{{ runtimeRelationDetails[record.id + ':' + relation.relationCode]?.targetRecord?._error ?? '未关联记录' }}</span>
                         </div>
@@ -4636,6 +4703,35 @@ watch(securityTab, (tab) => {
                 </div></div>
               </form>
               <p class="security-note">业务数据 API 仍由服务端独立执行模型权限、行级数据范围、敏感字段权限、版本冲突及字段白名单校验；前端权限仅用于界面呈现。</p>
+            </section>
+          </div>
+          <div v-if="runtimeRelationNavigatorLoading || runtimeRelationNavigator.length" class="model-preview-backdrop" role="presentation" @click.self="closeRuntimeRelationNavigator">
+            <section class="model-preview-panel" role="dialog" aria-modal="true" aria-label="关联记录导航">
+              <header class="model-preview-header">
+                <div><strong>关联记录导航</strong><p v-if="runtimeRelationNavigator.length">{{ runtimeRelationNavigator.map(node => node.modelName + ' #' + node.recordId).join(' / ') }}</p><p v-else>正在读取关联模型与发布契约…</p></div>
+                <div class="model-editor-footer">
+                  <button v-if="runtimeRelationNavigator.length > 1" class="back-button" type="button" @click="runtimeRelationNavigator = runtimeRelationNavigator.slice(0, -1)">返回上层</button>
+                  <button class="text-button" type="button" @click="closeRuntimeRelationNavigator">关闭</button>
+                </div>
+              </header>
+              <p v-if="runtimeRelationNavigatorLoading" class="muted">正在读取…</p>
+              <p v-if="runtimeRelationNavigatorError" class="danger-text">{{ runtimeRelationNavigatorError }}</p>
+              <template v-if="runtimeRelationNavigator.length">
+                <div class="model-migration-changes">
+                  <div v-for="field in runtimeRelationNavigator[runtimeRelationNavigator.length - 1].fields" :key="field.fieldCode" class="model-migration-change">
+                    <strong>{{ field.fieldName }}</strong>
+                    <span>{{ runtimeRelationNavigator[runtimeRelationNavigator.length - 1].record[field.fieldCode] === undefined ? (runtimeRelationNavigator[runtimeRelationNavigator.length - 1].record[field.fieldCode] === null ? '—' : '无读取权限或字段不可用') : String(runtimeRelationNavigator[runtimeRelationNavigator.length - 1].record[field.fieldCode] ?? '—') }}</span>
+                  </div>
+                </div>
+                <div v-if="runtimeRelationNavigator[runtimeRelationNavigator.length - 1].relations.length" class="model-migration-changes">
+                  <strong>下一层关联</strong>
+                  <div v-for="relation in runtimeRelationNavigator[runtimeRelationNavigator.length - 1].relations" :key="relation.relationCode" class="model-migration-change">
+                    <span>{{ relation.relationCode }} · 模型 #{{ relation.targetModelId }}</span>
+                    <button class="text-button" type="button" :disabled="Boolean(runtimeRelationNavigatorBusy)" @click="openRuntimeNestedRelation(runtimeRelationNavigator[runtimeRelationNavigator.length - 1], relation)">{{ runtimeRelationNavigatorBusy.endsWith(':' + relation.relationCode) ? '读取中…' : '打开关联记录' }}</button>
+                  </div>
+                </div>
+                <p v-else class="muted">该模型没有配置下一层关联。</p>
+              </template>
             </section>
           </div>
           <div v-if="modelCrudContract" class="model-preview-backdrop" role="presentation" @click.self="modelCrudContract = null">
