@@ -99,6 +99,15 @@ public class DataModelController {
         return ApiResponse.ok(recordQueries.list(modelId, page, pageSize), traceId(request));
     }
 
+    @GetMapping("/{modelId}/records/deleted")
+    public ApiResponse<ModelRecordQueryService.DeletedRecordPage> deletedRecords(
+            @PathVariable @Min(1) long modelId,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.listDeleted(modelId, page, pageSize), traceId(request));
+    }
+
     @GetMapping("/{modelId}/records/{recordId}")
     public ApiResponse<java.util.Map<String, Object>> record(
             @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
