@@ -64,6 +64,13 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void rejectsOverlongRecordSearchBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.list(1, 1, 20, "x".repeat(101)));
+        verifyNoInteractions(jdbc, authorization, dataScopes);
+    }
+
+    @Test
     void activeRecordPredicateIsModelScopedAndUsesOnlyValidatedAliases() {
         assertEquals("NOT EXISTS (SELECT 1 FROM duno_data_model_record_state state_row"
                         + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
