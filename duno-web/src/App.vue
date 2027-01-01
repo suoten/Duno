@@ -1063,6 +1063,13 @@ type CleanupBatch = {
   candidates: { recordId: number; recordVersion: number; deletedAt: string; deletedBy: number
     stateVersion: number; auditEventId: number; auditEventHash: string }[]
 }
+type CleanupPreflight = {
+  id: number; cleanupBatchId: number; modelId: number; cleanupBatchDecisionId: number | null
+  retentionPolicyVersionId: number; releaseNumber: number; releaseSha256: string
+  approvedSnapshotSha256: string; checkedSnapshotSha256: string; checkedCandidateCount: number
+  status: 'READY_FOR_REVIEW' | 'BLOCKED'; blockers: string[]; performedBy: number
+  performedAt: string; physicalDeletionEnabled: false
+}
 type DeletedRetentionPreview = {
   modelId: number; modelCode: string; releaseNumber: number; minimumAgeDays: number
   page: number; pageSize: number; total: number; previewOnly: boolean; executionStatus: string
@@ -1157,6 +1164,9 @@ const cleanupBatchCreating = ref(false)
 const cleanupBatchDecisionBusy = ref<number | null>(null)
 const selectedCleanupBatch = ref<CleanupBatch | null>(null)
 const cleanupBatchDetailLoading = ref<number | null>(null)
+const cleanupPreflights = ref<CleanupPreflight[]>([])
+const cleanupPreflightsLoading = ref(false)
+const cleanupPreflightBusy = ref<number | null>(null)
 const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
 const modelReleaseDdlPlanLoading = ref<number | null>(null)
 const modelCrudContract = ref<ModelCrudContract | null>(null)
@@ -1250,6 +1260,9 @@ async function openDataModel(modelId: number) {
   cleanupBatchDecisionBusy.value = null
   selectedCleanupBatch.value = null
   cleanupBatchDetailLoading.value = null
+  cleanupPreflights.value = []
+  cleanupPreflightsLoading.value = false
+  cleanupPreflightBusy.value = null
   modelMigrationTaskManifestBindings.value = {}
   modelReleaseDdlPlan.value = null
   modelReleaseDdlPlanLoading.value = null
@@ -1395,10 +1408,51 @@ async function loadCleanupBatch(batchId: number) {
     const body = await response.json() as ApiEnvelope<CleanupBatch>
     if (!response.ok || !body.success) throw new Error(body.message || '读取清理批次详情失败。')
     if (modelDraftId.value === modelId) selectedCleanupBatch.value = body.data
+    if (modelDraftId.value === modelId) await loadCleanupPreflights(batchId)
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '读取清理批次详情失败。'
   } finally {
     cleanupBatchDetailLoading.value = null
+  }
+}
+async function loadCleanupPreflights(batchId: number) {
+  if (modelDraftId.value === null || cleanupPreflightsLoading.value) return
+  const modelId = modelDraftId.value
+  cleanupPreflightsLoading.value = true
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId
+      + '/cleanup-batches/' + batchId + '/preflights', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<CleanupPreflight[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '读取清理前复核历史失败。')
+    if (modelDraftId.value === modelId) cleanupPreflights.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '读取清理前复核历史失败。'
+  } finally {
+    cleanupPreflightsLoading.value = false
+  }
+}
+async function preflightCleanupBatch(batchId: number) {
+  if (modelDraftId.value === null || cleanupPreflightBusy.value !== null) return
+  const modelId = modelDraftId.value
+  cleanupPreflightBusy.value = batchId
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId
+      + '/cleanup-batches/' + batchId + '/preflight', {
+      method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<CleanupPreflight>
+    if (!response.ok || !body.success) throw new Error(body.message || '清理前复核失败。')
+    if (modelDraftId.value === modelId) {
+      cleanupPreflights.value = [body.data, ...cleanupPreflights.value.filter(item => item.id !== body.data.id)]
+    }
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '清理前复核失败。'
+    await loadCleanupPreflights(batchId)
+  } finally {
+    cleanupPreflightBusy.value = null
   }
 }
 async function decideCleanupBatch(batchId: number, decision: 'approve' | 'reject') {
@@ -3226,6 +3280,28 @@ watch(securityTab, (tab) => {
                         @click="decideCleanupBatch(selectedCleanupBatch.id, 'reject')">拒绝批次</button>
                     </div>
                     <p v-else class="role-detail-empty">审批结果：{{ selectedCleanupBatch.decision }} · 审批人 #{{ selectedCleanupBatch.decidedBy }}</p>
+                    <div v-if="selectedCleanupBatch.decision === 'APPROVED'" class="model-editor-actions">
+                      <button class="secondary-button" type="button"
+                        :disabled="cleanupPreflightBusy !== null"
+                        @click="preflightCleanupBatch(selectedCleanupBatch.id)">
+                        {{ cleanupPreflightBusy === selectedCleanupBatch.id ? '复核中…' : '执行前安全复核' }}
+                      </button>
+                      <button class="text-button" type="button"
+                        :disabled="cleanupPreflightsLoading"
+                        @click="loadCleanupPreflights(selectedCleanupBatch.id)">刷新复核历史</button>
+                    </div>
+                    <p class="role-detail-empty">复核通过仅表示当前证据与审批一致，不代表授权执行；物理删除始终关闭。</p>
+                    <div v-if="cleanupPreflights.length" class="security-event-list">
+                      <div v-for="preflight in cleanupPreflights" :key="preflight.id" class="model-release-row">
+                        <div><strong>复核 #{{ preflight.id }} · {{ preflight.status }}</strong>
+                          <small>执行人 #{{ preflight.performedBy }} · {{ new Date(preflight.performedAt).toLocaleString() }}</small></div>
+                        <div><span>复核候选 {{ preflight.checkedCandidateCount }} 条</span>
+                          <small>摘要 {{ preflight.checkedSnapshotSha256.slice(0, 16) }}…</small></div>
+                        <div v-if="preflight.blockers.length"><small>{{ preflight.blockers.join('、') }}</small></div>
+                        <small>物理删除：{{ preflight.physicalDeletionEnabled ? '启用' : '关闭' }}</small>
+                      </div>
+                    </div>
+                    <p v-else class="role-detail-empty">尚无清理前复核记录。</p>
                   </div>
                 </section>
                 <div v-if="deletedRetentionPreview" class="security-event-list">
