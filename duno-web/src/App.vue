@@ -2436,6 +2436,12 @@ async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, rel
     runtimeRelationNavigatorError.value = '关联导航已达到最大深度（' + runtimeRelationNavigatorMaxDepth + ' 层），请返回上层后继续。'
     return
   }
+  const generation = runtimeRelationNavigatorGeneration.value
+  const expectedPath = runtimeRelationNavigator.value.map(item => item.modelId + ':' + item.recordId)
+  const isCurrentNavigation = () => generation === runtimeRelationNavigatorGeneration.value
+    && expectedPath.length === runtimeRelationNavigator.value.length
+    && expectedPath.every((item, index) =>
+      item === runtimeRelationNavigator.value[index].modelId + ':' + runtimeRelationNavigator.value[index].recordId)
   runtimeRelationNavigatorBusy.value = key
   runtimeRelationNavigatorError.value = ''
   try {
@@ -2443,6 +2449,7 @@ async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, rel
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
     const body = await response.json() as ApiEnvelope<RuntimeRelationRecord>
+    if (!isCurrentNavigation()) return
     if (!response.ok || !body.success) throw new Error(body.message || '下一层关联记录读取失败。')
     if (!body.data.targetRecord) throw new Error('该字段当前没有关联记录。')
     const targetRecordId = Number(body.data.targetRecord.id)
@@ -2451,9 +2458,13 @@ async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, rel
     }
     await loadRuntimeRelationNavigatorNode(body.data.targetModelId, body.data.targetRecord, '关联模型 #' + body.data.targetModelId, body.data.redactedFields)
   } catch (cause) {
-    runtimeRelationNavigatorError.value = cause instanceof Error ? cause.message : '下一层关联记录读取失败。'
+    if (isCurrentNavigation()) {
+      runtimeRelationNavigatorError.value = cause instanceof Error ? cause.message : '下一层关联记录读取失败。'
+    }
   } finally {
-    runtimeRelationNavigatorBusy.value = ''
+    if (runtimeRelationNavigatorBusy.value === key && isCurrentNavigation()) {
+      runtimeRelationNavigatorBusy.value = ''
+    }
   }
 }
 function navigateRuntimeRelationAncestor(index: number) {
