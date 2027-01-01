@@ -2394,13 +2394,15 @@ async function startRuntimeRecordEdit(record: Record<string, unknown>) {
     }))
     const options = { ...runtimeRelationOptions.value }
     relationResults.forEach(result => {
-      if (result.status !== 'fulfilled' || !result.value[1].targetRecord) return
+      if (result.status !== 'fulfilled') return
       const [relation, detail] = result.value
+      const targetRecord = detail.targetRecord
+      if (!targetRecord) return
       const targetValue = relation.targetFieldCode === 'id'
-        ? detail.targetRecord.id : detail.targetRecord[relation.targetFieldCode]
+        ? targetRecord.id : targetRecord[relation.targetFieldCode]
       if (targetValue === null || targetValue === undefined) return
       const labelValue = runtimeRelationOptions.value[relation.relationCode]?.labelFieldCode
-        ? detail.targetRecord[runtimeRelationOptions.value[relation.relationCode].labelFieldCode!]
+        ? targetRecord[runtimeRelationOptions.value[relation.relationCode].labelFieldCode!]
         : targetValue
       const existing = options[relation.relationCode]
       const option = { value: targetValue, label: labelValue === null || labelValue === undefined ? String(targetValue) : String(labelValue) }
@@ -2452,7 +2454,7 @@ async function saveRuntimeRecord() {
       const field = writableFields.find(item => item.fieldCode === relation.sourceFieldCode)
       if (!field) continue
       const currentValue = runtimeRecordValues.value[field.fieldCode]
-      const unchangedExistingValue = !creating && String(currentValue ?? '') === String(runtimeRecordEditing?.[field.fieldCode] ?? '')
+      const unchangedExistingValue = !creating && String(currentValue ?? '') === String(runtimeRecordEditing.value?.[field.fieldCode] ?? '')
       if (!runtimeRelationOptions.value[relation.relationCode] && !unchangedExistingValue) {
         throw new Error(runtimeRelationOptionsErrors.value[relation.relationCode] || '关联选项尚未加载，暂时不能提交该关联字段。')
       }
