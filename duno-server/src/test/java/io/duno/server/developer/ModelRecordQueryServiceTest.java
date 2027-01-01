@@ -595,7 +595,7 @@ class ModelRecordQueryServiceTest {
                 "duno_biz_customer_profile_12345678", "customer_number",
                 "target_row.created_by = ?");
 
-        assertTrue(sql.contains("target_row.\\"customer_number\\" = ?"));
+        assertTrue(sql.contains("target_row.\"customer_number\" = ?"));
         assertTrue(sql.contains("target_row.created_by = ?"));
         assertTrue(sql.contains("state_row.state = 'DELETED'"));
         assertTrue(sql.endsWith("LIMIT 1 FOR SHARE OF target_row"));
