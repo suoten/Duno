@@ -30,8 +30,8 @@ const loginLoading = ref(false)
 const loginError = ref('')
 const loginMessage = ref('')
 const activeSection = ref('overview')
-type NavigationItem = { id: string; label: string; icon: string; pageKey: string; componentKey: string; parentId: number | null; sortOrder: number }
-const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', componentKey: 'overview', parentId: null, sortOrder: 10 }])
+type NavigationItem = { id: string; label: string; icon: string; pageKey: string; componentKey: string; modelId: number | null; parentId: number | null; sortOrder: number }
+const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', componentKey: 'overview', modelId: null, parentId: null, sortOrder: 10 }])
 const navigationPermissions = ref<string[]>([])
 const navigationLoading = ref(false)
 const hasPermission = (code: string) => navigationPermissions.value.includes(code)
@@ -54,13 +54,18 @@ function navigateToComponent(componentKey: string) {
 }
 function navigateToMenu(item: NavigationItem) {
   activeSection.value = item.id
+  if (item.componentKey === 'model-records' && item.modelId !== null) void openRegisteredModelPage(item)
+  else { runtimeRecordRelease.value = null; runtimeRecordPage.value = null; runtimeRecordEditorOpen.value = false }
   const page = pageRegistry.value.find((candidate) => candidate.pageKey === item.pageKey && candidate.status === 'ACTIVE')
   if (page && window.location.pathname !== page.routePath) window.history.pushState({}, '', page.routePath)
 }
 function syncRouteFromLocation() {
   const page = pageRegistry.value.find((candidate) => candidate.routePath === window.location.pathname && candidate.status === 'ACTIVE')
   const destination = page ? sections.value.find((item) => item.pageKey === page.pageKey) : undefined
-  if (destination) activeSection.value = destination.id
+  if (destination && destination.id !== activeSection.value) {
+    activeSection.value = destination.id
+    if (destination.componentKey === 'model-records' && destination.modelId !== null) void openRegisteredModelPage(destination)
+  }
   else if (!sections.value.some((item) => item.id === activeSection.value)) {
     activeSection.value = sections.value[0]?.id ?? 'overview'
   }
@@ -221,11 +226,18 @@ async function createPageRegistration() {
   if (!pageKey) return
   const routePath = window.prompt('站内路由路径（必须以 /app/ 开头）', `/app/${pageKey}`)?.trim()
   if (!routePath) return
-  const componentKey = window.prompt('选择已打包页面组件：overview / identity / security / developer / backups / audit', 'developer')?.trim()
+  const componentKey = window.prompt('选择已打包页面组件：overview / identity / security / developer / backups / audit / model-records', 'developer')?.trim()
   if (!componentKey) return
+  let modelId: number | null = null
+  if (componentKey === 'model-records') {
+    const rawModelId = window.prompt('输入已发布数据模型 ID（必须至少发布过一个版本）')?.trim()
+    if (!rawModelId) return
+    modelId = Number(rawModelId)
+    if (!Number.isSafeInteger(modelId) || modelId < 1) { pageRegistryError.value = '模型 ID 必须是正整数。'; return }
+  }
   const label = window.prompt('页面名称')?.trim()
   if (!label) return
-  await savePageRegistry('/api/v1/system/pages', 'POST', { pageKey, routePath, componentKey, label }, '页面注册已创建。')
+  await savePageRegistry('/api/v1/system/pages', 'POST', { pageKey, routePath, componentKey, modelId, label }, '页面注册已创建。')
 }
 async function editPageRegistration(page: PageRegistryRecord) {
   if (!canManageMenus.value) return
@@ -543,7 +555,7 @@ async function disablePosition(position: Position) {
 type MfaStatus = { enabled: boolean; confirmed: boolean; pending: boolean; pendingExpiresAt: string | null }
 const securityTab = ref<'roles' | 'menus' | 'pages' | 'mfa' | 'sessions'>('roles')
 type MenuRecord = { id: number; code: string; parentId: number | null; label: string; icon: string; pageKey: string; componentKey: string; requiredPermissionCode: string | null; requiredPermissionCodes: string[]; permissionMatchMode: 'ANY' | 'ALL'; sortOrder: number; status: 'ACTIVE' | 'DISABLED'; version: number }
-type PageRegistryRecord = { pageKey: string; routePath: string; componentKey: string; label: string; status: 'ACTIVE' | 'DISABLED'; version: number }
+type PageRegistryRecord = { pageKey: string; routePath: string; componentKey: string; modelId: number | null; label: string; status: 'ACTIVE' | 'DISABLED'; version: number }
 const pageRegistry = ref<PageRegistryRecord[]>([])
 const pageRegistryLoading = ref(false)
 const pageRegistryError = ref('')
@@ -1577,6 +1589,23 @@ async function loadDataModels() {
   } finally {
     dataModelLoading.value = false
   }
+}
+async function openRegisteredModelPage(item: NavigationItem) {
+  if (item.modelId === null) {
+    runtimeRecordError.value = '该业务数据页面缺少模型绑定，请联系菜单管理员修复注册项。'
+    return
+  }
+  await openDataModel(item.modelId)
+  if (modelDraftId.value !== item.modelId) {
+    runtimeRecordError.value = dataModelError.value || '无法读取该页面绑定的数据模型。'
+    return
+  }
+  const releaseNumber = latestModelReleaseNumber.value
+  if (releaseNumber < 1) {
+    runtimeRecordError.value = '该模型尚无可用发布版本，暂时不能打开业务数据页面。'
+    return
+  }
+  await openRuntimeRecords(releaseNumber)
 }
 async function openDataModel(modelId: number) {
   deletedModelRecords.value = null
@@ -3789,6 +3818,15 @@ watch(securityTab, (tab) => {
             <div class="pagination"><span>第 {{ auditPage + 1 }} / {{ auditPageCount }} 页</span><div><button type="button" :disabled="auditPage === 0 || auditLoading" @click="auditPage--; loadAuditEvents()">上一页</button><button type="button" :disabled="auditPage + 1 >= auditPageCount || auditLoading" @click="auditPage++; loadAuditEvents()">下一页</button></div></div>
           </div>
           <p class="security-note">此处为只读检索界面，不提供审计记录修改或删除操作。审计哈希链支持独立完整性核验；筛选结果按发生时间倒序排列。</p>
+        </template>
+        <template v-else-if="activeComponent === 'model-records'">
+          <div class="page-toolbar">
+            <div><h2>{{ title }}</h2><p>这是绑定在线数据模型的通用业务数据页面。记录操作始终由模型级、字段级和行级服务端权限控制。</p></div>
+            <button class="primary-button" type="button" :disabled="runtimeRecordPageLoading" @click="activeSection = activeSection; openRegisteredModelPage(sections.find(item => item.id === activeSection)!)">刷新业务数据</button>
+          </div>
+          <div v-if="runtimeRecordError" class="feedback error-feedback" role="alert"><strong>业务数据页面暂不可用</strong><p>{{ runtimeRecordError }}</p></div>
+          <div v-if="runtimeRecordPage" class="security-note">已载入模型 {{ runtimeRecordPage.modelCode }} · 发布版本 v{{ runtimeRecordPage.releaseNumber }}。业务数据操作窗口已打开；关闭窗口后可从此页面重新进入。</div>
+          <div v-else class="role-detail-empty"><strong>正在初始化业务数据页面</strong><p>系统正在验证模型发布状态和当前用户的读取权限。</p></div>
         </template>
         <template v-else-if="activeComponent === 'developer'">
           <div class="page-toolbar">
