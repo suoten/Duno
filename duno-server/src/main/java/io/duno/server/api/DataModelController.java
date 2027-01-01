@@ -6,6 +6,7 @@ import io.duno.server.developer.DataModelDraftService.FieldDefinition;
 import io.duno.server.developer.DataModelRelationService;
 import io.duno.server.developer.ModelReleaseDdlManifestService;
 import io.duno.server.developer.ModelRecordQueryService;
+import io.duno.server.developer.ModelCleanupTaskService;
 import io.duno.server.developer.DataModelRelationService.RelationDefinition;
 import io.duno.server.developer.DataModelRelationService.RelationSqlPreview;
 import jakarta.servlet.http.HttpServletRequest;
@@ -29,14 +30,17 @@ public class DataModelController {
     private final DataModelRelationService relations;
     private final ModelReleaseDdlManifestService releaseDdlManifests;
     private final ModelRecordQueryService recordQueries;
+    private final ModelCleanupTaskService cleanupTasks;
 
     public DataModelController(DataModelDraftService models, DataModelRelationService relations,
                                ModelReleaseDdlManifestService releaseDdlManifests,
-                               ModelRecordQueryService recordQueries) {
+                               ModelRecordQueryService recordQueries,
+                               ModelCleanupTaskService cleanupTasks) {
         this.models = models;
         this.relations = relations;
         this.releaseDdlManifests = releaseDdlManifests;
         this.recordQueries = recordQueries;
+        this.cleanupTasks = cleanupTasks;
     }
 
     @GetMapping
@@ -206,6 +210,35 @@ public class DataModelController {
             @Valid @RequestBody MigrationDecisionRequest body, HttpServletRequest request) {
         return ApiResponse.ok(recordQueries.decideCleanupBatch(cleanupBatchId, "REJECTED",
                 body.note() == null ? "" : body.note()), traceId(request));
+    }
+
+    @GetMapping("/{modelId}/cleanup-tasks")
+    public ApiResponse<List<ModelCleanupTaskService.TaskSummary>> cleanupTasks(
+            @PathVariable @Min(1) long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(cleanupTasks.list(modelId), traceId(request));
+    }
+
+    @PostMapping("/{modelId}/cleanup-tasks")
+    public ApiResponse<ModelCleanupTaskService.TaskView> createCleanupTask(
+            @PathVariable @Min(1) long modelId,
+            @Valid @RequestBody CleanupTaskCreateRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(cleanupTasks.create(modelId, body.executionAuthorizationId(), body.note()),
+                traceId(request));
+    }
+
+    @GetMapping("/{modelId}/cleanup-tasks/{taskId}")
+    public ApiResponse<ModelCleanupTaskService.TaskView> cleanupTask(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long taskId,
+            HttpServletRequest request) {
+        return ApiResponse.ok(cleanupTasks.get(modelId, taskId), traceId(request));
+    }
+
+    @PostMapping("/{modelId}/cleanup-tasks/{taskId}/events")
+    public ApiResponse<ModelCleanupTaskService.TaskView> appendCleanupTaskEvent(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long taskId,
+            @Valid @RequestBody CleanupTaskEventRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(cleanupTasks.appendEvent(modelId, taskId, body.expectedFromStatus(),
+                body.toStatus(), body.note()), traceId(request));
     }
 
     @GetMapping("/{modelId}/records/{recordId}")
@@ -475,6 +508,14 @@ public class DataModelController {
     public record RetentionPolicyProposalRequest(
             @Min(30) @Max(3650) int minimumAgeDays,
             @NotBlank @Size(max = 1000) String reason) { }
+    public record CleanupTaskCreateRequest(
+            @Min(1) long executionAuthorizationId,
+            @NotBlank @Size(max = 1000) String note) { }
+    public record CleanupTaskEventRequest(
+            @NotBlank @Size(max = 24) String expectedFromStatus,
+            @NotBlank @Size(max = 24) String toStatus,
+            @NotBlank @Size(max = 1000) String note) { }
+
     public record ExecutionAttemptRequest(
             @NotBlank @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._:-]{7,127}") String idempotencyKey) { }
 
