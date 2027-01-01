@@ -1555,6 +1555,15 @@ const runtimeRelationEditorCanUpdate = computed(() => {
   const permission = contract?.operations.find(item => item.operation === 'UPDATE')?.requiredPermission
   return Boolean(permission && hasPermission(permission))
 })
+const runtimeRelationEditorFields = computed(() => {
+  const editor = runtimeRelationEditor.value
+  if (!editor) return []
+  const relationFields = new Set(editor.contract.relations.map(relation => relation.sourceFieldCode))
+  return editor.contract.fields.filter(field =>
+    !relationFields.has(field.fieldCode)
+    && (field.readPermission === null || hasPermission(field.readPermission))
+    && (field.writePermission === null || hasPermission(field.writePermission)))
+})
 const runtimeRecordOperation = (name: string) => modelCrudContract.value?.operations.find(item => item.operation === name)
 const runtimeCan = (name: string) => {
   const permission = runtimeRecordOperation(name)?.requiredPermission
@@ -4933,10 +4942,7 @@ watch(securityTab, (tab) => {
                   </div>
                   <button class="text-button" type="button" :disabled="runtimeRelationEditorSaving" @click="closeRuntimeRelationRecordEditor">关闭编辑</button>
                 </div>
-                <label v-for="field in runtimeRelationEditor.contract.fields.filter(field =>
-                  !runtimeRelationEditor.contract.relations.some(relation => relation.sourceFieldCode === field.fieldCode)
-                  && (field.readPermission === null || hasPermission(field.readPermission))
-                  && (field.writePermission === null || hasPermission(field.writePermission)))" :key="field.fieldCode">
+                <label v-for="field in runtimeRelationEditorFields" :key="field.fieldCode">
                   {{ field.fieldName }}
                   <input v-if="field.sourceType === 'STRING' || field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' || field.sourceType === 'DATE' || field.sourceType === 'DATETIME'"
                     :value="String(runtimeRelationEditor.values[field.fieldCode] ?? '')"
