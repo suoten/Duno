@@ -590,6 +590,24 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void relationTargetValidationLocksVisibleActiveTargetUntilSourceMutationCommits() {
+        String sql = ModelRecordQueryService.relationTargetValidationSql(
+                "duno_biz_customer_profile_12345678", "customer_number",
+                "target_row.created_by = ?");
+
+        assertTrue(sql.contains("target_row.\\"customer_number\\" = ?"));
+        assertTrue(sql.contains("target_row.created_by = ?"));
+        assertTrue(sql.contains("state_row.state = 'DELETED'"));
+        assertTrue(sql.endsWith("LIMIT 1 FOR SHARE OF target_row"));
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelRecordQueryService.relationTargetValidationSql(
+                        "customer_profile; DROP TABLE x", "id", "TRUE"));
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelRecordQueryService.relationTargetValidationSql(
+                        "duno_biz_customer_profile_12345678", "id; DROP TABLE x", "TRUE"));
+    }
+
+    @Test
     void relationReadCompatibilityRequiresUniqueMatchingTargetOrNumericId() {
         var sourceString = new DataModelDraftService.FieldDefinition(
                 "customer_code", "Customer code", "STRING", false, false, 40, 0);
