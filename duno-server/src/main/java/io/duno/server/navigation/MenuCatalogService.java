@@ -124,7 +124,7 @@ public class MenuCatalogService {
                 body.pageKey(), requirements.isEmpty() ? null : requirements.get(0),
                 body.permissionMatchMode(), body.sortOrder());
         replacePermissionRequirements(id, requirements);
-        audit(actor, "MENU_ITEM_CREATED", body.code());
+        audit(actor, "MENU_ITEM_CREATED", body.code(), requirements, body.permissionMatchMode());
         return findById(id);
     }
 
@@ -150,7 +150,7 @@ public class MenuCatalogService {
                 body.sortOrder(), currentId, expectedVersion);
         if (changed != 1) throw new IllegalStateException("菜单已被其他管理员修改，请刷新后重试");
         replacePermissionRequirements(currentId, requirements);
-        audit(actorName(), "MENU_ITEM_UPDATED", menuCode);
+        audit(actorName(), "MENU_ITEM_UPDATED", menuCode, requirements, body.permissionMatchMode());
         return findById(currentId);
     }
 
@@ -258,6 +258,20 @@ public class MenuCatalogService {
                                    FROM duno_menu_permission_requirement r WHERE r.menu_id = m.id), '') AS required_permission_codes
                   FROM duno_menu_item m WHERE m.id = ?
                 """, (rs, n) -> mapMenuRecord(rs), id);
+    }
+
+    private void audit(String actorName, String event, String menuCode,
+                        List<String> requirements, String matchMode) {
+        Long actorId = jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                Long.class, actorName);
+        String codes = String.join(",", requirements);
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, detail_json)
+                VALUES (?, ?, jsonb_build_object(
+                    'menuCode', ?, 'requiredPermissionCodes',
+                    to_jsonb(string_to_array(NULLIF(?, ''), ',')),
+                    'permissionMatchMode', ?))
+                """, event, actorId, menuCode, codes, matchMode);
     }
 
     private void audit(String actorName, String event, String menuCode) {
