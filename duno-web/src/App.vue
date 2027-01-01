@@ -2547,7 +2547,7 @@ async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNod
       (field.readPermission === null || hasPermission(field.readPermission))
       && (field.writePermission === null || hasPermission(field.writePermission)))
     const values = Object.fromEntries(writableFields.map(field => [
-      field.fieldCode, body.data[field.fieldCode] ?? '',
+      field.fieldCode, serverRecord[field.fieldCode] ?? '',
     ]))
     runtimeRelationEditor.value = {
       modelId: node.modelId, releaseNumber: node.releaseNumber, recordId: node.recordId,
@@ -2664,6 +2664,7 @@ async function reloadRuntimeRelationRecord() {
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
       throw new Error('服务器记录缺少有效版本号，已停止重新加载。')
     }
+    const serverRecord = body.data as Record<string, unknown> & { version: number }
     const writableFields = editor.contract.fields.filter(field =>
       (field.readPermission === null || hasPermission(field.readPermission))
       && (field.writePermission === null || hasPermission(field.writePermission)))
@@ -2671,7 +2672,7 @@ async function reloadRuntimeRelationRecord() {
       field.fieldCode, body.data[field.fieldCode] ?? '',
     ]))
     runtimeRelationEditor.value = {
-      ...editor, record: body.data, expectedVersion, values,
+      ...editor, record: serverRecord, expectedVersion, values,
       relationOptions: {}, relationSearch: {}, relationOptionsLoading: {},
       relationOptionsErrors: {}, relationOptionsRequestIds: {},
     }
