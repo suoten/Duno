@@ -106,7 +106,9 @@ public class MenuCatalogService {
     @Transactional
     public MenuRecord create(MenuWrite body) {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
+        lockMenuCatalog();
         validate(body);
+        validatePermissionReference(body.requiredPermissionCode());
         Long parentId = resolveParent(body.parentCode(), null);
         String actor = actorName();
         Long id = jdbc.queryForObject("""
@@ -124,7 +126,9 @@ public class MenuCatalogService {
     @Transactional
     public MenuRecord update(String menuCode, long expectedVersion, MenuWrite body) {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
+        lockMenuCatalog();
         validate(body);
+        validatePermissionReference(body.requiredPermissionCode());
         if (menuCode == null || !CODE.matcher(menuCode).matches()) throw new IllegalArgumentException("菜单编码无效");
         if (!menuCode.equals(body.code())) throw new IllegalArgumentException("更新请求不能修改菜单编码");
         Long currentId = findId(menuCode);
@@ -145,6 +149,7 @@ public class MenuCatalogService {
     @Transactional
     public MenuRecord changeStatus(String menuCode, long expectedVersion, String status) {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
+        lockMenuCatalog();
         if (!Set.of("ACTIVE", "DISABLED").contains(status)) throw new IllegalArgumentException("菜单状态无效");
         Long id = findId(menuCode);
         int changed = jdbc.update("""
@@ -157,9 +162,25 @@ public class MenuCatalogService {
         return findById(id);
     }
 
+    private void lockMenuCatalog() {
+        // Serialize hierarchy mutations so concurrent parent changes cannot create cycles.
+        jdbc.execute("SELECT pg_advisory_xact_lock(108, 1)");
+    }
+
+    private void validatePermissionReference(String permissionCode) {
+        if (permissionCode == null) return;
+        Boolean exists = jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM duno_permission WHERE permission_code = ?)",
+                Boolean.class, permissionCode);
+        if (!Boolean.TRUE.equals(exists)) throw new IllegalArgumentException("菜单所需权限编码不存在");
+    }
+
     private Long resolveParent(String parentCode, Long currentId) {
         if (parentCode == null || parentCode.isBlank()) return null;
         Long parentId = findId(parentCode);
+        String parentStatus = jdbc.queryForObject(
+                "SELECT status FROM duno_menu_item WHERE id = ?", String.class, parentId);
+        if (!"ACTIVE".equals(parentStatus)) throw new IllegalArgumentException("父级菜单必须处于启用状态");
         if (currentId != null && parentId.equals(currentId)) throw new IllegalArgumentException("菜单不能将自身设为父级");
         Long cursor = parentId;
         Set<Long> visited = new HashSet<>();
