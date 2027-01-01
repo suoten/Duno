@@ -35,7 +35,7 @@ const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon:
 const navigationPermissions = ref<string[]>([])
 const navigationLoading = ref(false)
 const hasPermission = (code: string) => navigationPermissions.value.includes(code)
-const canReadUsers = computed(() => hasPermission('identity.user.read'))
+const canReadUsers = computed(() => hasPermission('identity.user.read') || canManageUsers.value)
 const canManageUsers = computed(() => hasPermission('identity.user.manage'))
 const canUnlockUsers = computed(() => hasPermission('identity.user.unlock'))
 const canReadDepartments = computed(() => hasPermission('identity.department.read') || hasPermission('identity.department.manage'))
@@ -128,6 +128,9 @@ async function loadNavigation() {
     if (!response.ok || !body.success) throw new Error(body.message || '工作台导航读取失败。')
     sections.value = body.data.sections
     navigationPermissions.value = body.data.grantedPermissionCodes
+    if (!canReadUsers.value && identityTab.value === 'users') {
+      identityTab.value = canReadDepartments.value ? 'departments' : canReadPositions.value ? 'positions' : 'users'
+    }
     if (!sections.value.some((item) => item.id === activeSection.value)) activeSection.value = 'overview'
     if (!navigationPermissions.value.includes('security.role.read') && securityTab.value === 'roles') {
       securityTab.value = navigationPermissions.value.includes('security.menu.read') ? 'menus' : 'mfa'
@@ -3132,11 +3135,11 @@ watch(securityTab, (tab) => {
             <div class="toolbar-actions"><button class="primary-button" type="button" :disabled="loading" @click="loadUsers">刷新列表</button><button v-if="canManageUsers" class="primary-button" type="button" @click="showCreateUser">新建用户</button></div>
           </div>
           <div class="identity-tabs" role="tablist" aria-label="身份与组织管理">
-            <button type="button" role="tab" :aria-selected="identityTab === 'users'" :class="{ active: identityTab === 'users' }" @click="identityTab = 'users'">用户</button>
+            <button v-if="canReadUsers" type="button" role="tab" :aria-selected="identityTab === 'users'" :class="{ active: identityTab === 'users' }" @click="identityTab = 'users'">用户</button>
             <button v-if="canReadDepartments" type="button" role="tab" :aria-selected="identityTab === 'departments'" :class="{ active: identityTab === 'departments' }" @click="identityTab = 'departments'; if (!organizationLoaded) loadOrganization()">部门</button>
             <button v-if="canReadPositions" type="button" role="tab" :aria-selected="identityTab === 'positions'" :class="{ active: identityTab === 'positions' }" @click="identityTab = 'positions'; if (!organizationLoaded) loadOrganization()">岗位</button>
           </div>
-          <template v-if="identityTab === 'users'">
+          <template v-if="identityTab === 'users' && canReadUsers">
           <div class="filter-panel">
             <label class="search-field"><span>搜索用户</span><input v-model="keyword" maxlength="100" placeholder="输入用户名或姓名" @keyup.enter="searchUsers"></label>
             <label class="filter-field"><span>账号状态</span><select v-model="status"><option value="">全部状态</option><option value="ACTIVE">正常</option><option value="DISABLED">已停用</option><option value="LOCKED">已锁定</option><option value="PENDING">待启用</option></select></label>
@@ -3236,6 +3239,7 @@ watch(securityTab, (tab) => {
             </section>
           </div>
           </template>
+          <template v-else-if="identityTab === 'users'"><div class="feedback">当前账户没有可查看的身份目录权限。</div></template>
           <template v-else-if="identityTab === 'departments'">
             <div class="page-toolbar"><div><h2>部门目录</h2><p>维护组织层级。存在成员或启用子部门时，部门不能停用。</p></div><button v-if="canManageDepartments" class="primary-button" type="button" :disabled="organizationLoading" @click="createDepartment">新建部门</button></div>
             <div v-if="organizationError" class="feedback error-feedback" role="alert"><strong>部门操作未完成</strong><p>{{ organizationError }}</p></div>
@@ -3298,13 +3302,13 @@ watch(securityTab, (tab) => {
                         <strong>控制此角色可查看的用户数据</strong>
                         <small>范围在服务端强制执行；未配置时默认仅本人</small>
                       </div>
-                      <select v-model="selectedDataScope" class="filter-select" :disabled="selectedRole.role.privileged || roleSaving" aria-label="角色数据范围">
+                      <select v-model="selectedDataScope" class="filter-select" :disabled="!canManageRoles || selectedRole.role.privileged || roleSaving" aria-label="角色数据范围">
                         <option value="SELF">仅本人</option>
                         <option value="DEPARTMENT">本部门</option>
                         <option value="DEPARTMENT_TREE">本部门及下级部门</option>
                         <option value="ALL">全部数据</option>
                       </select>
-                      <button v-if="!selectedRole.role.privileged" class="permission-action" type="button" :disabled="roleSaving || selectedDataScope === roleDataScope.scopeType" @click="saveRoleDataScope">{{ roleSaving ? '处理中…' : '保存范围' }}</button>
+                      <button v-if="canManageRoles && !selectedRole.role.privileged" class="permission-action" type="button" :disabled="roleSaving || selectedDataScope === roleDataScope.scopeType" @click="saveRoleDataScope">{{ roleSaving ? '处理中…' : '保存范围' }}</button>
                     </div>
                     <p class="security-note">三员分立角色固定为全部数据范围，不允许通过普通角色工作台修改。</p>
                   </section>
