@@ -5,6 +5,7 @@ import io.duno.server.identity.PermissionCodes;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.mockito.ArgumentMatchers;
 
 import java.util.List;
 import java.util.Set;
@@ -22,7 +23,7 @@ class MenuCatalogServiceTest {
 
     @Test
     void hidesMenuAndDescendantsWhenParentPermissionIsMissing() {
-        when(jdbc.query(anyString(), any(RowMapper.class))).thenReturn(List.of(
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any())).thenReturn(List.of(
                 menu(1, "parent", null, PermissionCodes.Security.ROLE_READ, 20),
                 menu(2, "child", 1L, null, 10)));
         when(authorization.currentUserPermissions(any())).thenReturn(Set.of());
