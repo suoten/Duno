@@ -108,6 +108,17 @@ public class DataModelController {
         return ApiResponse.ok(recordQueries.listDeleted(modelId, page, pageSize), traceId(request));
     }
 
+    @GetMapping("/{modelId}/records/deleted/retention-preview")
+    public ApiResponse<ModelRecordQueryService.DeletedRetentionPreview> deletedRetentionPreview(
+            @PathVariable @Min(1) long modelId,
+            @RequestParam(defaultValue = "90") @Min(30) @Max(3650) int minimumAgeDays,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.previewDeletedRetention(
+                modelId, minimumAgeDays, page, pageSize), traceId(request));
+    }
+
     @GetMapping("/{modelId}/records/{recordId}")
     public ApiResponse<java.util.Map<String, Object>> record(
             @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
