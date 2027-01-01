@@ -1520,14 +1520,14 @@ public class ModelRecordQueryService {
         }
         String relationGuard = relationPredicates.isEmpty() ? ""
                 : " AND " + String.join(" AND ", relationPredicates);
-        String sql = "UPDATE \\"" + context.contract().tableName() + "\\" record_row"
-                + " SET \\"updated_by\\" = ?, \\"updated_at\\" = CURRENT_TIMESTAMP,"
-                + " \\"version\\" = \\"version\\" + 1"
-                + " WHERE record_row.\\"id\\" = ? AND record_row.\\"version\\" = ? AND ("
+        String sql = "UPDATE \"" + context.contract().tableName() + "\" record_row"
+                + " SET \"updated_by\" = ?, \"updated_at\" = CURRENT_TIMESTAMP,"
+                + " \"version\" = \"version\" + 1"
+                + " WHERE record_row.\"id\" = ? AND record_row.\"version\" = ? AND ("
                 + predicate.sql() + ") AND EXISTS (SELECT 1 FROM duno_data_model_record_state state_row"
-                + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\\"id\\""
+                + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
                 + " AND state_row.state = 'DELETED')" + relationGuard
-                + " RETURNING record_row.\\"version\\"";
+                + " RETURNING record_row.\"version\"";
         List<Long> versions = jdbc.query(sql, (rs, rowNum) -> rs.getLong(1), parameters.toArray());
         if (versions.isEmpty()) {
             List<Object> visibleParameters = new ArrayList<>();
