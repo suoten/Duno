@@ -1508,6 +1508,8 @@ const modelCrudSourcePreviewLoading = ref<number | null>(null)
 const modelOpenApiPreview = ref<ModelOpenApiPreview | null>(null)
 const modelOpenApiPreviewLoading = ref<number | null>(null)
 type RuntimeRecordPage = { modelId: number; modelCode: string; releaseNumber: number; page: number; pageSize: number; total: number; records: Record<string, unknown>[]; redactedFields: string[] }
+type RuntimeRelationOptions = { relationCode: string; targetModelId: number; targetFieldCode: string; labelFieldCode: string | null; options: { value: unknown; label: string }[] }
+type RuntimeRelationRecord = { relationCode: string; targetModelId: number; targetRecord: Record<string, unknown> | null; redactedFields: string[] }
 const runtimeRecordPage = ref<RuntimeRecordPage | null>(null)
 const runtimeRecordPageLoading = ref(false)
 const runtimeRecordError = ref('')
@@ -1520,6 +1522,11 @@ const runtimeRecordSaving = ref(false)
 const runtimeRecordDeleteBusy = ref<number | null>(null)
 const runtimeCanDelete = computed(() => Boolean(modelCrudContract.value && hasPermission('data.' + modelCrudContract.value.modelCode + '.delete')))
 const runtimeRecordPageNumber = ref(1)
+const runtimeRelationOptions = ref<Record<string, RuntimeRelationOptions>>({})
+const runtimeRelationOptionsLoading = ref(false)
+const runtimeExpandedRelationRecordId = ref<number | null>(null)
+const runtimeRelationDetails = ref<Record<string, RuntimeRelationRecord>>({})
+const runtimeRelationDetailsLoading = ref(false)
 const runtimeRecordOperation = (name: string) => modelCrudContract.value?.operations.find(item => item.operation === name)
 const runtimeCan = (name: string) => {
   const permission = runtimeRecordOperation(name)?.requiredPermission
@@ -2256,6 +2263,10 @@ async function openRuntimeRecords(releaseNumber: number) {
     if (!contractResponse.ok || !contractBody.success) throw new Error(contractBody.message || '读取 CRUD 权限契约失败。')
     if (modelDraftId.value !== modelId) return
     modelCrudContract.value = contractBody.data
+    runtimeRelationOptions.value = {}
+    runtimeRelationDetails.value = {}
+    runtimeExpandedRelationRecordId.value = null
+    await loadRuntimeRelationOptions(modelId)
     if (!contractBody.data.operations.some(item => item.operation === 'LIST' && hasPermission(item.requiredPermission))) {
       throw new Error('当前账号没有该模型的列表读取权限。')
     }
@@ -2265,6 +2276,56 @@ async function openRuntimeRecords(releaseNumber: number) {
   } finally {
     runtimeRecordPageLoading.value = false
   }
+}
+async function loadRuntimeRelationOptions(modelId = modelDraftId.value) {
+  if (modelId === null || !modelCrudContract.value?.relations.length) return
+  runtimeRelationOptionsLoading.value = true
+  const relations = [...modelCrudContract.value.relations]
+  const results = await Promise.allSettled(relations.map(async relation => {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/records/relations/' + encodeURIComponent(relation.relationCode) + '/options', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RuntimeRelationOptions>
+    if (!response.ok || !body.success) throw new Error(body.message || '关联选项读取失败。')
+    return [relation.relationCode, body.data] as const
+  }))
+  const loaded: Record<string, RuntimeRelationOptions> = {}
+  results.forEach(result => { if (result.status === 'fulfilled') loaded[result.value[0]] = result.value[1] })
+  if (modelDraftId.value === modelId) runtimeRelationOptions.value = loaded
+  runtimeRelationOptionsLoading.value = false
+}
+async function toggleRuntimeRecordRelations(record: Record<string, unknown>) {
+  const recordId = Number(record.id)
+  if (!Number.isSafeInteger(recordId) || recordId < 1 || modelDraftId.value === null) return
+  if (runtimeExpandedRelationRecordId.value === recordId) {
+    runtimeExpandedRelationRecordId.value = null
+    return
+  }
+  runtimeExpandedRelationRecordId.value = recordId
+  runtimeRelationDetailsLoading.value = true
+  const modelId = modelDraftId.value
+  const relations = modelCrudContract.value?.relations ?? []
+  const results = await Promise.allSettled(relations.map(async relation => {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/records/' + recordId + '/relations/' + encodeURIComponent(relation.relationCode), {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RuntimeRelationRecord>
+    if (!response.ok || !body.success) throw new Error(body.message || '关联记录读取失败。')
+    return [relation.relationCode, body.data] as const
+  }))
+  const loaded: Record<string, RuntimeRelationRecord> = {}
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') loaded[result.value[0]] = result.value[1]
+    else loaded[relations[index].relationCode] = {
+      relationCode: relations[index].relationCode, targetModelId: relations[index].targetModelId,
+      targetRecord: { _error: result.reason instanceof Error ? result.reason.message : '关联记录读取失败。' }, redactedFields: [],
+    }
+  })
+  if (modelDraftId.value === modelId && runtimeExpandedRelationRecordId.value === recordId) {
+    runtimeRelationDetails.value = { ...runtimeRelationDetails.value, ...Object.fromEntries(
+      Object.entries(loaded).map(([code, detail]) => [recordId + ':' + code, detail])) }
+  }
+  runtimeRelationDetailsLoading.value = false
 }
 async function loadRuntimeRecordPage(page: number, modelId = modelDraftId.value, releaseNumber = runtimeRecordRelease.value) {
   if (modelId === null || releaseNumber === null) return
@@ -4418,7 +4479,21 @@ watch(securityTab, (tab) => {
                   <tr v-for="record in runtimeRecordPage?.records ?? []" :key="String(record.id)">
                     <td><strong>#{{ record.id }}</strong><small class="muted">v{{ record.version }}</small></td>
                     <td v-for="field in runtimeVisibleFields" :key="field.fieldCode">{{ record[field.fieldCode] === null || record[field.fieldCode] === undefined ? '—' : String(record[field.fieldCode]) }}</td>
-                    <td><button v-if="runtimeCan('UPDATE') && runtimeCan('READ')" class="text-button" type="button" @click="startRuntimeRecordEdit(record)">编辑</button><button v-if="runtimeCanDelete" class="text-button danger-text" type="button" :disabled="runtimeRecordDeleteBusy === Number(record.id)" @click="softDeleteRuntimeRecord(record)">{{ runtimeRecordDeleteBusy === Number(record.id) ? '处理中…' : '移入回收站' }}</button><span v-if="!runtimeCan('UPDATE') && !runtimeCanDelete" class="muted">只读</span></td>
+                    <td><button v-if="runtimeCan('UPDATE') && runtimeCan('READ')" class="text-button" type="button" @click="startRuntimeRecordEdit(record)">编辑</button><button v-if="runtimeCanDelete" class="text-button danger-text" type="button" :disabled="runtimeRecordDeleteBusy === Number(record.id)" @click="softDeleteRuntimeRecord(record)">{{ runtimeRecordDeleteBusy === Number(record.id) ? '处理中…' : '移入回收站' }}</button><button v-if="modelCrudContract?.relations.length" class="text-button" type="button" @click="toggleRuntimeRecordRelations(record)">{{ runtimeExpandedRelationRecordId === Number(record.id) ? '收起关联' : '查看关联' }}</button><span v-if="!runtimeCan('UPDATE') && !runtimeCanDelete && !modelCrudContract?.relations.length" class="muted">只读</span></td>
+                  </tr>
+                  <tr v-if="runtimeExpandedRelationRecordId === Number(record.id) && modelCrudContract?.relations.length">
+                    <td :colspan="runtimeVisibleFields.length + 2">
+                      <div class="security-event-list">
+                        <div class="model-fields-heading"><strong>关联记录</strong><span v-if="runtimeRelationDetailsLoading">读取中…</span></div>
+                        <div v-for="relation in modelCrudContract.relations" :key="relation.relationCode" class="model-release-row">
+                          <strong>{{ relation.relationCode }}</strong>
+                          <span v-if="runtimeRelationDetails[record.id + ':' + relation.relationCode]?.targetRecord">
+                            {{ Object.entries(runtimeRelationDetails[record.id + ':' + relation.relationCode].targetRecord!).filter(([key]) => !['created_by', 'updated_by', 'created_at', 'updated_at', 'version'].includes(key)).map(([key, value]) => key + ': ' + String(value ?? '—')).join(' · ') }}
+                          </span>
+                          <span v-else>{{ runtimeRelationDetails[record.id + ':' + relation.relationCode]?.targetRecord?._error ?? '未关联记录' }}</span>
+                        </div>
+                      </div>
+                    </td>
                   </tr>
                   <tr v-if="!runtimeRecordPageLoading && !(runtimeRecordPage?.records.length)"><td :colspan="runtimeVisibleFields.length + 2" class="empty-state">暂无业务记录。若物理业务表尚未完成受控安装，服务端会明确返回不可用原因。</td></tr>
                 </tbody>
@@ -4431,7 +4506,15 @@ watch(securityTab, (tab) => {
                 <div class="model-fields-heading"><div><strong>{{ runtimeRecordEditing ? '编辑业务记录' : '新增业务记录' }}</strong><span>{{ runtimeRecordEditing ? '版本 v' + runtimeRecordExpectedVersion : '填写有写入权限的字段' }}</span></div></div>
                 <label v-for="field in runtimeVisibleFields.filter(runtimeFieldCanWrite)" :key="field.fieldCode">
                   {{ field.fieldName }} <span v-if="!runtimeRecordEditing && field.requiredOnCreate" class="muted">必填</span>
-                  <input v-if="field.sourceType === 'STRING' || field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' || field.sourceType === 'DATE' || field.sourceType === 'DATETIME'"
+                  <select v-if="modelCrudContract?.relations.find(relation => relation.sourceFieldCode === field.fieldCode) && runtimeRelationOptions[modelCrudContract.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]"
+                    :value="String(runtimeRecordValues[field.fieldCode] ?? '')"
+                    @change="setRuntimeRecordValue(field.fieldCode, ($event.target as HTMLSelectElement).value)"
+                    :required="!runtimeRecordEditing && field.requiredOnCreate">
+                    <option value="">请选择关联记录…</option>
+                    <option v-for="option in runtimeRelationOptions[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode].options"
+                      :key="String(option.value)" :value="String(option.value)">{{ option.label }} · {{ option.value }}</option>
+                  </select>
+                  <input v-else-if="field.sourceType === 'STRING' || field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' || field.sourceType === 'DATE' || field.sourceType === 'DATETIME'"
                     :value="String(runtimeRecordValues[field.fieldCode] ?? '')" @input="setRuntimeRecordValue(field.fieldCode, ($event.target as HTMLInputElement).value)"
                     :type="field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' ? 'number' : field.sourceType === 'DATE' ? 'date' : field.sourceType === 'DATETIME' ? 'datetime-local' : 'text'"
                     :maxlength="field.maxLength ?? undefined" :required="!runtimeRecordEditing && field.requiredOnCreate">
