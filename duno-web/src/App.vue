@@ -4718,6 +4718,11 @@ watch(securityTab, (tab) => {
                       <option v-for="option in runtimeRelationOptions[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]?.options ?? []"
                         :key="String(option.value)" :value="String(option.value)">{{ option.label }} · {{ option.value }}</option>
                     </select>
+                    <button v-if="!field.requiredOnCreate && runtimeRecordValues[field.fieldCode] !== null && runtimeRecordValues[field.fieldCode] !== undefined && runtimeRecordValues[field.fieldCode] !== ''"
+                      class="text-button" type="button"
+                      :disabled="runtimeRecordSaving || runtimeRelationOptionsLoading"
+                      @click="setRuntimeRecordValue(field.fieldCode, '')">解除关联</button>
+                    <small v-if="!field.requiredOnCreate" class="muted">此关联字段允许为空；解除关联会在保存时提交空值。</small>
                     <button v-if="(runtimeRelationOptions[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]?.page ?? 1) * (runtimeRelationOptions[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]?.pageSize ?? 50) < (runtimeRelationOptions[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]?.total ?? 0)"
                       class="text-button" type="button" :disabled="runtimeRelationOptionsLoading"
                       @click="loadMoreRuntimeRelationOptions(modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode)">加载更多</button>
