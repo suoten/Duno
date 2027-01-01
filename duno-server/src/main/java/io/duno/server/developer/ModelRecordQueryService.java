@@ -538,7 +538,7 @@ public class ModelRecordQueryService {
             RetentionPolicyReference latestPolicy = latestApprovedRetentionPolicy(modelId);
             if (latestPolicy == null || latestPolicy.id() != policyId
                     || ((Number) batch.get("release_number")).intValue() != context.contract().releaseNumber()
-                    || !context.contract().releaseSha256().equals(stringValue(batch.get("release_sha256")))) {
+                    || !context.contract().releaseSha256().equals(stringValue(batch.get("release_sha256")).trim())) {
                 auditCleanupBatchStale(context, cleanupBatchId, "POLICY_OR_RELEASE_CHANGED");
                 throw new CleanupBatchStaleException("清理批次绑定的策略或模型发布版本已变化，必须重新生成候选快照");
             }
