@@ -145,6 +145,22 @@ class ModelRecordQueryServiceTest {
                 eq("DATA_MODEL_SENSITIVE_FIELD_ACCESS"), eq(7L), eq(7L), eq(9L),
                 eq(modelCode), eq(1), eq(digest), isNull(), eq("LIST"),
                 eq("[]"), eq("[\"tax_identifier\"]"), eq(1));
+
+        clearInvocations(jdbc, authorization, dataScopes);
+        when(authorization.hasCurrentUserPermission(
+                PermissionCodes.DataModel.fieldReadPermissionCode(modelCode, "tax_identifier")))
+                .thenReturn(true);
+        when(jdbc.queryForList(startsWith("SELECT record_row."), any(Object[].class)))
+                .thenReturn(List.of(Map.of("id", 42L, "display_name", "Ada", "tax_identifier", "T-1")));
+
+        var granted = service.list(9L, 1, 20);
+
+        assertEquals("T-1", granted.records().get(0).get("tax_identifier"));
+        assertTrue(granted.redactedFields().isEmpty());
+        verify(jdbc).update(contains("INSERT INTO duno_security_event"),
+                eq("DATA_MODEL_SENSITIVE_FIELD_ACCESS"), eq(7L), eq(7L), eq(9L),
+                eq(modelCode), eq(1), eq(digest), isNull(), eq("LIST"),
+                eq("[\"tax_identifier\"]"), eq("[]"), eq(1));
     }
 
     @Test
