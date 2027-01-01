@@ -288,6 +288,14 @@ public class MenuCatalogService {
     }
     public record MenuRecord(long id, String code, Long parentId, String label, String icon,
                              String pageKey, String requiredPermissionCode, List<String> requiredPermissionCodes,
-                             String permissionMatchMode, int sortOrder, String status, long version) { }
+                             String permissionMatchMode, int sortOrder, String status, long version) {
+        public MenuRecord(long id, String code, Long parentId, String label, String icon,
+                          String pageKey, String requiredPermissionCode, int sortOrder,
+                          String status, long version) {
+            this(id, code, parentId, label, icon, pageKey, requiredPermissionCode,
+                    requiredPermissionCode == null ? List.of() : List.of(requiredPermissionCode),
+                    "ANY", sortOrder, status, version);
+        }
+    }
     public record MenuCatalog(List<NavigationService.NavigationItem> sections, Set<String> grantedPermissionCodes) { }
 }
