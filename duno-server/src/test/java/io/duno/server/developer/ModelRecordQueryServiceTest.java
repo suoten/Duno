@@ -75,6 +75,9 @@ class ModelRecordQueryServiceTest {
         var predicate = ModelRecordQueryService.relationOptionsSearchPredicate(
                 visible, "target_row.\"id\"", "  A!_%  ");
 
+        assertEquals("(LOWER(CAST(target_row.\"display_name\" AS TEXT)) LIKE ? ESCAPE '!'"
+                + " OR LOWER(CAST(target_row.\"notes\" AS TEXT)) LIKE ? ESCAPE '!')",
+                predicate.sql());
         assertTrue(predicate.sql().contains("target_row.\"display_name\""));
         assertTrue(predicate.sql().contains("target_row.\"notes\""));
         assertFalse(predicate.sql().contains("tax_identifier"));
