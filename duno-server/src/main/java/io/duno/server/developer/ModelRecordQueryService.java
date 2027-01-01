@@ -89,6 +89,48 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
+    public DeletedRecordPage listDeleted(long modelId, int page, int pageSize) {
+        validatePage(modelId, page, pageSize);
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        ModelRecordDataScopeSql.SqlPredicate predicate =
+                ModelRecordDataScopeSql.forAlias("record_row", context.scope());
+        String from = " FROM \"" + context.contract().tableName() + "\" record_row"
+                + " JOIN duno_data_model_record_state state_row"
+                + " ON state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
+                + " AND state_row.state = 'DELETED' WHERE (" + predicate.sql() + ")";
+        List<Object> countParameters = new ArrayList<>();
+        countParameters.add(modelId);
+        countParameters.addAll(predicate.parameters());
+        Long total = jdbc.queryForObject("SELECT COUNT(*)" + from,
+                Long.class, countParameters.toArray());
+        if (total == null) total = 0L;
+        long offset = Math.multiplyExact((long) page - 1L, pageSize);
+        String sql = "SELECT record_row.\"id\" AS record_id, record_row.\"version\" AS record_version,"
+                + " state_row.deleted_at, state_row.deleted_by, state_row.state_version"
+                + from + " ORDER BY state_row.deleted_at DESC, record_row.\"id\" DESC LIMIT ? OFFSET ?";
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(modelId);
+        parameters.addAll(predicate.parameters());
+        parameters.add(pageSize);
+        parameters.add(offset);
+        List<DeletedRecord> records = jdbc.query(sql, (rs, rowNum) -> new DeletedRecord(
+                rs.getLong("record_id"), rs.getLong("record_version"),
+                rs.getObject("deleted_at", OffsetDateTime.class),
+                rs.getLong("deleted_by"), rs.getLong("state_version")), parameters.toArray());
+        jdbc.update("""
+                INSERT INTO duno_security_event
+                    (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('DATA_MODEL_DELETED_RECORDS_LISTED', ?, ?, jsonb_build_object(
+                    'modelId', ?, 'modelCode', ?, 'releaseNumber', ?,
+                    'releaseSha256', ?, 'page', ?, 'pageSize', ?, 'resultCount', ?))
+                """, context.scope().actorId(), context.scope().actorId(),
+                modelId, context.contract().modelCode(), context.contract().releaseNumber(),
+                context.contract().releaseSha256(), page, pageSize, records.size());
+        return new DeletedRecordPage(modelId, context.contract().modelCode(),
+                context.contract().releaseNumber(), page, pageSize, total, records);
+    }
+
+    @Transactional
     public Map<String, Object> get(long modelId, long recordId) {
         validateRecordIds(modelId, recordId);
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
@@ -874,4 +916,8 @@ public class ModelRecordQueryService {
     }
     public record UpdatedRecord(long recordId, long version) { }
     public record RecordLifecycleResult(long recordId, long version, String state) { }
+    public record DeletedRecord(long recordId, long recordVersion, OffsetDateTime deletedAt,
+                                long deletedBy, long stateVersion) { }
+    public record DeletedRecordPage(long modelId, String modelCode, int releaseNumber,
+                                    int page, int pageSize, long total, List<DeletedRecord> records) { }
 }
