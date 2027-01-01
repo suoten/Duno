@@ -30,15 +30,12 @@ const loginLoading = ref(false)
 const loginError = ref('')
 const loginMessage = ref('')
 const activeSection = ref('overview')
-const sections = [
-  { id: 'overview', label: '总览', icon: '◫' },
-  { id: 'identity', label: '身份与组织', icon: '◎' },
-  { id: 'security', label: '安全策略', icon: '◇' },
-  { id: 'developer', label: '开发工具', icon: '▦' },
-  { id: 'backups', label: '备份与恢复', icon: '▤' },
-  { id: 'audit', label: '审计中心', icon: '≋' },
-]
-const title = computed(() => sections.find((item) => item.id === activeSection.value)?.label ?? '总览')
+type NavigationItem = { id: string; label: string; icon: string }
+const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫' }])
+const navigationPermissions = ref<string[]>([])
+const navigationLoading = ref(false)
+const canReadRoles = computed(() => navigationPermissions.value.includes('security.role.read'))
+const title = computed(() => sections.value.find((item) => item.id === activeSection.value)?.label ?? '总览')
 const keyword = ref('')
 const status = ref('')
 const page = ref(0)
@@ -109,6 +106,30 @@ async function activateAccount() {
   }
 }
 
+async function loadNavigation() {
+  if (navigationLoading.value) return
+  navigationLoading.value = true
+  try {
+    const response = await fetch('/api/v1/system/navigation', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<{ sections: NavigationItem[]; grantedPermissionCodes: string[] }>
+    if (!response.ok || !body.success) throw new Error(body.message || '工作台导航读取失败。')
+    sections.value = body.data.sections
+    navigationPermissions.value = body.data.grantedPermissionCodes
+    if (!sections.value.some((item) => item.id === activeSection.value)) activeSection.value = 'overview'
+    if (!navigationPermissions.value.includes('security.role.read') && securityTab.value === 'roles') {
+      securityTab.value = 'mfa'
+    }
+  } catch {
+    sections.value = [{ id: 'overview', label: '总览', icon: '◫' }]
+    navigationPermissions.value = []
+    activeSection.value = 'overview'
+  } finally {
+    navigationLoading.value = false
+  }
+}
+
 async function checkSession() {
   if (setupTokenFromUrl.value) return
   try {
@@ -119,6 +140,7 @@ async function checkSession() {
     const body = await response.json() as ApiEnvelope<{ username: string }>
     if (!body.success || !body.data?.username) throw new Error('尚未登录')
     authStatus.value = 'authenticated'
+    await loadNavigation()
   } catch {
     authStatus.value = 'anonymous'
   }
@@ -3069,11 +3091,11 @@ watch(securityTab, (tab) => {
 
         <template v-else-if="activeSection === 'security'">
           <div class="security-tabs" role="tablist" aria-label="安全中心功能">
-            <button type="button" role="tab" :aria-selected="securityTab === 'roles'" :class="{ active: securityTab === 'roles' }" @click="securityTab = 'roles'">角色与权限</button>
+            <button v-if="canReadRoles" type="button" role="tab" :aria-selected="securityTab === 'roles'" :class="{ active: securityTab === 'roles' }" @click="securityTab = 'roles'">角色与权限</button>
             <button type="button" role="tab" :aria-selected="securityTab === 'mfa'" :class="{ active: securityTab === 'mfa' }" @click="securityTab = 'mfa'">多因素认证</button>
             <button type="button" role="tab" :aria-selected="securityTab === 'sessions'" :class="{ active: securityTab === 'sessions' }" @click="securityTab = 'sessions'">登录会话</button>
           </div>
-          <template v-if="securityTab === 'roles'">
+          <template v-if="securityTab === 'roles' && canReadRoles">
             <div class="page-toolbar">
               <div><h2>角色与权限</h2><p>按角色查看授权关系，变更实时生效并写入安全审计。三员角色受到额外保护。</p></div>
               <button class="primary-button" type="button" :disabled="roleLoading" @click="loadRoles">{{ roleLoading ? '正在加载…' : '刷新目录' }}</button>
