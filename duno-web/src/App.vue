@@ -1055,6 +1055,14 @@ type RetentionPolicyOverview = {
   modelId: number; effectivePolicy: RetentionPolicyHistoryItem | null
   history: RetentionPolicyHistoryItem[]
 }
+type CleanupBatch = {
+  id: number; modelId: number; retentionPolicyVersionId: number; policyVersion: number
+  releaseNumber: number; releaseSha256: string; minimumAgeDays: number; snapshotSha256: string
+  candidateCount: number; requestedBy: number; requestedAt: string
+  decision: 'APPROVED' | 'REJECTED' | null; decidedBy: number | null; decidedAt: string | null
+  candidates: { recordId: number; recordVersion: number; deletedAt: string; deletedBy: number
+    stateVersion: number; auditEventId: number; auditEventHash: string }[]
+}
 type DeletedRetentionPreview = {
   modelId: number; modelCode: string; releaseNumber: number; minimumAgeDays: number
   page: number; pageSize: number; total: number; previewOnly: boolean; executionStatus: string
@@ -1143,6 +1151,12 @@ const retentionPolicySaving = ref(false)
 const retentionPolicyDecisionBusy = ref<number | null>(null)
 const retentionPolicyProposalAgeDays = ref(90)
 const retentionPolicyProposalReason = ref('')
+const cleanupBatches = ref<CleanupBatch[]>([])
+const cleanupBatchesLoading = ref(false)
+const cleanupBatchCreating = ref(false)
+const cleanupBatchDecisionBusy = ref<number | null>(null)
+const selectedCleanupBatch = ref<CleanupBatch | null>(null)
+const cleanupBatchDetailLoading = ref<number | null>(null)
 const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
 const modelReleaseDdlPlanLoading = ref<number | null>(null)
 const modelCrudContract = ref<ModelCrudContract | null>(null)
@@ -1230,6 +1244,12 @@ async function openDataModel(modelId: number) {
   retentionPolicySaving.value = false
   retentionPolicyDecisionBusy.value = null
   retentionPolicyProposalReason.value = ''
+  cleanupBatches.value = []
+  cleanupBatchesLoading.value = false
+  cleanupBatchCreating.value = false
+  cleanupBatchDecisionBusy.value = null
+  selectedCleanupBatch.value = null
+  cleanupBatchDetailLoading.value = null
   modelMigrationTaskManifestBindings.value = {}
   modelReleaseDdlPlan.value = null
   modelReleaseDdlPlanLoading.value = null
@@ -1316,10 +1336,86 @@ async function loadRetentionPolicy() {
     const body = await response.json() as ApiEnvelope<RetentionPolicyOverview>
     if (!response.ok || !body.success) throw new Error(body.message || '读取保留策略失败。')
     if (modelDraftId.value === modelId) retentionPolicy.value = body.data
+    void loadCleanupBatches()
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '读取保留策略失败。'
   } finally {
     retentionPolicyLoading.value = false
+  }
+}
+async function loadCleanupBatches() {
+  if (modelDraftId.value === null || cleanupBatchesLoading.value) return
+  const modelId = modelDraftId.value
+  cleanupBatchesLoading.value = true
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-batches', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<CleanupBatch[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '读取清理审批批次失败。')
+    if (modelDraftId.value === modelId) cleanupBatches.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '读取清理审批批次失败。'
+  } finally {
+    cleanupBatchesLoading.value = false
+  }
+}
+async function createCleanupBatch() {
+  if (modelDraftId.value === null || cleanupBatchCreating.value) return
+  const modelId = modelDraftId.value
+  cleanupBatchCreating.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-batches/current', {
+      method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<CleanupBatch>
+    if (!response.ok || !body.success) throw new Error(body.message || '创建清理审批批次失败。')
+    selectedCleanupBatch.value = body.data
+    await loadCleanupBatches()
+    await loadCleanupBatch(body.data.id)
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '创建清理审批批次失败。'
+  } finally {
+    cleanupBatchCreating.value = false
+  }
+}
+async function loadCleanupBatch(batchId: number) {
+  if (modelDraftId.value === null || cleanupBatchDetailLoading.value !== null) return
+  const modelId = modelDraftId.value
+  cleanupBatchDetailLoading.value = batchId
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-batches/' + batchId, {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<CleanupBatch>
+    if (!response.ok || !body.success) throw new Error(body.message || '读取清理批次详情失败。')
+    if (modelDraftId.value === modelId) selectedCleanupBatch.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '读取清理批次详情失败。'
+  } finally {
+    cleanupBatchDetailLoading.value = null
+  }
+}
+async function decideCleanupBatch(batchId: number, decision: 'approve' | 'reject') {
+  if (cleanupBatchDecisionBusy.value !== null) return
+  cleanupBatchDecisionBusy.value = batchId
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/cleanup-batches/' + batchId + '/' + decision, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ note: '' }),
+    })
+    const body = await response.json() as ApiEnvelope<unknown>
+    if (!response.ok || !body.success) throw new Error(body.message || '清理批次审批失败。')
+    await loadCleanupBatches()
+    await loadCleanupBatch(batchId)
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '清理批次审批失败。'
+    await loadCleanupBatches()
+  } finally {
+    cleanupBatchDecisionBusy.value = null
   }
 }
 async function proposeRetentionPolicy() {
@@ -3070,6 +3166,62 @@ watch(securityTab, (tab) => {
                       </div>
                       <small v-else>审批人 #{{ policy.decidedBy }} · {{ policy.decisionNote || '无审批说明' }}</small>
                     </div>
+                  </div>
+                </section>
+                <section class="security-event-list">
+                  <div class="model-fields-heading">
+                    <div><strong>双人清理审批批次</strong><span>候选快照绑定策略版本与发布摘要；审批不执行删除</span></div>
+                    <div class="model-editor-actions">
+                      <button class="secondary-button" type="button"
+                        :disabled="cleanupBatchesLoading" @click="loadCleanupBatches">
+                        {{ cleanupBatchesLoading ? '读取中…' : '刷新批次' }}
+                      </button>
+                      <button class="secondary-button" type="button"
+                        :disabled="cleanupBatchCreating || !retentionPolicy?.effectivePolicy"
+                        @click="createCleanupBatch">
+                        {{ cleanupBatchCreating ? '生成快照中…' : '创建审批批次' }}
+                      </button>
+                    </div>
+                  </div>
+                  <p class="role-detail-empty">每批最多5000条记录。审批前服务端会重新计算完整候选集；策略、发布版本或候选状态发生变化时将阻止批准。</p>
+                  <div v-if="cleanupBatches.length" class="security-event-list">
+                    <div v-for="batch in cleanupBatches" :key="batch.id" class="model-release-row">
+                      <div><strong>清理批次 #{{ batch.id }} · {{ batch.candidateCount }} 条</strong>
+                        <small>策略 v{{ batch.policyVersion }} · 发布 v{{ batch.releaseNumber }} · {{ new Date(batch.requestedAt).toLocaleString() }}</small></div>
+                      <div><span>{{ batch.decision || '待独立审批' }}</span>
+                        <small>申请人 #{{ batch.requestedBy }} · 摘要 {{ batch.snapshotSha256.slice(0, 16) }}…</small></div>
+                      <button class="text-button" type="button"
+                        :disabled="cleanupBatchDetailLoading !== null"
+                        @click="loadCleanupBatch(batch.id)">
+                        {{ cleanupBatchDetailLoading === batch.id ? '读取中…' : '查看快照' }}
+                      </button>
+                    </div>
+                  </div>
+                  <p v-else class="role-detail-empty">尚无清理审批批次。</p>
+                  <div v-if="selectedCleanupBatch" class="security-event-list">
+                    <div class="model-fields-heading">
+                      <div><strong>批次 #{{ selectedCleanupBatch.id }} 候选快照</strong>
+                        <span>SHA-256：{{ selectedCleanupBatch.snapshotSha256 }}</span></div>
+                      <strong>{{ selectedCleanupBatch.candidateCount }} 条</strong>
+                    </div>
+                    <p class="role-detail-empty">申请人 #{{ selectedCleanupBatch.requestedBy }} · 策略版本 #{{ selectedCleanupBatch.retentionPolicyVersionId }} · 保留 {{ selectedCleanupBatch.minimumAgeDays }} 天</p>
+                    <div v-for="candidate in selectedCleanupBatch.candidates" :key="candidate.recordId" class="model-release-row">
+                      <div><strong>记录 #{{ candidate.recordId }} · v{{ candidate.recordVersion }}</strong>
+                        <small>状态版本 v{{ candidate.stateVersion }} · {{ new Date(candidate.deletedAt).toLocaleString() }}</small></div>
+                      <div><span>审计事件 #{{ candidate.auditEventId }}</span>
+                        <code :title="candidate.auditEventHash">{{ candidate.auditEventHash.slice(0, 16) }}…</code></div>
+                    </div>
+                    <div v-if="!selectedCleanupBatch.decision" class="model-editor-actions">
+                      <button class="secondary-button" type="button"
+                        :disabled="cleanupBatchDecisionBusy !== null"
+                        @click="decideCleanupBatch(selectedCleanupBatch.id, 'approve')">
+                        {{ cleanupBatchDecisionBusy === selectedCleanupBatch.id ? '提交中…' : '独立批准批次' }}
+                      </button>
+                      <button class="text-button danger-text" type="button"
+                        :disabled="cleanupBatchDecisionBusy !== null"
+                        @click="decideCleanupBatch(selectedCleanupBatch.id, 'reject')">拒绝批次</button>
+                    </div>
+                    <p v-else class="role-detail-empty">审批结果：{{ selectedCleanupBatch.decision }} · 审批人 #{{ selectedCleanupBatch.decidedBy }}</p>
                   </div>
                 </section>
                 <div v-if="deletedRetentionPreview" class="security-event-list">
