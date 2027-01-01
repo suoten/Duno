@@ -27,6 +27,13 @@ class ModelRecordQueryServiceTest {
     private final ModelRecordQueryService service = new ModelRecordQueryService(jdbc, authorization, dataScopes);
 
     @Test
+    void relationOptionsRejectsInvalidModelAndRelationCodeBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class, () -> service.relationOptions(0, "customer"));
+        assertThrows(IllegalArgumentException.class, () -> service.relationOptions(1, "Invalid-Code"));
+        verifyNoInteractions(jdbc, authorization, dataScopes);
+    }
+
+    @Test
     void rejectsInvalidPagingBeforeDatabaseAccess() {
         assertThrows(IllegalArgumentException.class, () -> service.list(0, 1, 20));
         assertThrows(IllegalArgumentException.class, () -> service.list(1, 0, 20));
