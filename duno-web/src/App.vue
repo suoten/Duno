@@ -2710,7 +2710,7 @@ async function saveRuntimeRelationRecord() {
       const selected = editor.values[field.fieldCode]
       const previous = editor.record[field.fieldCode]
       const unchanged = String(selected ?? '') === String(previous ?? '')
-      if (field.required && (selected === null || selected === undefined || selected === '')) {
+      if (field.requiredOnCreate && (selected === null || selected === undefined || selected === '')) {
         throw new Error('关联字段“' + field.fieldName + '”为必填项，不能解除关联。')
       }
       if (unchanged || selected === null || selected === undefined || selected === '') continue
@@ -5141,7 +5141,7 @@ watch(securityTab, (tab) => {
                       placeholder="搜索可访问的关联记录…" @input="searchRuntimeRelationEditorOptions(runtimeRelationEditorRelation(field.fieldCode)!.relationCode, ($event.target as HTMLInputElement).value)">
                     <select :value="String(runtimeRelationEditor.values[field.fieldCode] ?? '')"
                       @change="setRuntimeRelationEditorValue(field.fieldCode, ($event.target as HTMLSelectElement).value === '' ? null : ($event.target as HTMLSelectElement).value)">
-                      <option v-if="!field.required" value="">未关联</option>
+                      <option v-if="!field.requiredOnCreate" value="">未关联</option>
                       <option v-for="option in runtimeRelationEditor.relationOptions[runtimeRelationEditorRelation(field.fieldCode)!.relationCode]?.options ?? []"
                         :key="String(option.value)" :value="String(option.value)">{{ option.label }}</option>
                     </select>
