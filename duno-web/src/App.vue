@@ -2418,15 +2418,18 @@ async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<
 async function openRuntimeRelatedRecord(detail: RuntimeRelationRecord) {
   if (!detail.targetRecord || runtimeRelationNavigatorLoading.value) return
   runtimeRelationNavigatorGeneration.value += 1
+  const generation = runtimeRelationNavigatorGeneration.value
   runtimeRelationNavigator.value = []
   runtimeRelationNavigatorError.value = ''
   runtimeRelationNavigatorLoading.value = true
   try {
     await loadRuntimeRelationNavigatorNode(detail.targetModelId, detail.targetRecord, '关联模型 #' + detail.targetModelId, detail.redactedFields)
   } catch (cause) {
-    runtimeRelationNavigatorError.value = cause instanceof Error ? cause.message : '关联记录导航失败。'
+    if (generation === runtimeRelationNavigatorGeneration.value) {
+      runtimeRelationNavigatorError.value = cause instanceof Error ? cause.message : '关联记录导航失败。'
+    }
   } finally {
-    runtimeRelationNavigatorLoading.value = false
+    if (generation === runtimeRelationNavigatorGeneration.value) runtimeRelationNavigatorLoading.value = false
   }
 }
 async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, relation: ModelCrudContract['relations'][number]) {
@@ -2479,6 +2482,7 @@ function closeRuntimeRelationNavigator() {
   runtimeRelationNavigator.value = []
   runtimeRelationNavigatorError.value = ''
   runtimeRelationNavigatorBusy.value = ''
+  runtimeRelationNavigatorLoading.value = false
 }
 async function loadRuntimeRecordPage(page: number, modelId = modelDraftId.value, releaseNumber = runtimeRecordRelease.value) {
   if (modelId === null || releaseNumber === null) return
