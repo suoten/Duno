@@ -313,6 +313,24 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void cleanupPreflightRejectsInvalidIdsBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.preflightCleanupBatch(9L, 0L));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.preflightCleanupBatch(0L, 1L));
+        verifyNoInteractions(jdbc, authorization, dataScopes);
+    }
+
+    @Test
+    void cleanupPreflightHistoryRejectsInvalidModelAndBatchIdsBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.cleanupPreflights(0L, 1L));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.cleanupPreflights(9L, 0L));
+        verifyNoInteractions(jdbc, authorization, dataScopes);
+    }
+
+    @Test
     void cleanupBatchDecisionRejectsInvalidIdentityDecisionAndNoteBeforeDatabaseAccess() {
         assertThrows(IllegalArgumentException.class,
                 () -> service.decideCleanupBatch(0L, "APPROVED", ""));
