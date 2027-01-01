@@ -294,6 +294,25 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void cleanupBatchReviewRequiresMatchingEffectiveRowScope() {
+        var all = new UserDataScopeService.UserScope(2L, 10L, true, false, false);
+        assertDoesNotThrow(() -> ModelRecordQueryService.requireSameCleanupScope(
+                Map.of("requester_scope_all", true), all));
+
+        var department = new UserDataScopeService.UserScope(3L, 10L, false, true, false);
+        assertDoesNotThrow(() -> ModelRecordQueryService.requireSameCleanupScope(
+                Map.of("requester_scope_all", false, "requester_department_id", 10L,
+                        "requester_scope_department", true, "requester_scope_department_tree", false),
+                department));
+        var otherDepartment = new UserDataScopeService.UserScope(4L, 11L, false, true, false);
+        assertThrows(IdentityAccessDeniedException.class, () ->
+                ModelRecordQueryService.requireSameCleanupScope(
+                        Map.of("requester_scope_all", false, "requester_department_id", 10L,
+                                "requester_scope_department", true, "requester_scope_department_tree", false),
+                        otherDepartment));
+    }
+
+    @Test
     void cleanupBatchDecisionRejectsInvalidIdentityDecisionAndNoteBeforeDatabaseAccess() {
         assertThrows(IllegalArgumentException.class,
                 () -> service.decideCleanupBatch(0L, "APPROVED", ""));
