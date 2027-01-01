@@ -163,19 +163,34 @@ async function createMenuItem() {
   }
   const pageKey = window.prompt(`选择未占用页面标识：${availableMenuPageKeys.value.join(' / ')}`)?.trim()
   if (!pageKey) return
+  const parentCode = window.prompt('父级菜单编码（留空表示顶级菜单）')?.trim() || null
+  const requiredPermissionCode = window.prompt('所需权限编码（留空表示所有已登录用户可见）')?.trim() || null
+  const sortOrder = Number(window.prompt('排序值（0–100000）', '100') ?? '100')
+  if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 100000) {
+    menuError.value = '排序值必须是 0 到 100000 的整数。'
+    return
+  }
   await saveMenuItem('/api/v1/system/menus', 'POST', {
-    code, parentCode: null, label, icon: '▦', pageKey,
-    requiredPermissionCode: null, sortOrder: 100,
+    code, parentCode, label, icon: '▦', pageKey,
+    requiredPermissionCode, sortOrder,
   })
 }
 async function editMenuItem(item: MenuRecord) {
   if (!canManageMenus.value) return
   const label = window.prompt('修改菜单名称', item.label)?.trim()
-  if (!label || label === item.label) return
+  if (!label) return
+  const currentParent = item.parentId ? menuRecords.value.find((candidate) => candidate.id === item.parentId)?.code ?? '' : ''
+  const parentCode = window.prompt('父级菜单编码（留空表示顶级菜单）', currentParent)?.trim() || null
+  const requiredPermissionCode = window.prompt('所需权限编码（留空表示所有已登录用户可见）', item.requiredPermissionCode ?? '')?.trim() || null
+  const sortOrder = Number(window.prompt('排序值（0–100000）', String(item.sortOrder)) ?? String(item.sortOrder))
+  if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 100000) {
+    menuError.value = '排序值必须是 0 到 100000 的整数。'
+    return
+  }
+  if (label === item.label && parentCode === currentParent && requiredPermissionCode === item.requiredPermissionCode && sortOrder === item.sortOrder) return
   await saveMenuItem(`/api/v1/system/menus/${encodeURIComponent(item.code)}`, 'PUT', {
-    expectedVersion: item.version, code: item.code, parentCode: item.parentId ? menuRecords.value.find((candidate) => candidate.id === item.parentId)?.code ?? null : null, label,
-    icon: item.icon, pageKey: item.pageKey, requiredPermissionCode: item.requiredPermissionCode,
-    sortOrder: item.sortOrder,
+    expectedVersion: item.version, code: item.code, parentCode, label,
+    icon: item.icon, pageKey: item.pageKey, requiredPermissionCode, sortOrder,
   })
 }
 async function toggleMenuItem(item: MenuRecord) {
@@ -196,7 +211,7 @@ async function saveMenuItem(url: string, method: string, payload: unknown) {
     })
     const body = await response.json() as ApiEnvelope<MenuRecord>
     if (!response.ok || !body.success) throw new Error(body.message || '菜单保存失败。')
-    menuMessage.value = '菜单配置已保存，导航将在刷新后按新权限重新计算。'
+    menuMessage.value = '菜单配置已保存，导航权限已重新计算。'
     await loadMenuCatalog()
     await loadNavigation()
   } catch (cause) {
