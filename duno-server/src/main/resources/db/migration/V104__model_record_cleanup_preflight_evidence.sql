@@ -36,6 +36,16 @@ BEGIN
         RAISE EXCEPTION 'blockers require BLOCKED preflight status'
             USING ERRCODE = '23514';
     END IF;
+    IF NEW.preflight_status = 'READY_FOR_REVIEW' AND (
+        NEW.cleanup_batch_decision_id IS NULL
+        OR NEW.checked_snapshot_sha256 <> NEW.approved_snapshot_sha256
+        OR NEW.checked_candidate_count <> (
+            SELECT candidate_count FROM duno_data_model_cleanup_batch WHERE id = NEW.cleanup_batch_id
+        )
+    ) THEN
+        RAISE EXCEPTION 'READY_FOR_REVIEW requires an approved batch and an identical candidate snapshot'
+            USING ERRCODE = '23514';
+    END IF;
     IF NOT EXISTS (
         SELECT 1 FROM duno_data_model_cleanup_batch b
         WHERE b.id = NEW.cleanup_batch_id AND b.model_id = NEW.model_id
