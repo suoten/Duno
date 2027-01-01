@@ -10,6 +10,7 @@ CREATE TABLE duno_menu_item (
     required_permission_code VARCHAR(128) REFERENCES duno_permission(permission_code),
     sort_order INTEGER NOT NULL DEFAULT 0,
     status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    row_version BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT ck_duno_menu_code CHECK (menu_code ~ '^[a-z][a-z0-9_.-]{1,63}$'),
@@ -17,6 +18,7 @@ CREATE TABLE duno_menu_item (
     CONSTRAINT ck_duno_menu_page_key CHECK (page_key IN
         ('overview', 'identity', 'security', 'developer', 'backups', 'audit')),
     CONSTRAINT ck_duno_menu_status CHECK (status IN ('ACTIVE', 'DISABLED')),
+    CONSTRAINT ck_duno_menu_row_version CHECK (row_version >= 0),
     CONSTRAINT ck_duno_menu_not_own_parent CHECK (parent_id IS NULL OR parent_id <> id)
 );
 
