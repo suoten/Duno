@@ -222,6 +222,33 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void deletedRecordListingRequiresDeletePermissionAndReturnsOnlyLifecycleMetadata() throws Exception {
+        stubPublishedModelContext();
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM \"duno_biz_"),
+                eq(Long.class), any(Object[].class))).thenReturn(1L);
+        doReturn(List.of(new ModelRecordQueryService.DeletedRecord(
+                42L, 3L, java.time.OffsetDateTime.parse("2027-01-01T00:00:00Z"), 7L, 2L)))
+                .when(jdbc).query(startsWith("SELECT record_row.\"id\" AS record_id"),
+                        any(RowMapper.class), any(Object[].class));
+
+        var result = service.listDeleted(9L, 1, 20);
+
+        assertEquals(1L, result.total());
+        assertEquals(1, result.records().size());
+        assertEquals(42L, result.records().get(0).recordId());
+        assertEquals(3L, result.records().get(0).recordVersion());
+        verify(authorization).requireDataModelPermission(
+                "customer_profile", PermissionCodes.DataModel.Action.DELETE);
+        verify(jdbc).query(argThat(sql -> sql.contains("state_row.state = 'DELETED'")
+                        && sql.contains("record_row.created_by = ?")
+                        && !sql.contains("display_name")),
+                any(RowMapper.class), any(Object[].class));
+        verify(jdbc).update(contains("DATA_MODEL_DELETED_RECORDS_LISTED"),
+                eq(7L), eq(7L), eq(9L), eq("customer_profile"), eq(1),
+                anyString(), eq(1), eq(20), eq(1));
+    }
+
+    @Test
     void deniedModelPermissionStopsBeforePhysicalTableInspection() {
         when(jdbc.queryForMap(contains("SELECT model_code"), eq(9L))).thenReturn(Map.of(
                 "model_code", "customer_profile", "status", "DRAFT",
