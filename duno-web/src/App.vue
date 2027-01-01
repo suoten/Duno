@@ -1532,6 +1532,7 @@ const runtimeRecordSearch = ref('')
 const runtimeRelationOptions = ref<Record<string, RuntimeRelationOptions>>({})
 const runtimeRelationOptionsLoading = ref(false)
 const runtimeRelationOptionsErrors = ref<Record<string, string>>({})
+const runtimeRelationOptionsRequestIds = ref<Record<string, number>>({})
 const runtimeRelationSearch = ref<Record<string, string>>({})
 const runtimeExpandedRelationRecordId = ref<number | null>(null)
 const runtimeRelationDetails = ref<Record<string, RuntimeRelationRecord>>({})
@@ -2325,22 +2326,38 @@ async function loadRuntimeRelationOptions(
   modelId = modelDraftId.value, relationCode?: string, query = '', page = 1,
 ) {
   if (modelId === null || !modelCrudContract.value?.relations.length) return
-  runtimeRelationOptionsLoading.value = true
   const relations = modelCrudContract.value.relations.filter(relation => !relationCode || relation.relationCode === relationCode)
-  const results = await Promise.allSettled(relations.map(async relation => {
-    const params = new URLSearchParams({ q: query, page: String(page), pageSize: '50' })
-    const response = await fetch('/api/v1/developer/models/' + modelId + '/records/relations/' + encodeURIComponent(relation.relationCode) + '/options?' + params.toString(), {
-      credentials: 'same-origin', headers: { Accept: 'application/json' },
-    })
-    const body = await response.json() as ApiEnvelope<RuntimeRelationOptions>
-    if (!response.ok || !body.success) throw new Error(body.message || '关联选项读取失败。')
-    return [relation.relationCode, body.data] as const
-  }))
-  if (modelDraftId.value === modelId) {
+  if (!relations.length) return
+
+  // Each relation owns a monotonically increasing request token. A slower previous
+  // search/page response must never replace the result of a newer user action.
+  const requestIds = { ...runtimeRelationOptionsRequestIds.value }
+  const requestTokens: Record<string, number> = {}
+  relations.forEach(relation => {
+    const code = relation.relationCode
+    requestTokens[code] = (requestIds[code] ?? 0) + 1
+    requestIds[code] = requestTokens[code]
+  })
+  runtimeRelationOptionsRequestIds.value = requestIds
+
+  runtimeRelationOptionsLoading.value = true
+  try {
+    const results = await Promise.allSettled(relations.map(async relation => {
+      const params = new URLSearchParams({ q: query.trim(), page: String(page), pageSize: '50' })
+      const response = await fetch('/api/v1/developer/models/' + modelId + '/records/relations/' + encodeURIComponent(relation.relationCode) + '/options?' + params.toString(), {
+        credentials: 'same-origin', headers: { Accept: 'application/json' },
+      })
+      const body = await response.json() as ApiEnvelope<RuntimeRelationOptions>
+      if (!response.ok || !body.success) throw new Error(body.message || '关联选项读取失败。')
+      return [relation.relationCode, body.data] as const
+    }))
+
+    if (modelDraftId.value !== modelId) return
     const loaded: Record<string, RuntimeRelationOptions> = {}
     const errors = { ...runtimeRelationOptionsErrors.value }
     results.forEach((result, index) => {
       const code = relations[index].relationCode
+      if (runtimeRelationOptionsRequestIds.value[code] !== requestTokens[code]) return
       if (result.status === 'fulfilled') {
         const incoming = result.value[1]
         const previous = runtimeRelationOptions.value[code]
@@ -2364,8 +2381,12 @@ async function loadRuntimeRelationOptions(
     })
     runtimeRelationOptions.value = { ...runtimeRelationOptions.value, ...loaded }
     runtimeRelationOptionsErrors.value = errors
+  } finally {
+    // Do not clear the loading indicator while a newer request is still active.
+    const hasCurrentRequest = Object.entries(requestTokens).some(([code, token]) =>
+      runtimeRelationOptionsRequestIds.value[code] === token)
+    if (hasCurrentRequest) runtimeRelationOptionsLoading.value = false
   }
-  runtimeRelationOptionsLoading.value = false
 }
 function searchRuntimeRelationOptions(relationCode: string) {
   if (modelDraftId.value === null) return
