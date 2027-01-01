@@ -3633,6 +3633,10 @@ type RestoreExecution = { executionId: number; backupArtifactId: number; status:
 type RetentionCandidate = { artifactId: number; storageReference: string; sha256: string; sizeBytes: number; backupKind: string; artifactStatus: string; createdAt: string; retentionRank: number; latestVerificationStatus: string | null; latestArchiveStatus: string | null; restoreExecutionCount: number; reason: string; eligible: boolean }
 type RetentionPlan = { minimumAgeDays: number; retainLatestPerKind: number; totalArtifacts: number; returnedArtifacts: number; eligibleCandidateCount: number; evaluatedAt: string; candidates: RetentionCandidate[]; safetyNote: string }
 type RestoreVerificationCheck = { name: string; status: string; detail?: string; table?: string; baselineRowCount?: number; restoredRowCount?: number; rowCountMatches?: boolean; baselineSha256?: string | null; restoredSha256?: string | null; sha256Matches?: boolean | null }
+type QuarantineDeletionRequest = { id: number; quarantineId: number; artifactId: number; evaluationId: number | null; requestedBy: number; requestedAt: string; notBefore: string; status: string; approvedBy: number | null; approvedAt: string | null; cancelledBy: number | null; cancelledAt: string | null; executedAt: string | null; executedExecutionId: number | null }
+type QuarantineDeletionExecution = { id: number; deletionRequestId: number; quarantineId: number; artifactId: number; evaluationId: number | null; status: string; verifiedSha256: string; verifiedSizeBytes: number; startedAt: string; lastHeartbeatAt: string | null; completedAt: string | null; executedBy: number; errorCode: string | null; recoveryAssessment: string | null; recoveryCheckedAt: string | null; recoveryObservedSha256: string | null; recoveryObservedSizeBytes: number | null; retryReviewId: number | null; retryOfExecutionId: number | null }
+type QuarantineReconciliationStatus = { pendingExecutions: number; staleHeartbeatCandidates: number; oldestPendingHeartbeat: string | null; awaitingManualReview: number; stagedMatch: number; stagedMismatch: number; ambiguousCopies: number; unsafeOrUnavailable: number; originalMatch: number; originalMismatch: number; missingFiles: number; unclassified: number; staleAfterMillis: number; stagedFileInventory: { available: boolean; totalEntries: number; malformedEntries: number; unsafeEntries: number; oldestModifiedAt: string | null; oldestAgeMillis: number } }
+type QuarantineReconciliationRun = { id: number; outcome: string; startedAt: string; completedAt: string; durationMs: number; staleCandidates: number; recoveredExecutions: number; skippedExecutions: number; failedExecutions: number; stagedScanned: number; stagedDeleted: number; stagedPreserved: number; stagedCleanupFailures: number; pendingExecutions: number; oldestPendingHeartbeat: string | null; stagedInventoryAvailable: boolean; stagedInventoryEntries: number; stagedInventoryMalformed: number; stagedInventoryUnsafe: number; stagedInventoryOldestAt: string | null; stagedInventoryOldestAgeMillis: number; errorCode: string | null }
 type RestoreReport = { artifact: { id: number; status: string; backupKind: string; sha256: string; sizeBytes: number }; restoreExecutions: Array<Omit<RestoreExecution, 'executionId' | 'backupArtifactId' | 'startedBy'> & { id: number; startedBy: number; verificationChecks: RestoreVerificationCheck[]; failureDiagnosis: { category: string; recommendedAction: string; affectedTable?: string | null; mismatchType?: string | null } | null }>; evidenceInterpretation: string }
 type OperationalAlert = { id: number; eventType: string; severity: string; status: string; summary: string; firstSeenAt: string; lastSeenAt: string; acknowledgedAt: string | null; acknowledgedBy: number | null; acknowledgementNote: string | null; resolvedAt: string | null; resolvedBy: number | null; resolutionReason: string | null; occurrenceCount: number; assigneeUserId: number | null; assignedAt: string | null; assignmentNote: string | null; slaEscalationCount: number; lastSlaEscalatedAt: string | null }
 type OperationalAlertAction = { id: number; alertId: number; actorUserId: number; action: string; note: string; createdAt: string; targetUserId: number | null }
@@ -3686,6 +3690,13 @@ const backupArtifacts = ref<BackupArtifact[]>([])
 const backupExecutions = ref<BackupExecution[]>([])
 const restoreExecutions = ref<RestoreExecution[]>([])
 const restoreReport = ref<RestoreReport | null>(null)
+const quarantineDeletionRequests = ref<QuarantineDeletionRequest[]>([])
+const quarantineDeletionExecutions = ref<QuarantineDeletionExecution[]>([])
+const quarantineReconciliationStatus = ref<QuarantineReconciliationStatus | null>(null)
+const quarantineReconciliationRuns = ref<QuarantineReconciliationRun[]>([])
+const quarantineObservabilityLoading = ref(false)
+const quarantineObservabilityError = ref('')
+
 const retentionPlan = ref<RetentionPlan | null>(null)
 const retentionPlanLoading = ref(false)
 const retentionMinimumAgeDays = ref(30)
@@ -4030,6 +4041,41 @@ async function startIsolatedRestore(artifact: BackupArtifact) {
     backupBusy.value = false
   }
 }
+async function loadQuarantineDeletionObservability() {
+  if (quarantineObservabilityLoading.value) return
+  quarantineObservabilityLoading.value = true
+  quarantineObservabilityError.value = ''
+  const endpoints = [
+    ['/quarantine-deletion-reconciliation/status', 'status'],
+    ['/quarantine-deletion-reconciliation/runs?limit=20', 'runs'],
+    ['/quarantine-deletion-executions?limit=50', 'executions'],
+    ['/quarantine-deletion-requests?limit=50', 'requests'],
+  ] as const
+  const results = await Promise.allSettled(endpoints.map(async ([path]) => {
+    const response = await fetch('/api/v1/developer/backup-artifacts' + path, {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<unknown>
+    if (!response.ok || !body.success) throw new Error(body.message || path + '读取失败（HTTP ' + response.status + '）')
+    return body.data
+  }))
+  const errors: string[] = []
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') {
+      errors.push(endpoints[index][0] + '：' + (result.reason instanceof Error ? result.reason.message : '读取失败'))
+      return
+    }
+    switch (endpoints[index][1]) {
+      case 'status': quarantineReconciliationStatus.value = result.value as QuarantineReconciliationStatus; break
+      case 'runs': quarantineReconciliationRuns.value = result.value as QuarantineReconciliationRun[]; break
+      case 'executions': quarantineDeletionExecutions.value = result.value as QuarantineDeletionExecution[]; break
+      case 'requests': quarantineDeletionRequests.value = result.value as QuarantineDeletionRequest[]; break
+    }
+  })
+  quarantineObservabilityError.value = errors.join('；')
+  quarantineObservabilityLoading.value = false
+}
+
 async function loadRestoreReport(artifactId: number) {
   restoreReportArtifactId.value = artifactId
   restoreReportLoading.value = true
@@ -4078,9 +4124,11 @@ watch(activeSection, (section) => {
   if (section === 'backups') {
     if (!backupLoaded.value) void loadBackupWorkspace()
     void loadOperationalAlerts()
+    void loadQuarantineDeletionObservability()
     backupRefreshTimer = window.setInterval(() => {
       if (!backupLoading.value && !backupBusy.value) void loadBackupWorkspace()
       if (!operationalAlertLoading.value && operationalAlertBusyId.value === null) void loadOperationalAlerts()
+      if (!quarantineObservabilityLoading.value) void loadQuarantineDeletionObservability()
     }, 15000)
   }
   if (section === 'audit' && !auditLoaded.value) void loadAuditEvents()
@@ -5712,6 +5760,46 @@ watch(securityTab, (tab) => {
               <p class="security-note">{{ retentionPlan.safetyNote }}</p>
             </div>
             <p v-else class="security-note">保留策略评估暂不可用，请重试或检查读取权限。</p>
+          </section>
+          <section class="permission-panel">
+            <div class="permission-heading">
+              <div><span class="detail-kicker">QUARANTINE DELETION SAFETY</span><h2>隔离删除安全巡检</h2>
+                <p>只读展示物理删除执行、自动对账和人工复核积压；此面板不会触发文件删除或状态变更。</p></div>
+              <button class="back-button" type="button" :disabled="quarantineObservabilityLoading" @click="loadQuarantineDeletionObservability">{{ quarantineObservabilityLoading ? '正在刷新…' : '刷新巡检' }}</button>
+            </div>
+            <p v-if="quarantineObservabilityError" class="security-note">部分巡检数据不可用：{{ quarantineObservabilityError }}</p>
+            <div v-if="quarantineReconciliationStatus" class="model-workspace">
+              <div class="security-note">待处理执行 {{ quarantineReconciliationStatus.pendingExecutions }} · 心跳超时候选 {{ quarantineReconciliationStatus.staleHeartbeatCandidates }} · 待人工复核 {{ quarantineReconciliationStatus.awaitingManualReview }} · 最旧心跳 {{ formatDate(quarantineReconciliationStatus.oldestPendingHeartbeat) }}</div>
+              <div class="security-note">暂存目录：{{ quarantineReconciliationStatus.stagedFileInventory.available ? '可检查' : '不可检查' }} · 条目 {{ quarantineReconciliationStatus.stagedFileInventory.totalEntries }} · 格式异常 {{ quarantineReconciliationStatus.stagedFileInventory.malformedEntries }} · 不安全条目 {{ quarantineReconciliationStatus.stagedFileInventory.unsafeEntries }} · 最旧条目年龄 {{ Math.floor(quarantineReconciliationStatus.stagedFileInventory.oldestAgeMillis / 3600000) }} 小时</div>
+              <div class="security-note">待复核分类：原文件匹配 {{ quarantineReconciliationStatus.originalMatch }} · 原文件不匹配 {{ quarantineReconciliationStatus.originalMismatch }} · 暂存匹配 {{ quarantineReconciliationStatus.stagedMatch }} · 暂存不匹配 {{ quarantineReconciliationStatus.stagedMismatch }} · 副本歧义 {{ quarantineReconciliationStatus.ambiguousCopies }} · 文件缺失 {{ quarantineReconciliationStatus.missingFiles }} · 不安全/不可用 {{ quarantineReconciliationStatus.unsafeOrUnavailable }} · 未分类 {{ quarantineReconciliationStatus.unclassified }}</div>
+            </div>
+            <div v-else class="security-note">当前账户可能不具备全平台巡检数据范围，或巡检接口暂不可用。</div>
+            <div class="table-scroll"><table class="data-table"><thead><tr><th>删除申请</th><th>隔离 / 备份</th><th>状态</th><th>申请时间</th><th>批准 / 执行</th></tr></thead><tbody>
+              <tr v-for="request in quarantineDeletionRequests" :key="'deletion-request-' + request.id">
+                <td>#{{ request.id }}<small class="table-subtitle">评估 #{{ request.evaluationId ?? '—' }}</small></td>
+                <td>隔离 #{{ request.quarantineId }} · 备份 #{{ request.artifactId }}</td>
+                <td>{{ request.status }}</td><td>{{ formatDate(request.requestedAt) }}</td>
+                <td>{{ request.approvedBy ? '批准人 #' + request.approvedBy : '未批准' }}<small class="table-subtitle">{{ request.executedExecutionId ? '执行 #' + request.executedExecutionId : '尚未执行' }}</small></td>
+              </tr>
+              <tr v-if="!quarantineDeletionRequests.length"><td colspan="5" class="empty-state">暂无隔离删除申请，或当前账户无法读取申请记录。</td></tr>
+            </tbody></table></div>
+            <div class="table-scroll"><table class="data-table"><thead><tr><th>执行</th><th>状态</th><th>恢复证据</th><th>校验时间</th><th>错误代码</th></tr></thead><tbody>
+              <tr v-for="execution in quarantineDeletionExecutions" :key="'deletion-execution-' + execution.id">
+                <td>#{{ execution.id }}<small class="table-subtitle">申请 #{{ execution.deletionRequestId }} · 备份 #{{ execution.artifactId }}</small></td>
+                <td>{{ execution.status }}</td><td>{{ execution.recoveryAssessment || '尚未生成' }}<small class="table-subtitle">{{ execution.recoveryObservedSizeBytes === null ? '—' : formatBytes(execution.recoveryObservedSizeBytes) }}</small></td>
+                <td>{{ formatDate(execution.recoveryCheckedAt) }}</td><td>{{ execution.errorCode || '—' }}</td>
+              </tr>
+              <tr v-if="!quarantineDeletionExecutions.length"><td colspan="5" class="empty-state">暂无物理删除执行记录，或当前账户无法读取记录。</td></tr>
+            </tbody></table></div>
+            <div class="table-scroll"><table class="data-table"><thead><tr><th>巡检轮次</th><th>结果</th><th>耗时</th><th>恢复 / 失败</th><th>暂存清理</th><th>执行时间</th></tr></thead><tbody>
+              <tr v-for="run in quarantineReconciliationRuns" :key="'reconciliation-run-' + run.id">
+                <td>#{{ run.id }}</td><td>{{ run.outcome }}<small class="table-subtitle">{{ run.errorCode || '—' }}</small></td>
+                <td>{{ run.durationMs }} ms</td><td>{{ run.recoveredExecutions }} / {{ run.failedExecutions }}</td>
+                <td>{{ run.stagedDeleted }} 已清理 · {{ run.stagedPreserved }} 保留 · {{ run.stagedCleanupFailures }} 失败</td>
+                <td>{{ formatDate(run.completedAt) }}</td>
+              </tr>
+              <tr v-if="!quarantineReconciliationRuns.length"><td colspan="6" class="empty-state">暂无自动对账历史，或当前账户无法读取全平台记录。</td></tr>
+            </tbody></table></div>
           </section>
           <div class="model-workspace">
             <section class="permission-panel">
