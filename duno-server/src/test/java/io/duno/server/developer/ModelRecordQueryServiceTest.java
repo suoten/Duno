@@ -64,6 +64,32 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void relationOptionsSearchUsesOnlyReadableTextFieldsAndEscapesWildcards() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("display_name", "Display name", "STRING", false, false, 120, 0),
+                new DataModelDraftService.FieldDefinition("notes", "Notes", "TEXT", false, false, null, 1),
+                new DataModelDraftService.FieldDefinition("tax_identifier", "Tax identifier", "STRING", false, false, 80, 2, true),
+                new DataModelDraftService.FieldDefinition("age", "Age", "INTEGER", false, false, null, 3));
+        var visible = ModelRecordQueryService.filterReadableFields(fields, Set.of()).fields();
+
+        var predicate = ModelRecordQueryService.relationOptionsSearchPredicate(
+                visible, "target_row.\"id\"", "  A!_%  ");
+
+        assertTrue(predicate.sql().contains("target_row.\"display_name\""));
+        assertTrue(predicate.sql().contains("target_row.\"notes\""));
+        assertFalse(predicate.sql().contains("tax_identifier"));
+        assertFalse(predicate.sql().contains("target_row.\"age\""));
+        assertEquals(List.of("%a!!!_!%%", "%a!!!_!%%"), predicate.parameters());
+
+        var fallback = ModelRecordQueryService.relationOptionsSearchPredicate(
+                List.of(), "target_row.\"id\"", "42");
+        assertEquals("LOWER(CAST(target_row.\"id\" AS TEXT)) LIKE ? ESCAPE '!'", fallback.sql());
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelRecordQueryService.relationOptionsSearchPredicate(List.of(),
+                        "target_row.\"id\"; DROP TABLE x", "42"));
+    }
+
+    @Test
     void rejectsOverlongRecordSearchBeforeDatabaseAccess() {
         assertThrows(IllegalArgumentException.class,
                 () -> service.list(1, 1, 20, "x".repeat(101)));
