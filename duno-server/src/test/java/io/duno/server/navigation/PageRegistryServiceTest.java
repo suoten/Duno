@@ -30,6 +30,24 @@ class PageRegistryServiceTest {
     }
 
     @Test
+    void modelRecordPagesRequireAnExplicitModelBinding() {
+        assertThrows(IllegalArgumentException.class, () -> service.create(
+                new PageRegistryService.PageWrite("customer-page", "/app/customer-page",
+                        "model-records", null, "客户数据")));
+        verify(authorization).requireCurrentUserPermission(
+                io.duno.server.identity.PermissionCodes.Developer.MODEL_READ);
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void nonModelPagesCannotCarryAModelBinding() {
+        assertThrows(IllegalArgumentException.class, () -> service.create(
+                new PageRegistryService.PageWrite("overview-copy", "/app/overview-copy",
+                        "overview", 7L, "总览副本")));
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
     void refusesToDisablePageReferencedByAnActiveMenu() {
         when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM duno_menu_item"),
                 eq(Integer.class), eq("overview"))).thenReturn(1);
