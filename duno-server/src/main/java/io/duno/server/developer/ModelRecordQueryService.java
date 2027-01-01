@@ -119,6 +119,19 @@ public class ModelRecordQueryService {
 
     record RecordSearchPredicate(String sql, List<Object> parameters) {}
 
+    static List<String> relationOptionsAuditedSensitiveFields(
+            List<DataModelDraftService.FieldDefinition> searchableFields,
+            List<DataModelDraftService.FieldDefinition> targetFields,
+            String targetFieldCode) {
+        Set<String> audited = new LinkedHashSet<>(sensitiveFieldCodes(searchableFields));
+        targetFields.stream()
+                .filter(field -> targetFieldCode != null && targetFieldCode.equals(field.fieldCode()))
+                .filter(DataModelDraftService.FieldDefinition::sensitive)
+                .map(DataModelDraftService.FieldDefinition::fieldCode)
+                .forEach(audited::add);
+        return audited.stream().sorted().toList();
+    }
+
     static RelationOptionsSearchPredicate relationOptionsSearchPredicate(
             List<DataModelDraftService.FieldDefinition> readableTextFields,
             String fallbackColumn, String query) {
@@ -1212,13 +1225,8 @@ public class ModelRecordQueryService {
             Object label = rs.getObject("option_label");
             return new RelationOption(value, label == null ? String.valueOf(value) : String.valueOf(label));
         }, parameters.toArray());
-        List<String> searchedSensitiveFields = new ArrayList<>(sensitiveFieldCodes(searchableFields));
-        if (searchableFields.isEmpty() && !"id".equals(relation.targetFieldCode())) {
-            target.contract().fields().stream()
-                    .filter(field -> relation.targetFieldCode().equals(field.fieldCode()) && field.sensitive())
-                    .map(DataModelDraftService.FieldDefinition::fieldCode)
-                    .forEach(searchedSensitiveFields::add);
-        }
+        List<String> searchedSensitiveFields = relationOptionsAuditedSensitiveFields(
+                searchableFields, target.contract().fields(), relation.targetFieldCode());
         if (!searchedSensitiveFields.isEmpty()) {
             auditSensitiveFieldAccess(target, null, "RELATION_OPTIONS",
                     searchedSensitiveFields.stream().distinct().sorted().toList(),
