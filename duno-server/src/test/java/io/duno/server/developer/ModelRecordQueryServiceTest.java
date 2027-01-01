@@ -132,6 +132,38 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void restoreRelationPredicateRequiresVisibleActiveTargetAndAllowsSelfReference() {
+        String active = ModelRecordQueryService.activeRecordPredicate("relation_target_0");
+        String scoped = ModelRecordQueryService.restoreRelationTargetPredicate(
+                "duno_biz_customer_12345678", "customer_id", "id", "relation_target_0",
+                "relation_target_0.\\"tenant_id\\" = ?", active, false);
+
+        assertTrue(scoped.contains("record_row.\\"customer_id\\" IS NULL"));
+        assertTrue(scoped.contains("FROM \\"duno_biz_customer_12345678\\" relation_target_0"));
+        assertTrue(scoped.contains("relation_target_0.\\"tenant_id\\" = ?"));
+        assertTrue(scoped.contains("state_row.state = 'DELETED'"));
+        assertFalse(scoped.contains("OR relation_target_0.\\"id\\" = record_row.\\"id\\""));
+
+        String selfReferencing = ModelRecordQueryService.restoreRelationTargetPredicate(
+                "duno_biz_customer_12345678", "parent_id", "id", "relation_target_0",
+                "TRUE", active, true);
+        assertTrue(selfReferencing.contains(
+                "OR relation_target_0.\\"id\\" = record_row.\\"id\\""));
+    }
+
+    @Test
+    void restoreRelationPredicateRejectsUnsafeIdentifiersAndMissingScope() {
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelRecordQueryService.restoreRelationTargetPredicate(
+                        "customer; DROP TABLE x", "customer_id", "id", "target_row",
+                        "TRUE", "TRUE", false));
+        assertThrows(IllegalArgumentException.class, () ->
+                ModelRecordQueryService.restoreRelationTargetPredicate(
+                        "duno_biz_customer_12345678", "customer_id", "id", "target_row",
+                        " ", "TRUE", false));
+    }
+
+    @Test
     void activeRecordPredicateIsModelScopedAndUsesOnlyValidatedAliases() {
         assertEquals("NOT EXISTS (SELECT 1 FROM duno_data_model_record_state state_row"
                         + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
