@@ -1278,6 +1278,7 @@ async function loadModelReleases(modelId: number) {
     const body = await response.json() as ApiEnvelope<ModelRelease[]>
     if (!response.ok || !body.success) throw new Error(body.message || '模型发布历史读取失败。')
     modelReleases.value = body.data
+    void loadRetentionPolicy()
   } catch (cause) {
     modelReleases.value = []
     dataModelError.value = cause instanceof Error ? cause.message : '模型发布历史暂时不可用。'
@@ -1383,6 +1384,26 @@ async function previewDeletedRecordRetention(page = 1) {
   } catch (cause) {
     deletedRetentionPreview.value = null
     dataModelError.value = cause instanceof Error ? cause.message : '保留期限预览暂时不可用。'
+  } finally {
+    deletedRetentionPreviewLoading.value = false
+  }
+}
+async function previewDeletedRecordRetentionUsingPolicy(page = 1) {
+  if (modelDraftId.value === null || deletedRetentionPreviewLoading.value) return
+  const modelId = modelDraftId.value
+  deletedRetentionPreviewLoading.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId
+      + '/records/deleted/retention-preview/current?page=' + page + '&pageSize=20', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<DeletedRetentionPreview>
+    if (!response.ok || !body.success) throw new Error(body.message || '按已批准策略预览失败。')
+    if (modelDraftId.value === modelId) deletedRetentionPreview.value = body.data
+  } catch (cause) {
+    deletedRetentionPreview.value = null
+    dataModelError.value = cause instanceof Error ? cause.message : '按已批准策略预览失败。'
   } finally {
     deletedRetentionPreviewLoading.value = false
   }
