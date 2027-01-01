@@ -2410,7 +2410,9 @@ async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<
       || latestPath.some((key, index) => key !== expectedPath[index])) return
   runtimeRelationNavigator.value = [...runtimeRelationNavigator.value, {
     modelId, modelName: contractBody.data.modelName || modelNameFallback, recordId, record, redactedFields,
-    fields: contractBody.data.fields, relations: contractBody.data.relations,
+    fields: contractBody.data.fields.filter(field =>
+      field.readPermission === null || hasPermission(field.readPermission) || redactedFields.includes(field.fieldCode)),
+    relations: contractBody.data.relations,
   }]
 }
 async function openRuntimeRelatedRecord(detail: RuntimeRelationRecord) {
