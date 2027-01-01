@@ -17,6 +17,7 @@ DECLARE
     v_decision_id BIGINT;
     v_ready_preflight_id BIGINT;
     v_current_preflight_id BIGINT;
+    v_cleanup_task_id BIGINT;
     v_release_sha CHAR(64) := repeat('a', 64);
     v_snapshot_sha CHAR(64) := repeat('b', 64);
 BEGIN
@@ -152,6 +153,56 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Expected immutable, fail-closed authorization record';
     END IF;
+
+    INSERT INTO duno_data_model_cleanup_task
+        (cleanup_batch_id, execution_authorization_id, created_by, task_note)
+    SELECT v_current_batch_id, id, v_batch_reviewer, 'CI lifecycle task fixture'
+      FROM duno_data_model_cleanup_execution_authorization
+     WHERE cleanup_batch_id = v_current_batch_id
+    RETURNING id INTO v_cleanup_task_id;
+
+    IF (SELECT to_status FROM duno_data_model_cleanup_task_event
+         WHERE cleanup_task_id = v_cleanup_task_id ORDER BY id LIMIT 1) <> 'CREATED' THEN
+        RAISE EXCEPTION 'Expected task creation to append initial CREATED event';
+    END IF;
+
+    INSERT INTO duno_data_model_cleanup_task_event
+        (cleanup_task_id, from_status, to_status, actor_user_id, event_note)
+    VALUES (v_cleanup_task_id, 'CREATED', 'PREPARING', v_preflight_actor,
+            'CI begins non-destructive preparation');
+    INSERT INTO duno_data_model_cleanup_task_event
+        (cleanup_task_id, from_status, to_status, actor_user_id, event_note)
+    VALUES (v_cleanup_task_id, 'PREPARING', 'PREPARED', v_preflight_actor,
+            'CI preparation completed without deletion');
+
+    BEGIN
+        INSERT INTO duno_data_model_cleanup_task_event
+            (cleanup_task_id, from_status, to_status, actor_user_id, event_note)
+        VALUES (v_cleanup_task_id, 'PREPARED', 'EXECUTING', v_preflight_actor,
+                'must never enable physical deletion');
+        RAISE EXCEPTION 'Expected execution state to be rejected';
+    EXCEPTION WHEN SQLSTATE '23514' THEN
+        NULL;
+    END;
+
+    BEGIN
+        INSERT INTO duno_data_model_cleanup_task_event
+            (cleanup_task_id, from_status, to_status, actor_user_id, event_note)
+        VALUES (v_cleanup_task_id, 'PREPARED', 'PREPARING', v_preflight_actor,
+                'must reject invalid backwards transition');
+        RAISE EXCEPTION 'Expected invalid backwards transition to be rejected';
+    EXCEPTION WHEN SQLSTATE '23514' THEN
+        NULL;
+    END;
+
+    BEGIN
+        UPDATE duno_data_model_cleanup_task_event
+           SET event_note = 'tampered'
+         WHERE cleanup_task_id = v_cleanup_task_id;
+        RAISE EXCEPTION 'Expected cleanup task event mutation to be rejected';
+    EXCEPTION WHEN SQLSTATE '23514' THEN
+        NULL;
+    END;
 END
 $cleanup_authorization$;
 SQL
