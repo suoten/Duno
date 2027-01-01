@@ -2349,6 +2349,13 @@ async function loadRuntimeRelationOptions(
     requestIds[code] = requestTokens[code]
   })
   runtimeRelationOptionsRequestIds.value = requestIds
+  // A fresh search/page-one request invalidates previously visible choices immediately.
+  // Never keep a cached selected option as a fallback after target access may have changed.
+  if (page === 1) {
+    const cleared = { ...runtimeRelationOptions.value }
+    relations.forEach(relation => { delete cleared[relation.relationCode] })
+    runtimeRelationOptions.value = cleared
+  }
 
   runtimeRelationOptionsPendingRequests.value += 1
   runtimeRelationOptionsLoading.value = true
@@ -2376,14 +2383,6 @@ async function loadRuntimeRelationOptions(
           ? [...previous.options, ...incoming.options.filter(option =>
               !previous.options.some(existing => String(existing.value) === String(option.value)))]
           : incoming.options
-        if (page === 1 && previous && runtimeRecordEditorOpen.value) {
-          const sourceFieldCode = relations[index].sourceFieldCode
-          const selectedValue = runtimeRecordValues.value[sourceFieldCode]
-          const selectedOption = previous.options.find(option => String(option.value) === String(selectedValue ?? ''))
-          if (selectedOption && !mergedOptions.some(option => String(option.value) === String(selectedValue))) {
-            mergedOptions.unshift(selectedOption)
-          }
-        }
         loaded[code] = { ...incoming, options: mergedOptions }
         delete errors[code]
       } else {
@@ -2653,6 +2652,9 @@ async function loadRuntimeRelationEditorOptions(relationCode: string, query = ''
     relationOptionsErrors: { ...editor.relationOptionsErrors, [relationCode]: '' },
     relationOptionsRequestIds: { ...editor.relationOptionsRequestIds, [relationCode]: requestId },
     relationSearch: { ...editor.relationSearch, [relationCode]: query },
+    relationOptions: page === 1
+      ? Object.fromEntries(Object.entries(editor.relationOptions).filter(([code]) => code !== relationCode))
+      : editor.relationOptions,
   }
   try {
     const params = new URLSearchParams({ q: query, page: String(page), pageSize: '50' })
@@ -2671,11 +2673,6 @@ async function loadRuntimeRelationEditorOptions(relationCode: string, query = ''
       ? [...previous.options, ...incoming.options.filter(option =>
           !previous.options.some(existing => String(existing.value) === String(option.value)))]
       : [...incoming.options]
-    const selectedValue = latest.values[relation.sourceFieldCode]
-    if (selectedValue !== null && selectedValue !== undefined && selectedValue !== ''
-        && !merged.some(option => String(option.value) === String(selectedValue))) {
-      merged.unshift({ value: selectedValue, label: '当前值：' + String(selectedValue) })
-    }
     runtimeRelationEditor.value = {
       ...latest,
       relationOptions: { ...latest.relationOptions, [relationCode]: { ...incoming, options: merged } },
