@@ -137,7 +137,7 @@ public class DataModelController {
     public ApiResponse<ModelRecordQueryService.RetentionPolicyDecision> approveRetentionPolicy(
             @PathVariable @Min(1) long policyVersionId, @Valid @RequestBody MigrationDecisionRequest body,
             HttpServletRequest request) {
-        return ApiResponse.ok(recordQueries.decideRetentionPolicy(policyVersionId, "APPROVED", body.note()),
+        return ApiResponse.ok(recordQueries.decideRetentionPolicy(policyVersionId, "APPROVED", body.note() == null ? "" : body.note()),
                 traceId(request));
     }
 
@@ -145,7 +145,7 @@ public class DataModelController {
     public ApiResponse<ModelRecordQueryService.RetentionPolicyDecision> rejectRetentionPolicy(
             @PathVariable @Min(1) long policyVersionId, @Valid @RequestBody MigrationDecisionRequest body,
             HttpServletRequest request) {
-        return ApiResponse.ok(recordQueries.decideRetentionPolicy(policyVersionId, "REJECTED", body.note()),
+        return ApiResponse.ok(recordQueries.decideRetentionPolicy(policyVersionId, "REJECTED", body.note() == null ? "" : body.note()),
                 traceId(request));
     }
 
