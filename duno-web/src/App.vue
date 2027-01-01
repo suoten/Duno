@@ -50,8 +50,22 @@ const title = computed(() => sections.value.find((item) => item.id === activeSec
 const activeComponent = computed(() => sections.value.find((item) => item.id === activeSection.value)?.componentKey ?? 'overview')
 function navigateToComponent(componentKey: string) {
   const destination = sections.value.find((item) => item.componentKey === componentKey)
-  if (destination) activeSection.value = destination.id
+  if (destination) navigateToMenu(destination)
 }
+function navigateToMenu(item: NavigationItem) {
+  activeSection.value = item.id
+  const page = pageRegistry.value.find((candidate) => candidate.pageKey === item.pageKey && candidate.status === 'ACTIVE')
+  if (page && window.location.pathname !== page.routePath) window.history.pushState({}, '', page.routePath)
+}
+function syncRouteFromLocation() {
+  const page = pageRegistry.value.find((candidate) => candidate.routePath === window.location.pathname && candidate.status === 'ACTIVE')
+  const destination = page ? sections.value.find((item) => item.pageKey === page.pageKey) : undefined
+  if (destination) activeSection.value = destination.id
+  else if (!sections.value.some((item) => item.id === activeSection.value)) {
+    activeSection.value = sections.value[0]?.id ?? 'overview'
+  }
+}
+function handleLocationChange() { syncRouteFromLocation() }
 const keyword = ref('')
 const status = ref('')
 const page = ref(0)
@@ -145,6 +159,7 @@ async function loadNavigation() {
     }
     if (navigationPermissions.value.includes('security.menu.read')) {
       await Promise.all([loadMenuCatalog(), loadPageRegistry()])
+      syncRouteFromLocation()
     }
   } catch {
     sections.value = [{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', componentKey: 'overview', parentId: null, sortOrder: 10 }]
@@ -3086,7 +3101,10 @@ function formatDate(value: string | null) {
   if (!value) return '从未登录'
   return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
-onMounted(() => { if (!setupTokenFromUrl.value) void checkSession() })
+onMounted(() => {
+  window.addEventListener('popstate', handleLocationChange)
+  if (!setupTokenFromUrl.value) void checkSession()
+})
 
 watch(activeSection, (section) => {
   if (section === 'identity') { if (!loaded.value) void loadUsers(); if (!organizationLoaded.value) void loadOrganization() }
@@ -3107,7 +3125,10 @@ watch(activeSection, (section) => {
   }
   if (section === 'audit' && !auditLoaded.value) void loadAuditEvents()
 })
-onUnmounted(() => { if (backupRefreshTimer !== null) window.clearInterval(backupRefreshTimer) })
+onUnmounted(() => {
+  window.removeEventListener('popstate', handleLocationChange)
+  if (backupRefreshTimer !== null) window.clearInterval(backupRefreshTimer)
+})
 
 watch(securityTab, (tab) => {
   if (activeSection.value === 'security' && tab === 'mfa') void loadMfaStatus()
@@ -3163,7 +3184,7 @@ watch(securityTab, (tab) => {
       <div class="nav-caption">工作空间</div>
       <nav aria-label="主导航">
         <button v-for="item in sections" :key="item.id" class="nav-item"
-          :class="{ active: activeSection === item.id }" :style="{ paddingLeft: item.parentId ? '2rem' : '1rem' }" type="button" @click="activeSection = item.id">
+          :class="{ active: activeSection === item.id }" :style="{ paddingLeft: item.parentId ? '2rem' : '1rem' }" type="button" @click="navigateToMenu(item)">
           <span class="nav-icon">{{ item.icon }}</span>{{ item.label }}
         </button>
       </nav>
