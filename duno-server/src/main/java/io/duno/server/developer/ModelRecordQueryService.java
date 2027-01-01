@@ -136,7 +136,7 @@ public class ModelRecordQueryService {
             List<DataModelDraftService.FieldDefinition> readableTextFields,
             String fallbackColumn, String query) {
         if (fallbackColumn == null || !fallbackColumn.matches(
-                "target_row\\.\\\"(?:id|[a-z][a-z0-9_]{0,47})\\\"")) {
+                "target_row\\.\\"(?:id|[a-z][a-z0-9_]{0,47})\\"")) {
             throw new IllegalArgumentException("关联搜索字段无效");
         }
         if (query == null || query.isBlank()) {
