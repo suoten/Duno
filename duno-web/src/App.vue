@@ -1293,6 +1293,15 @@ async function openDataModel(modelId: number) {
   cleanupPreflightsLoading.value = false
   cleanupPreflightBatchId.value = null
   cleanupPreflightBusy.value = null
+  cleanupAuthorizations.value = []
+  cleanupAuthorizationsLoading.value = false
+  cleanupAuthorizationBusy.value = null
+  cleanupTaskCreating.value = null
+  cleanupTasks.value = []
+  cleanupTasksLoading.value = false
+  cleanupTaskDetail.value = null
+  cleanupTaskDetailLoading.value = null
+  cleanupTaskEventBusy.value = null
   modelMigrationTaskManifestBindings.value = {}
   modelReleaseDdlPlan.value = null
   modelReleaseDdlPlanLoading.value = null
@@ -1380,6 +1389,8 @@ async function loadRetentionPolicy() {
     if (!response.ok || !body.success) throw new Error(body.message || '读取保留策略失败。')
     if (modelDraftId.value === modelId) retentionPolicy.value = body.data
     void loadCleanupBatches()
+    void loadCleanupAuthorizations()
+    void loadCleanupTasks()
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '读取保留策略失败。'
   } finally {
@@ -3457,6 +3468,89 @@ watch(securityTab, (tab) => {
                       </div>
                     </div>
                     <p v-else class="role-detail-empty">尚无清理前复核记录。</p>
+                    <div v-if="selectedCleanupBatch.decision === 'APPROVED'
+                      && cleanupPreflights[0]?.status === 'READY_FOR_REVIEW'" class="model-editor-actions">
+                      <button class="secondary-button" type="button"
+                        :disabled="cleanupAuthorizationBusy !== null"
+                        @click="authorizeCleanupBatch(selectedCleanupBatch.id)">
+                        {{ cleanupAuthorizationBusy === selectedCleanupBatch.id ? '授权中…' : '创建独立执行授权' }}
+                      </button>
+                    </div>
+                  </div>
+                </section>
+                <section class="security-event-list">
+                  <div class="model-fields-heading">
+                    <div><strong>独立执行授权</strong><span>授权人不得创建对应准备任务；授权不代表启用物理删除</span></div>
+                    <button class="secondary-button" type="button"
+                      :disabled="cleanupAuthorizationsLoading" @click="loadCleanupAuthorizations">
+                      {{ cleanupAuthorizationsLoading ? '读取中…' : '刷新授权' }}
+                    </button>
+                  </div>
+                  <div v-if="cleanupAuthorizations.length" class="security-event-list">
+                    <div v-for="authorization in cleanupAuthorizations" :key="authorization.id" class="model-release-row">
+                      <div><strong>授权 #{{ authorization.id }} · 批次 #{{ authorization.cleanupBatchId }}</strong>
+                        <small>授权人 #{{ authorization.authorizedBy }} · {{ new Date(authorization.authorizedAt).toLocaleString() }}</small></div>
+                      <div><span>{{ authorization.candidateCount }} 条候选 · 复核 #{{ authorization.cleanupPreflightId }}</span>
+                        <small>{{ authorization.physicalDeletionEnabled ? '物理删除已启用' : '物理删除关闭' }}</small></div>
+                      <button v-if="authorization.cleanupTaskId === null" class="text-button" type="button"
+                        :disabled="cleanupTaskCreating !== null"
+                        @click="createCleanupTask(authorization.id)">
+                        {{ cleanupTaskCreating === authorization.id ? '创建中…' : '创建准备任务' }}
+                      </button>
+                      <button v-else class="text-button" type="button"
+                        @click="loadCleanupTask(authorization.cleanupTaskId)">
+                        查看任务 #{{ authorization.cleanupTaskId }}
+                      </button>
+                    </div>
+                  </div>
+                  <p v-else class="role-detail-empty">暂无独立执行授权。需要先完成已批准批次的最新安全复核。</p>
+                </section>
+                <section class="security-event-list">
+                  <div class="model-fields-heading">
+                    <div><strong>清理准备任务</strong><span>仅记录准备状态和审计事件，不执行 SQL 或物理删除</span></div>
+                    <button class="secondary-button" type="button"
+                      :disabled="cleanupTasksLoading" @click="loadCleanupTasks">
+                      {{ cleanupTasksLoading ? '读取中…' : '刷新任务' }}
+                    </button>
+                  </div>
+                  <div v-if="cleanupTasks.length" class="security-event-list">
+                    <div v-for="task in cleanupTasks" :key="task.id" class="model-release-row">
+                      <div><strong>任务 #{{ task.id }} · {{ task.currentStatus }}</strong>
+                        <small>批次 #{{ task.cleanupBatchId }} · 授权 #{{ task.executionAuthorizationId }}</small></div>
+                      <div><span>创建人 #{{ task.createdBy }}</span><small>{{ new Date(task.createdAt).toLocaleString() }}</small></div>
+                      <button class="text-button" type="button"
+                        :disabled="cleanupTaskDetailLoading !== null"
+                        @click="loadCleanupTask(task.id)">
+                        {{ cleanupTaskDetailLoading === task.id ? '读取中…' : '查看事件' }}
+                      </button>
+                    </div>
+                  </div>
+                  <p v-else class="role-detail-empty">尚无清理准备任务。</p>
+                  <div v-if="cleanupTaskDetail" class="security-event-list">
+                    <div class="model-fields-heading">
+                      <div><strong>任务 #{{ cleanupTaskDetail.id }} · {{ cleanupTaskDetail.currentStatus }}</strong>
+                        <span>创建人 #{{ cleanupTaskDetail.createdBy }} · 授权人 #{{ cleanupTaskDetail.authorizedBy }}</span></div>
+                      <strong>{{ cleanupTaskDetail.physicalDeletionEnabled ? '删除已启用' : '物理删除关闭' }}</strong>
+                    </div>
+                    <div class="model-editor-actions">
+                      <button v-if="cleanupTaskDetail.currentStatus === 'CREATED'" class="secondary-button" type="button"
+                        :disabled="cleanupTaskEventBusy !== null"
+                        @click="appendCleanupTaskEvent(cleanupTaskDetail, 'PREPARING')">开始准备</button>
+                      <button v-if="cleanupTaskDetail.currentStatus === 'PREPARING'" class="secondary-button" type="button"
+                        :disabled="cleanupTaskEventBusy !== null"
+                        @click="appendCleanupTaskEvent(cleanupTaskDetail, 'PREPARED')">标记准备完成</button>
+                      <button v-if="['CREATED', 'PREPARING', 'PREPARED'].includes(cleanupTaskDetail.currentStatus)"
+                        class="text-button danger-text" type="button" :disabled="cleanupTaskEventBusy !== null"
+                        @click="appendCleanupTaskEvent(cleanupTaskDetail, 'BLOCKED')">阻断任务</button>
+                      <button v-if="['CREATED', 'PREPARING', 'PREPARED'].includes(cleanupTaskDetail.currentStatus)"
+                        class="text-button" type="button" :disabled="cleanupTaskEventBusy !== null"
+                        @click="appendCleanupTaskEvent(cleanupTaskDetail, 'CANCELLED')">取消任务</button>
+                    </div>
+                    <div v-for="event in cleanupTaskDetail.events" :key="event.id" class="model-release-row">
+                      <div><strong>{{ event.fromStatus || '—' }} → {{ event.toStatus }}</strong>
+                        <small>操作者 #{{ event.actorUserId }} · {{ new Date(event.occurredAt).toLocaleString() }}</small></div>
+                      <span>{{ event.note }}</span>
+                    </div>
                   </div>
                 </section>
                 <div v-if="deletedRetentionPreview" class="security-event-list">
