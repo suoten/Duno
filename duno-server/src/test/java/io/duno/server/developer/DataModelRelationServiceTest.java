@@ -9,6 +9,19 @@ import static org.junit.jupiter.api.Assertions.*;
 class DataModelRelationServiceTest {
 
     @Test
+    void acceptsIntegerSourceFieldsReferencingPlatformBigintIds() {
+        assertTrue(DataModelRelationService.compatibleFieldShapes("INTEGER", null, "BIGINT", null));
+        assertTrue(DataModelRelationService.compatibleFieldShapes("STRING", 64, "STRING", 64));
+    }
+
+    @Test
+    void rejectsIncompatibleForeignKeyFieldShapes() {
+        assertFalse(DataModelRelationService.compatibleFieldShapes("INTEGER", null, "STRING", 64));
+        assertFalse(DataModelRelationService.compatibleFieldShapes("STRING", 64, "STRING", 128));
+        assertFalse(DataModelRelationService.compatibleFieldShapes("BIGINT", null, "INTEGER", null));
+    }
+
+    @Test
     void comparesPublishedForeignKeysAndDetectsMissingMismatchAndUnexpectedConstraints() {
         var expected = List.of(
                 new DataModelRelationService.ExpectedForeignKey("duno_fk_customer_account",
