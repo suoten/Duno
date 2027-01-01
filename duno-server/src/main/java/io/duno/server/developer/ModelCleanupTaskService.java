@@ -272,7 +272,7 @@ public class ModelCleanupTaskService {
                 .contains(status);
     }
 
-    private static boolean allowed(String from, String to) {
+    static boolean allowed(String from, String to) {
         return ("CREATED".equals(from) && List.of("PREPARING", "BLOCKED", "CANCELLED").contains(to))
                 || ("PREPARING".equals(from) && List.of("PREPARED", "BLOCKED", "CANCELLED").contains(to))
                 || ("PREPARED".equals(from) && List.of("BLOCKED", "CANCELLED").contains(to));
