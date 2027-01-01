@@ -1044,6 +1044,8 @@ type ModelMigrationPlan = {
 type ModelRelease = { releaseNumber: number; sourceModelVersion: number; tableName: string; sqlSha256: string; snapshot: string; releasedAt: string; integrityVerified: boolean }
 type DeletedModelRecord = { recordId: number; recordVersion: number; deletedAt: string; deletedBy: number; stateVersion: number }
 type DeletedModelRecordPage = { modelId: number; modelCode: string; releaseNumber: number; page: number; pageSize: number; total: number; records: DeletedModelRecord[] }
+type RecordLifecycleHistoryEvent = { eventId: number; eventType: string; actorUserId: number | null; occurredAt: string; recordVersion: number; chainPosition: number; eventHash: string }
+type RecordLifecycleHistoryPage = { modelId: number; recordId: number; page: number; pageSize: number; total: number; events: RecordLifecycleHistoryEvent[] }
 type ModelCrudContract = {
   modelId: number; modelCode: string; modelName: string; releaseNumber: number
   tableName: string; releaseSha256: string; basePath: string
@@ -1114,6 +1116,9 @@ const deletedModelRecords = ref<DeletedModelRecordPage | null>(null)
 const deletedModelRecordsLoading = ref(false)
 const deletedModelRecordsPage = ref(1)
 const deletedModelRestoreBusy = ref<number | null>(null)
+const lifecycleHistoryRecordId = ref<number | null>(null)
+const lifecycleHistory = ref<RecordLifecycleHistoryPage | null>(null)
+const lifecycleHistoryLoading = ref(false)
 const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
 const modelReleaseDdlPlanLoading = ref<number | null>(null)
 const modelCrudContract = ref<ModelCrudContract | null>(null)
@@ -1191,6 +1196,9 @@ async function openDataModel(modelId: number) {
   deletedModelRecords.value = null
   deletedModelRecordsPage.value = 1
   deletedModelRestoreBusy.value = null
+  lifecycleHistoryRecordId.value = null
+  lifecycleHistory.value = null
+  lifecycleHistoryLoading.value = false
   modelMigrationTaskManifestBindings.value = {}
   modelReleaseDdlPlan.value = null
   modelReleaseDdlPlanLoading.value = null
@@ -1263,6 +1271,33 @@ async function loadDeletedModelRecords(page = 1) {
     dataModelError.value = cause instanceof Error ? cause.message : '已删除记录暂时不可用。'
   } finally {
     deletedModelRecordsLoading.value = false
+  }
+}
+async function loadRecordLifecycleHistory(recordId: number, page = 1) {
+  if (modelDraftId.value === null || lifecycleHistoryLoading.value) return
+  const modelId = modelDraftId.value
+  if (lifecycleHistoryRecordId.value === recordId && lifecycleHistory.value?.page === page) {
+    lifecycleHistoryRecordId.value = null
+    lifecycleHistory.value = null
+    return
+  }
+  lifecycleHistoryRecordId.value = recordId
+  lifecycleHistoryLoading.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/records/' + recordId
+      + '/lifecycle-history?page=' + page + '&pageSize=10', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RecordLifecycleHistoryPage>
+    if (!response.ok || !body.success) throw new Error(body.message || '记录生命周期历史读取失败。')
+    if (modelDraftId.value !== modelId || lifecycleHistoryRecordId.value !== recordId) return
+    lifecycleHistory.value = body.data
+  } catch (cause) {
+    lifecycleHistory.value = null
+    dataModelError.value = cause instanceof Error ? cause.message : '记录生命周期历史暂时不可用。'
+  } finally {
+    lifecycleHistoryLoading.value = false
   }
 }
 async function restoreDeletedModelRecord(record: DeletedModelRecord) {
@@ -2843,10 +2878,43 @@ watch(securityTab, (tab) => {
                       <div><strong>记录 #{{ record.recordId }}</strong><small>记录版本 v{{ record.recordVersion }} · 状态版本 v{{ record.stateVersion }}</small></div>
                       <div><span>删除时间：{{ new Date(record.deletedAt).toLocaleString() }}</span><small>删除操作者用户 ID：{{ record.deletedBy }}</small></div>
                       <button class="text-button" type="button"
+                        :disabled="lifecycleHistoryLoading"
+                        @click="loadRecordLifecycleHistory(record.recordId, 1)">
+                        {{ lifecycleHistoryRecordId === record.recordId ? '隐藏历史' : '操作历史' }}
+                      </button>
+                      <button class="text-button" type="button"
                         :disabled="deletedModelRestoreBusy !== null"
                         @click="restoreDeletedModelRecord(record)">
                         {{ deletedModelRestoreBusy === record.recordId ? '恢复中…' : '恢复记录' }}
                       </button>
+                      <div v-if="lifecycleHistoryRecordId === record.recordId" class="security-event-list">
+                        <div v-if="lifecycleHistoryLoading" class="role-detail-empty">正在读取生命周期历史…</div>
+                        <template v-else-if="lifecycleHistory">
+                          <div v-for="event in lifecycleHistory.events" :key="event.eventId" class="model-release-row">
+                            <div>
+                              <strong>{{ event.eventType === 'DATA_MODEL_RECORD_SOFT_DELETED' ? '软删除' : '恢复' }}</strong>
+                              <small>事件 #{{ event.eventId }} · 审计链位置 {{ event.chainPosition }}</small>
+                            </div>
+                            <div>
+                              <span>{{ new Date(event.occurredAt).toLocaleString() }}</span>
+                              <small>操作者用户 ID：{{ event.actorUserId ?? '系统' }} · 记录版本 v{{ event.recordVersion }}</small>
+                            </div>
+                            <code :title="event.eventHash">{{ event.eventHash.slice(0, 16) }}…</code>
+                          </div>
+                          <div v-if="!lifecycleHistory.events.length" class="role-detail-empty">暂无生命周期历史事件。</div>
+                          <div class="model-editor-footer">
+                            <span>共 {{ lifecycleHistory.total }} 条历史 · 第 {{ lifecycleHistory.page }} 页</span>
+                            <div>
+                              <button class="back-button" type="button"
+                                :disabled="lifecycleHistoryLoading || lifecycleHistory.page <= 1"
+                                @click="loadRecordLifecycleHistory(record.recordId, lifecycleHistory.page - 1)">上一页</button>
+                              <button class="back-button" type="button"
+                                :disabled="lifecycleHistoryLoading || lifecycleHistory.page * lifecycleHistory.pageSize >= lifecycleHistory.total"
+                                @click="loadRecordLifecycleHistory(record.recordId, lifecycleHistory.page + 1)">下一页</button>
+                            </div>
+                          </div>
+                        </template>
+                      </div>
                     </div>
                   </div>
                   <div v-else class="role-detail-empty model-empty">
