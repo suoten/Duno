@@ -45,19 +45,7 @@ public class MenuCatalogService {
                  WHERE m.status = 'ACTIVE'
                  ORDER BY m.sort_order, m.id
                 """, (rs, n) -> mapMenuRecord(rs));
-        List<String> candidates = new ArrayList<>(List.of(
-                PermissionCodes.Identity.USER_READ, PermissionCodes.Identity.USER_MANAGE,
-                PermissionCodes.Identity.USER_UNLOCK, PermissionCodes.Identity.DEPARTMENT_READ,
-                PermissionCodes.Identity.DEPARTMENT_MANAGE, PermissionCodes.Identity.POSITION_READ,
-                PermissionCodes.Identity.POSITION_MANAGE, PermissionCodes.Security.ROLE_READ,
-                PermissionCodes.Security.ROLE_MANAGE, PermissionCodes.Security.PERMISSION_MANAGE,
-                PermissionCodes.Security.MENU_READ, PermissionCodes.Security.MENU_MANAGE,
-                PermissionCodes.Developer.MODEL_READ, PermissionCodes.Developer.MODEL_MANAGE,
-                PermissionCodes.Audit.EVENT_READ, PermissionCodes.Audit.EVENT_EXPORT,
-                PermissionCodes.Audit.CHAIN_VERIFY));
-        active.stream().flatMap(item -> item.requiredPermissionCodes().stream())
-                .filter(code -> !candidates.contains(code)).forEach(candidates::add);
-        Set<String> granted = candidates.isEmpty() ? Set.of() : authorization.currentUserPermissions(candidates);
+        Set<String> granted = authorization.currentUserPermissions();
         Map<Long, MenuRecord> byId = new HashMap<>();
         active.forEach(item -> byId.put(item.id(), item));
         Set<Long> visibleIds = new HashSet<>();
