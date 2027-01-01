@@ -94,6 +94,10 @@ public class MenuCatalogService {
     @Transactional(readOnly = true)
     public List<MenuRecord> listAll() {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_READ);
+        return queryAllRecords();
+    }
+
+    private List<MenuRecord> queryAllRecords() {
         return jdbc.query("""
                 SELECT m.id, m.menu_code, m.parent_id, m.menu_label, m.icon_code, m.page_key,
                        m.required_permission_code, m.sort_order, m.status, m.row_version,
@@ -202,7 +206,7 @@ public class MenuCatalogService {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
         lockMenuCatalog();
         if (!Set.of("UP", "DOWN").contains(direction)) throw new IllegalArgumentException("排序方向无效");
-        List<MenuRecord> all = listAll();
+        List<MenuRecord> all = queryAllRecords();
         MenuRecord current = all.stream().filter(item -> item.code().equals(menuCode)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("菜单不存在"));
         if (current.version() != expectedVersion) throw new IllegalStateException("菜单已被其他管理员修改，请刷新后重试");
