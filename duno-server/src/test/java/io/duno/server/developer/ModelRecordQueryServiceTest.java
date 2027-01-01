@@ -64,6 +64,25 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void relationOptionsAuditIncludesSensitiveRelationKeyAlongsideOtherSearchableFields() {
+        var searchable = List.of(
+                new DataModelDraftService.FieldDefinition(
+                        "display_name", "Display name", "STRING", false, false, 120, 0),
+                new DataModelDraftService.FieldDefinition(
+                        "tax_identifier", "Tax identifier", "STRING", false, false, 80, 1, true));
+        var targetFields = List.of(
+                new DataModelDraftService.FieldDefinition(
+                        "customer_number", "Customer number", "INTEGER", true, false, null, 2, true));
+
+        assertEquals(List.of("customer_number", "tax_identifier"),
+                ModelRecordQueryService.relationOptionsAuditedSensitiveFields(
+                        searchable, targetFields, "customer_number"));
+        assertEquals(List.of("tax_identifier"),
+                ModelRecordQueryService.relationOptionsAuditedSensitiveFields(
+                        searchable, targetFields, "id"));
+    }
+
+    @Test
     void relationOptionsSearchUsesOnlyReadableTextFieldsAndEscapesWildcards() {
         var fields = List.of(
                 new DataModelDraftService.FieldDefinition("display_name", "Display name", "STRING", false, false, 120, 0),
