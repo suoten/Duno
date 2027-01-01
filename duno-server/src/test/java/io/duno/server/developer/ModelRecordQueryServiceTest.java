@@ -564,6 +564,23 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void relationTargetLocksAreAcquiredInStableModelAndFieldOrder() {
+        var laterModel = new DataModelRelationService.RelationDefinition(
+                "later_model", 43L, "z_customer_id", "id", "RESTRICT", "NO ACTION", 2);
+        var sameModelLaterField = new DataModelRelationService.RelationDefinition(
+                "same_model_later_field", 42L, "b_customer_id", "customer_code", "RESTRICT", "NO ACTION", 1);
+        var first = new DataModelRelationService.RelationDefinition(
+                "first", 42L, "a_customer_id", "id", "RESTRICT", "NO ACTION", 0);
+
+        assertEquals(List.of(first, sameModelLaterField, laterModel),
+                ModelRecordQueryService.relationValidationLockOrder(
+                        List.of(laterModel, sameModelLaterField, first)));
+        assertEquals(List.of(first, sameModelLaterField, laterModel),
+                ModelRecordQueryService.relationValidationLockOrder(
+                        List.of(first, laterModel, sameModelLaterField)));
+    }
+
+    @Test
     void releaseRelationContractRejectsUnknownSourceFieldsDuplicateCodesAndUnsafeIdentifiers() {
         var fields = List.of(
                 new DataModelDraftService.FieldDefinition("customer_id", "Customer", "INTEGER", false, false, null, 0));
