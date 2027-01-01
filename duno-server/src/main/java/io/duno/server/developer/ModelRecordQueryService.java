@@ -381,6 +381,8 @@ public class ModelRecordQueryService {
         List<Long> versions = jdbc.query(sql, (rs, rowNum) -> rs.getLong(1), parameters.toArray());
         if (versions.isEmpty()) {
             List<Object> visibleParameters = new ArrayList<>();
+            visibleParameters.add(modelId);
+            visibleParameters.add(recordId);
             visibleParameters.add(recordId);
             visibleParameters.addAll(predicate.parameters());
             List<Map<String, Object>> visible = jdbc.queryForList(
@@ -388,8 +390,7 @@ public class ModelRecordQueryService {
                             + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
                             + " AND state_row.state = 'DELETED') AS deleted FROM \""
                             + context.contract().tableName() + "\" record_row WHERE record_row.\"id\" = ? AND ("
-                            + predicate.sql() + ")",
-                    modelId, recordId, predicate.parameters().toArray());
+                            + predicate.sql() + ")", visibleParameters.toArray());
             if (visible.isEmpty() || !Boolean.TRUE.equals(visible.get(0).get("deleted"))) {
                 throw new ModelRecordNotFoundException();
             }
