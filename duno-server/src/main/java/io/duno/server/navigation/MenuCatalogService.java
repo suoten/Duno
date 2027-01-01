@@ -34,7 +34,7 @@ public class MenuCatalogService {
     public MenuCatalog visibleMenus() {
         List<MenuRecord> active = jdbc.query("""
                 SELECT m.id, m.menu_code, m.parent_id, m.menu_label, m.icon_code, m.page_key,
-                       p.component_key, m.required_permission_code, m.sort_order, m.status, m.row_version,
+                       p.component_key, p.model_id, m.required_permission_code, m.sort_order, m.status, m.row_version,
                        m.permission_match_mode,
                        COALESCE((SELECT string_agg(r.permission_code, ',' ORDER BY r.permission_code)
                                    FROM duno_menu_permission_requirement r WHERE r.menu_id = m.id), '') AS required_permission_codes
@@ -52,7 +52,7 @@ public class MenuCatalogService {
         for (MenuRecord item : active) {
             if (isVisible(item, byId, granted, visibleIds, visiting)) {
                 items.add(new NavigationService.NavigationItem(item.code(), item.label(), item.icon(),
-                        item.pageKey(), item.componentKey(), item.parentId(), item.sortOrder()));
+                        item.pageKey(), item.componentKey(), item.modelId(), item.parentId(), item.sortOrder()));
             }
         }
         return new MenuCatalog(List.copyOf(items), granted);
@@ -269,7 +269,7 @@ public class MenuCatalogService {
         List<String> codes = joined == null || joined.isBlank() ? List.of() : List.of(joined.split(","));
         return new MenuRecord(rs.getLong("id"), rs.getString("menu_code"),
                 (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
-                rs.getString("page_key"), rs.getString("component_key"), rs.getString("required_permission_code"), codes,
+                rs.getString("page_key"), rs.getString("component_key"), (Long) rs.getObject("model_id"), rs.getString("required_permission_code"), codes,
                 rs.getString("permission_match_mode"), rs.getInt("sort_order"),
                 rs.getString("status"), rs.getLong("row_version"));
     }
@@ -368,18 +368,26 @@ public class MenuCatalogService {
         }
     }
     public record MenuRecord(long id, String code, Long parentId, String label, String icon,
-                             String pageKey, String componentKey, String requiredPermissionCode, List<String> requiredPermissionCodes,
-                             String permissionMatchMode, int sortOrder, String status, long version) {
+                             String pageKey, String componentKey, Long modelId, String requiredPermissionCode,
+                             List<String> requiredPermissionCodes, String permissionMatchMode,
+                             int sortOrder, String status, long version) {
+        public MenuRecord(long id, String code, Long parentId, String label, String icon,
+                          String pageKey, String componentKey, String requiredPermissionCode,
+                          List<String> requiredPermissionCodes, String permissionMatchMode,
+                          int sortOrder, String status, long version) {
+            this(id, code, parentId, label, icon, pageKey, componentKey, null, requiredPermissionCode,
+                    requiredPermissionCodes, permissionMatchMode, sortOrder, status, version);
+        }
         public MenuRecord(long id, String code, Long parentId, String label, String icon,
                           String pageKey, String requiredPermissionCode, List<String> requiredPermissionCodes,
                           String permissionMatchMode, int sortOrder, String status, long version) {
-            this(id, code, parentId, label, icon, pageKey, pageKey, requiredPermissionCode,
+            this(id, code, parentId, label, icon, pageKey, pageKey, null, requiredPermissionCode,
                     requiredPermissionCodes, permissionMatchMode, sortOrder, status, version);
         }
         public MenuRecord(long id, String code, Long parentId, String label, String icon,
                           String pageKey, String requiredPermissionCode, int sortOrder,
                           String status, long version) {
-            this(id, code, parentId, label, icon, pageKey, pageKey, requiredPermissionCode,
+            this(id, code, parentId, label, icon, pageKey, pageKey, null, requiredPermissionCode,
                     requiredPermissionCode == null ? List.of() : List.of(requiredPermissionCode),
                     "ANY", sortOrder, status, version);
         }
