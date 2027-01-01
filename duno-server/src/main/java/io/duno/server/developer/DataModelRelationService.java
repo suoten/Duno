@@ -423,7 +423,7 @@ public class DataModelRelationService {
                                 String expectedOnUpdate, String actualOnUpdate) { }
     public record RelationSchemaDrift(long modelId, String status, boolean releaseIntegrityVerified,
                                       List<RelationDrift> differences, List<String> notes) { }
-    private record FieldShape(String type, Integer length) { }
+    record FieldShape(String type, Integer length) { }
     public record RelationDefinition(String relationCode, long targetModelId, String sourceFieldCode,
                                      String targetFieldCode, String onDelete, String onUpdate, int sortOrder) { }
     public record RelationSqlPreview(List<String> statements, List<String> notes) { }
