@@ -537,7 +537,7 @@ public class ModelRecordQueryService {
             String storedSnapshot = stringValue(batch.get("candidate_snapshot"));
             String storedDigest = stringValue(batch.get("snapshot_sha256"));
             if (current.size() > 5000 || current.size() != ((Number) batch.get("candidate_count")).intValue()
-                    || !storedDigest.equals(sha256(storedSnapshot))
+                    || !storedDigest.equals(sha256(canonicalCandidateSnapshot(storedSnapshot)))
                     || !storedDigest.equals(sha256(currentSnapshot))) {
                 auditCleanupBatchStale(context, cleanupBatchId, "CANDIDATE_SNAPSHOT_CHANGED");
                 throw new CleanupBatchStaleException("清理候选已发生变化，审批被阻止；请重新生成候选快照");
