@@ -298,7 +298,7 @@ public class DataModelRelationService {
     private FieldShape publishedTargetField(long modelId, String code) {
         Map<String, Object> model = jdbc.query("""
                 SELECT model_code, status, published_version
-                  FROM duno_data_model WHERE id = ? FOR SHARE
+                  FROM duno_data_model WHERE id = ?
                 """, rs -> rs.next() ? java.util.Map.of(
                 "modelCode", rs.getString("model_code"),
                 "status", rs.getString("status"),
