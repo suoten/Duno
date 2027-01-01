@@ -123,6 +123,9 @@ async function loadNavigation() {
     if (!navigationPermissions.value.includes('security.role.read') && securityTab.value === 'roles') {
       securityTab.value = navigationPermissions.value.includes('security.menu.read') ? 'menus' : 'mfa'
     }
+    if (!navigationPermissions.value.includes('security.menu.read') && securityTab.value === 'menus') {
+      securityTab.value = navigationPermissions.value.includes('security.role.read') ? 'roles' : 'mfa'
+    }
     if (navigationPermissions.value.includes('security.menu.read')) await loadMenuCatalog()
   } catch {
     sections.value = [{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', parentId: null, sortOrder: 10 }]
