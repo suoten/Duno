@@ -2174,6 +2174,9 @@ async function startRuntimeRecordEdit(record: Record<string, unknown>) {
     runtimeRecordError.value = cause instanceof Error ? cause.message : '业务记录详情读取失败。'
   }
 }
+function setRuntimeRecordValue(fieldCode: string, value: unknown) {
+  runtimeRecordValues.value = { ...runtimeRecordValues.value, [fieldCode]: value }
+}
 function runtimePayloadValue(field: ModelCrudContract['fields'][number], raw: unknown): unknown {
   if (raw === '' || raw === null || raw === undefined) return null
   if (field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL') {
@@ -4203,12 +4206,13 @@ watch(securityTab, (tab) => {
               <form v-if="runtimeRecordEditorOpen" class="runtime-record-editor" @submit.prevent="saveRuntimeRecord">
                 <div class="model-fields-heading"><div><strong>{{ runtimeRecordEditing ? '编辑业务记录' : '新增业务记录' }}</strong><span>{{ runtimeRecordEditing ? '版本 v' + runtimeRecordExpectedVersion : '填写有写入权限的字段' }}</span></div></div>
                 <label v-for="field in runtimeVisibleFields.filter(runtimeFieldCanWrite)" :key="field.fieldCode">
-                  {{ field.fieldName }} <span v-if="field.required" class="muted">必填</span>
+                  {{ field.fieldName }} <span v-if="!runtimeRecordEditing && field.requiredOnCreate" class="muted">必填</span>
                   <input v-if="field.sourceType === 'STRING' || field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' || field.sourceType === 'DATE' || field.sourceType === 'DATETIME'"
-                    v-model="runtimeRecordValues[field.fieldCode]" :type="field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' ? 'number' : field.sourceType === 'DATE' ? 'date' : field.sourceType === 'DATETIME' ? 'datetime-local' : 'text'"
+                    :value="String(runtimeRecordValues[field.fieldCode] ?? '')" @input="setRuntimeRecordValue(field.fieldCode, ($event.target as HTMLInputElement).value)"
+                    :type="field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' ? 'number' : field.sourceType === 'DATE' ? 'date' : field.sourceType === 'DATETIME' ? 'datetime-local' : 'text'"
                     :maxlength="field.maxLength ?? undefined" :required="!runtimeRecordEditing && field.requiredOnCreate">
-                  <textarea v-else-if="field.sourceType === 'TEXT'" v-model="runtimeRecordValues[field.fieldCode]" rows="3" :required="!runtimeRecordEditing && field.requiredOnCreate"></textarea>
-                  <input v-else-if="field.sourceType === 'BOOLEAN'" v-model="runtimeRecordValues[field.fieldCode]" type="checkbox">
+                  <textarea v-else-if="field.sourceType === 'TEXT'" :value="String(runtimeRecordValues[field.fieldCode] ?? '')" @input="setRuntimeRecordValue(field.fieldCode, ($event.target as HTMLTextAreaElement).value)" rows="3" :required="!runtimeRecordEditing && field.requiredOnCreate"></textarea>
+                  <input v-else-if="field.sourceType === 'BOOLEAN'" type="checkbox" :checked="runtimeRecordValues[field.fieldCode] === true" @change="setRuntimeRecordValue(field.fieldCode, ($event.target as HTMLInputElement).checked)">
                 </label>
                 <div class="model-editor-footer"><span>敏感字段仅在具备相应字段权限时显示和提交。</span><div>
                   <button class="back-button" type="button" :disabled="runtimeRecordSaving" @click="closeRuntimeRecordEditor">取消</button>
