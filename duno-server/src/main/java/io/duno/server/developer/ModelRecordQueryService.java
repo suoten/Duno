@@ -1091,6 +1091,56 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
+    @Transactional
+    public RelationOptions relationOptions(long modelId, String relationCode) {
+        validateModelId(modelId);
+        if (relationCode == null || !relationCode.matches("[a-z][a-z0-9_]{0,47}")) {
+            throw new IllegalArgumentException("关联编码无效");
+        }
+        ModelContext source = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
+        DataModelRelationService.RelationDefinition relation = source.contract().relations().stream()
+                .filter(item -> relationCode.equals(item.relationCode()))
+                .findFirst().orElseThrow(ModelRecordNotFoundException::new);
+        DataModelDraftService.FieldDefinition sourceField = source.contract().fields().stream()
+                .filter(field -> relation.sourceFieldCode().equals(field.fieldCode()))
+                .findFirst().orElseThrow(() -> new IllegalStateException("关联源字段已不在发布契约中"));
+        if (sourceField.sensitive()) {
+            authorization.requireCurrentUserPermission(PermissionCodes.DataModel.fieldReadPermissionCode(
+                    source.contract().modelCode(), sourceField.fieldCode()));
+        }
+        ModelContext target = resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
+        validateRelationFieldCompatibility(sourceField, target.contract().fields(), relation.targetFieldCode());
+        requireRelationTargetFieldReadPermission(target.contract(), relation.targetFieldCode());
+
+        FieldReadSelection selection = readableFields(target.contract());
+        DataModelDraftService.FieldDefinition labelField = selection.fields().stream()
+                .filter(field -> "STRING".equals(field.fieldType()) || "TEXT".equals(field.fieldType()))
+                .findFirst().orElse(null);
+        String valueColumn = relation.targetFieldCode().equals("id")
+                ? "target_row.\"id\"" : "target_row.\"" + relation.targetFieldCode() + "\"";
+        String labelColumn = labelField == null ? valueColumn
+                : "target_row.\"" + labelField.fieldCode() + "\"";
+        ModelRecordDataScopeSql.SqlPredicate targetScope =
+                ModelRecordDataScopeSql.forAlias("target_row", target.scope());
+        String sql = "SELECT " + valueColumn + " AS option_value, " + labelColumn
+                + " AS option_label FROM \"" + target.contract().tableName() + "\" target_row"
+                + " WHERE (" + targetScope.sql() + ") AND " + activeRecordPredicate("target_row")
+                + " ORDER BY target_row.\"id\" DESC LIMIT 50";
+        List<Object> parameters = new ArrayList<>(targetScope.parameters());
+        parameters.add(target.modelId());
+        List<RelationOption> options = jdbc.query(sql, (rs, rowNum) -> {
+            Object value = rs.getObject("option_value");
+            Object label = rs.getObject("option_label");
+            return new RelationOption(value, label == null ? String.valueOf(value) : String.valueOf(label));
+        }, parameters.toArray());
+        if (labelField != null && labelField.sensitive()) {
+            auditSensitiveFieldAccess(target, null, "RELATION_OPTIONS",
+                    List.of(labelField.fieldCode()), List.of(), options.size());
+        }
+        return new RelationOptions(relationCode, relation.targetModelId(), relation.targetFieldCode(),
+                labelField == null ? null : labelField.fieldCode(), options);
+    }
+
     public RelationRecord getRelation(long modelId, long recordId, String relationCode) {
         validateRecordIds(modelId, recordId);
         if (relationCode == null || !relationCode.matches("[a-z][a-z0-9_]{0,47}")) {
@@ -1860,6 +1910,11 @@ public class ModelRecordQueryService {
         }
     }
     public record CreatedRecord(long recordId, long version) { }
+    public record RelationOption(Object value, String label) { }
+    public record RelationOptions(String relationCode, long targetModelId, String targetFieldCode,
+                                  String labelFieldCode, List<RelationOption> options) {
+        public RelationOptions { options = List.copyOf(options); }
+    }
     public record RelationRecord(String relationCode, long targetModelId, Map<String, Object> targetRecord,
                                  List<String> redactedFields) {
         public RelationRecord {
