@@ -182,6 +182,14 @@ public class DataModelController {
         return ApiResponse.ok(recordQueries.createCleanupBatch(modelId), traceId(request));
     }
 
+    @PostMapping("/{modelId}/cleanup-batches/{cleanupBatchId}/execution-authorization")
+    public ApiResponse<ModelRecordQueryService.CleanupExecutionAuthorization> authorizeCleanupExecution(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long cleanupBatchId,
+            @Valid @RequestBody CleanupExecutionAuthorizationRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.authorizeCleanupExecution(modelId, cleanupBatchId, body.note()),
+                traceId(request));
+    }
+
     @PostMapping("/{modelId}/cleanup-batches/{cleanupBatchId}/preflight")
     public ApiResponse<ModelRecordQueryService.CleanupPreflight> preflightCleanupBatch(
             @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long cleanupBatchId,
@@ -508,6 +516,9 @@ public class DataModelController {
     public record RetentionPolicyProposalRequest(
             @Min(30) @Max(3650) int minimumAgeDays,
             @NotBlank @Size(max = 1000) String reason) { }
+    public record CleanupExecutionAuthorizationRequest(
+            @NotBlank @Size(max = 1000) String note) { }
+
     public record CleanupTaskCreateRequest(
             @Min(1) long executionAuthorizationId,
             @NotBlank @Size(max = 1000) String note) { }
