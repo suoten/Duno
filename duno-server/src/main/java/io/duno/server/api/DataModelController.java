@@ -275,8 +275,12 @@ public class DataModelController {
     @GetMapping("/{modelId}/records/relations/{relationCode}/options")
     public ApiResponse<ModelRecordQueryService.RelationOptions> relationOptions(
             @PathVariable @Min(1) long modelId, @PathVariable String relationCode,
+            @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "50") int pageSize,
             HttpServletRequest request) {
-        return ApiResponse.ok(recordQueries.relationOptions(modelId, relationCode), traceId(request));
+        return ApiResponse.ok(recordQueries.relationOptions(modelId, relationCode, q, page, pageSize),
+                traceId(request));
     }
 
     @GetMapping("/{modelId}/records/{recordId}/relations/{relationCode}")
