@@ -80,6 +80,36 @@ BEGIN
     END IF;
 
     DELETE FROM duno_menu_item WHERE menu_code = 'ci_registry_probe_menu';
+
+    INSERT INTO duno_data_model(model_code, model_name, published_version)
+    VALUES ('ci_page_model', 'CI page model', 1);
+
+    INSERT INTO duno_page_registry(page_key, route_path, component_key, model_id, page_label)
+    SELECT 'ci_model_page', '/app/ci-model-page', 'model-records', id, 'CI model page'
+      FROM duno_data_model WHERE model_code = 'ci_page_model';
+
+    BEGIN
+        INSERT INTO duno_page_registry(page_key, route_path, component_key, model_id, page_label)
+        SELECT 'ci_model_page_duplicate', '/app/ci-model-page-duplicate', 'model-records', id, 'Duplicate model page'
+          FROM duno_data_model WHERE model_code = 'ci_page_model';
+        RAISE EXCEPTION 'Expected one registered CRUD page per model';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+
+    BEGIN
+        UPDATE duno_page_registry SET model_id = NULL, row_version = 1
+         WHERE page_key = 'ci_model_page';
+        RAISE EXCEPTION 'Expected model page binding to be immutable';
+    EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+    END;
+
+    BEGIN
+        INSERT INTO duno_page_registry(page_key, route_path, component_key, model_id, page_label)
+        SELECT 'ci_invalid_model_binding', '/app/ci-invalid-model-binding', 'overview', id, 'Invalid model binding'
+          FROM duno_data_model WHERE model_code = 'ci_page_model';
+        RAISE EXCEPTION 'Expected non-model component model binding to be rejected';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
 END
 $page_registry_guards$;
 SQL
