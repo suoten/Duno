@@ -249,6 +249,47 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void deletedRetentionPreviewIsReadOnlyAndRequiresScopedAuditEvidence() throws Exception {
+        stubPublishedModelContext();
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM \\"duno_biz_"),
+                eq(Long.class), any(Object[].class))).thenReturn(1L);
+        doReturn(List.of(new ModelRecordQueryService.DeletedRetentionCandidate(
+                42L, 3L, java.time.OffsetDateTime.parse("2026-10-01T00:00:00Z"),
+                7L, 2L, 501L, "a".repeat(64))))
+                .when(jdbc).query(startsWith("SELECT record_row.\\"id\\" AS record_id"),
+                        any(RowMapper.class), any(Object[].class));
+
+        var result = service.previewDeletedRetention(9L, 90, 1, 20);
+
+        assertEquals(1L, result.total());
+        assertTrue(result.previewOnly());
+        assertEquals("PREVIEW_ONLY_NO_DATA_DELETED", result.executionStatus());
+        assertEquals(501L, result.candidates().get(0).auditEventId());
+        verify(authorization).requireDataModelPermission(
+                "customer_profile", PermissionCodes.DataModel.Action.DELETE);
+        verify(jdbc).query(argThat(sql -> sql.contains("JOIN LATERAL")
+                        && sql.contains("latest_event.event_type = 'DATA_MODEL_RECORD_SOFT_DELETED'")
+                        && sql.contains("latest_event.event_hash IS NOT NULL")
+                        && sql.contains("record_row.created_by = ?")
+                        && sql.contains("CURRENT_TIMESTAMP - (? * INTERVAL '1 day')")),
+                any(RowMapper.class), any(Object[].class));
+        verify(jdbc).update(contains("DATA_MODEL_DELETED_RETENTION_PREVIEWED"),
+                eq(7L), eq(7L), eq(9L), eq("customer_profile"), eq(1),
+                anyString(), eq(90), eq(1), eq(20), eq(1));
+        verify(jdbc, never()).update(startsWith("DELETE "));
+        verify(jdbc, never()).execute(startsWith("DELETE "));
+    }
+
+    @Test
+    void deletedRetentionPreviewRejectsUnsafeShortRetentionWithoutDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.previewDeletedRetention(9L, 29, 1, 20));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.previewDeletedRetention(9L, 3651, 1, 20));
+        verifyNoInteractions(jdbc, authorization, dataScopes);
+    }
+
+    @Test
     void lifecycleHistoryRequiresDeleteGrantAndScopesRecordAndAppendOnlyEvents() throws Exception {
         stubPublishedModelContext();
         when(jdbc.queryForObject(startsWith("SELECT record_row.id"), eq(Long.class), any(Object[].class)))
