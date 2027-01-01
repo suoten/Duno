@@ -1654,6 +1654,18 @@ jobs:
           END $menu_cycle$;
           SQL
 
+      - name: Verify menu multi-permission migration
+        env:
+          PGPASSWORD: duno_ci_only
+        run: |
+          set -euo pipefail
+          requirement_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_menu_permission_requirement")
+          legacy_mapping_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_menu_item m JOIN duno_menu_permission_requirement r ON r.menu_id = m.id AND r.permission_code = m.required_permission_code WHERE m.required_permission_code IS NOT NULL")
+          any_mode_count=$(psql --host localhost --username duno --dbname duno_migration_test --tuples-only --no-align --command "SELECT COUNT(*) FROM duno_menu_item WHERE permission_match_mode = 'ANY'")
+          test "$requirement_count" -eq 3
+          test "$legacy_mapping_count" -eq 3
+          test "$any_mode_count" -eq 6
+
       - name: Verify developer model draft schema
         env:
           PGPASSWORD: duno_ci_only
