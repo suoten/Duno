@@ -17,7 +17,10 @@ CREATE TABLE duno_data_model_cleanup_batch (
     requester_scope_department BOOLEAN NOT NULL,
     requester_scope_department_tree BOOLEAN NOT NULL,
     requested_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uq_duno_cleanup_batch_identity UNIQUE (id, model_id)
+    CONSTRAINT uq_duno_cleanup_batch_identity UNIQUE (id, model_id),
+    CONSTRAINT ck_duno_cleanup_batch_scope CHECK (
+        requester_scope_all OR ((requester_scope_department OR requester_scope_department_tree)
+                                AND requester_department_id IS NOT NULL))
 );
 
 CREATE TABLE duno_data_model_cleanup_batch_decision (
