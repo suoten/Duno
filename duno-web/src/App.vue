@@ -1429,7 +1429,6 @@ const modelDraftStatus = ref<'DRAFT' | 'ARCHIVED'>('DRAFT')
 const modelDraftVersion = ref(1)
 const modelDraftFields = ref<DataModelField[]>([])
 const modelRelations = ref<ModelRelation[]>([])
-const modelRelationDraft = ref<ModelRelation>({ relationCode: '', targetModelId: 0, sourceFieldCode: '', targetFieldCode: 'id', onDelete: 'RESTRICT', onUpdate: 'NO ACTION', sortOrder: 0 })
 const modelRelationsLoading = ref(false)
 const modelRelationsSaving = ref(false)
 const modelRelationPreview = ref<RelationSqlPreview | null>(null)
@@ -1584,7 +1583,6 @@ function resetModelDraft() {
   modelDraftVersion.value = 1
   modelDraftFields.value = []
   modelRelations.value = []
-  modelRelationDraft.value = { relationCode: '', targetModelId: 0, sourceFieldCode: '', targetFieldCode: 'id', onDelete: 'RESTRICT', onUpdate: 'NO ACTION', sortOrder: 0 }
   modelRelationPreview.value = null
   modelRelationDrift.value = null
   dataModelMessage.value = ''
