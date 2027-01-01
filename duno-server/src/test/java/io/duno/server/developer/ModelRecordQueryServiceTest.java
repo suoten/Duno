@@ -46,6 +46,24 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void recordSearchUsesOnlyReadableTextFieldsAndEscapesLikeWildcards() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition("display_name", "Display name", "STRING", false, false, 120, 0),
+                new DataModelDraftService.FieldDefinition("notes", "Notes", "TEXT", false, false, null, 1),
+                new DataModelDraftService.FieldDefinition("age", "Age", "INTEGER", false, false, null, 2));
+
+        var predicate = ModelRecordQueryService.recordSearchPredicate(fields, "  A!_%  ");
+
+        assertTrue(predicate.sql().contains("record_row.\"display_name\""));
+        assertTrue(predicate.sql().contains("record_row.\"notes\""));
+        assertFalse(predicate.sql().contains("record_row.\"age\""));
+        assertEquals(List.of("%a!!!!_!%%", "%a!!!!_!%%"), predicate.parameters());
+        assertEquals("TRUE", ModelRecordQueryService.recordSearchPredicate(fields, "  ").sql());
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.recordSearchPredicate(fields, "x".repeat(101)));
+    }
+
+    @Test
     void activeRecordPredicateIsModelScopedAndUsesOnlyValidatedAliases() {
         assertEquals("NOT EXISTS (SELECT 1 FROM duno_data_model_record_state state_row"
                         + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
