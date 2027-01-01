@@ -1544,6 +1544,11 @@ public class ModelRecordQueryService {
             if (visible.isEmpty() || !Boolean.TRUE.equals(visible.get(0).get("deleted"))) {
                 throw new ModelRecordNotFoundException();
             }
+            Object currentVersion = visible.get(0).get("version");
+            if (!relationPredicates.isEmpty() && currentVersion instanceof Number version
+                    && version.longValue() == expectedVersion) {
+                throw new IllegalStateException("关联目标不存在、不可见或已删除，无法恢复记录");
+            }
             throw new ModelRecordVersionConflictException();
         }
 
