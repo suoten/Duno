@@ -55,10 +55,13 @@ public class MenuCatalogController {
             @NotBlank @Size(max = 64) String icon,
             @NotBlank @Size(max = 64) String pageKey,
             @Size(max = 128) String requiredPermissionCode,
+            List<@Size(max = 128) String> requiredPermissionCodes,
+            String permissionMatchMode,
             @Min(0) @Max(100000) int sortOrder) {
         MenuCatalogService.MenuWrite toCommand() {
             return new MenuCatalogService.MenuWrite(code, parentCode, label, icon, pageKey,
-                    requiredPermissionCode, sortOrder);
+                    requiredPermissionCode, requiredPermissionCodes,
+                    permissionMatchMode == null ? "ANY" : permissionMatchMode, sortOrder);
         }
     }
 
@@ -70,10 +73,13 @@ public class MenuCatalogController {
             @NotBlank @Size(max = 64) String icon,
             @NotBlank @Size(max = 64) String pageKey,
             @Size(max = 128) String requiredPermissionCode,
+            List<@Size(max = 128) String> requiredPermissionCodes,
+            String permissionMatchMode,
             @Min(0) @Max(100000) int sortOrder) {
         MenuCatalogService.MenuWrite toCommand() {
             return new MenuCatalogService.MenuWrite(code, parentCode, label, icon, pageKey,
-                    requiredPermissionCode, sortOrder);
+                    requiredPermissionCode, requiredPermissionCodes,
+                    permissionMatchMode == null ? "ANY" : permissionMatchMode, sortOrder);
         }
     }
 
