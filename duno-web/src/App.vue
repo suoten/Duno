@@ -1493,6 +1493,8 @@ const runtimeRecordEditing = ref<Record<string, unknown> | null>(null)
 const runtimeRecordExpectedVersion = ref<number | null>(null)
 const runtimeRecordValues = ref<Record<string, unknown>>({})
 const runtimeRecordSaving = ref(false)
+const runtimeRecordDeleteBusy = ref<number | null>(null)
+const runtimeCanDelete = computed(() => Boolean(modelCrudContract.value && hasPermission('data.' + modelCrudContract.value.modelCode + '.delete')))
 const runtimeRecordPageNumber = ref(1)
 const runtimeRecordOperation = (name: string) => modelCrudContract.value?.operations.find(item => item.operation === name)
 const runtimeCan = (name: string) => {
@@ -2229,6 +2231,32 @@ async function saveRuntimeRecord() {
     runtimeRecordError.value = cause instanceof Error ? cause.message : '业务记录保存失败。'
   } finally {
     runtimeRecordSaving.value = false
+  }
+}
+async function softDeleteRuntimeRecord(record: Record<string, unknown>) {
+  if (!runtimeCanDelete.value || modelDraftId.value === null || runtimeRecordDeleteBusy.value !== null) return
+  const recordId = Number(record.id)
+  const expectedVersion = Number(record.version)
+  if (!Number.isSafeInteger(recordId) || recordId < 1 || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    runtimeRecordError.value = '记录 ID 或版本无效，无法移入回收站。'
+    return
+  }
+  if (!window.confirm('确认将业务记录 #' + recordId + ' 移入回收站？记录不会被物理删除，可以在回收站中恢复。')) return
+  runtimeRecordDeleteBusy.value = recordId
+  runtimeRecordError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/records/' + recordId +
+      '?expectedVersion=' + expectedVersion, {
+      method: 'DELETE', credentials: 'same-origin', headers: await csrfHeaders(),
+    })
+    const body = await response.json() as ApiEnvelope<{ recordId: number; version: number; state: string }>
+    if (!response.ok || !body.success) throw new Error(body.message || '移入回收站失败。')
+    dataModelMessage.value = '业务记录 #' + recordId + ' 已移入回收站，可在模型回收站中恢复。'
+    await loadRuntimeRecordPage(runtimeRecordPageNumber.value)
+  } catch (cause) {
+    runtimeRecordError.value = cause instanceof Error ? cause.message : '移入回收站失败。'
+  } finally {
+    runtimeRecordDeleteBusy.value = null
   }
 }
 function closeRuntimeRecordEditor() {
@@ -4194,7 +4222,7 @@ watch(securityTab, (tab) => {
                   <tr v-for="record in runtimeRecordPage?.records ?? []" :key="String(record.id)">
                     <td><strong>#{{ record.id }}</strong><small class="muted">v{{ record.version }}</small></td>
                     <td v-for="field in runtimeVisibleFields" :key="field.fieldCode">{{ record[field.fieldCode] === null || record[field.fieldCode] === undefined ? '—' : String(record[field.fieldCode]) }}</td>
-                    <td><button v-if="runtimeCan('UPDATE')" class="text-button" type="button" @click="startRuntimeRecordEdit(record)">编辑</button><span v-else class="muted">只读</span></td>
+                    <td><button v-if="runtimeCan('UPDATE') && runtimeCan('READ')" class="text-button" type="button" @click="startRuntimeRecordEdit(record)">编辑</button><button v-if="runtimeCanDelete" class="text-button danger-text" type="button" :disabled="runtimeRecordDeleteBusy === Number(record.id)" @click="softDeleteRuntimeRecord(record)">{{ runtimeRecordDeleteBusy === Number(record.id) ? '处理中…' : '移入回收站' }}</button><span v-if="!runtimeCan('UPDATE') && !runtimeCanDelete" class="muted">只读</span></td>
                   </tr>
                   <tr v-if="!runtimeRecordPageLoading && !(runtimeRecordPage?.records.length)"><td :colspan="runtimeVisibleFields.length + 2" class="empty-state">暂无业务记录。若物理业务表尚未完成受控安装，服务端会明确返回不可用原因。</td></tr>
                 </tbody>
