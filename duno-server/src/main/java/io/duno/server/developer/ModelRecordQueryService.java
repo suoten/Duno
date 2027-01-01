@@ -56,7 +56,7 @@ public class ModelRecordQueryService {
         this.dataScopes = dataScopes;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public RecordPage list(long modelId, int page, int pageSize) {
         validatePage(modelId, page, pageSize);
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
@@ -76,12 +76,13 @@ public class ModelRecordQueryService {
         queryParameters.add(pageSize);
         queryParameters.add(offset);
         List<Map<String, Object>> rows = immutableRows(jdbc.queryForList(select, queryParameters.toArray()));
+        auditSensitiveFieldRead(context, null, "LIST", sensitiveFieldCodes(fieldSelection.fields()), rows.size());
         return new RecordPage(modelId, context.contract().modelCode(), context.contract().releaseNumber(),
                 context.contract().releaseSha256(), page, pageSize, total, rows,
                 fieldSelection.redactedFields());
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public Map<String, Object> get(long modelId, long recordId) {
         validateRecordIds(modelId, recordId);
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
@@ -96,10 +97,12 @@ public class ModelRecordQueryService {
         parameters.addAll(predicate.parameters());
         List<Map<String, Object>> rows = jdbc.queryForList(sql, parameters.toArray());
         if (rows.isEmpty()) throw new ModelRecordNotFoundException();
+        auditSensitiveFieldRead(context, recordId, "READ",
+                sensitiveFieldCodes(fieldSelection.fields()), 1);
         return immutableRows(rows).get(0);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public RelationRecord getRelation(long modelId, long recordId, String relationCode) {
         validateRecordIds(modelId, recordId);
         if (relationCode == null || !relationCode.matches("[a-z][a-z0-9_]{0,47}")) {
@@ -130,6 +133,10 @@ public class ModelRecordQueryService {
                 (rs, rowNum) -> rs.getObject(1), sourceParameters.toArray());
         if (sourceValues.isEmpty()) throw new ModelRecordNotFoundException();
         Object targetValue = sourceValues.get(0);
+        if (sourceField.sensitive()) {
+            auditSensitiveFieldRead(source, recordId, "RELATION_SOURCE",
+                    List.of(sourceField.fieldCode()), 1);
+        }
         ModelContext target = resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
         validateRelationFieldCompatibility(sourceField, target.contract().fields(), relation.targetFieldCode());
         requireRelationTargetFieldReadPermission(target.contract(), relation.targetFieldCode());
@@ -149,6 +156,8 @@ public class ModelRecordQueryService {
         targetParameters.addAll(targetScope.parameters());
         List<Map<String, Object>> targetRows = jdbc.queryForList(targetSql, targetParameters.toArray());
         if (targetRows.isEmpty()) throw new ModelRecordRelationTargetNotFoundException();
+        auditSensitiveFieldRead(target, null, "RELATION_TARGET",
+                sensitiveFieldCodes(targetFieldSelection.fields()), targetRows.size());
         return new RelationRecord(relationCode, relation.targetModelId(), immutableRows(targetRows).get(0),
                 targetFieldSelection.redactedFields());
     }
@@ -274,6 +283,35 @@ public class ModelRecordQueryService {
         auditRecordMutation(scope.actorId(), modelId, recordId,
                 "DATA_MODEL_RECORD_UPDATED", newVersion);
         return new UpdatedRecord(recordId, newVersion);
+    }
+
+    private void auditSensitiveFieldRead(ModelContext context, Long recordId,
+                                         String operation, List<String> fieldCodes, int resultCount) {
+        if (fieldCodes.isEmpty()) return;
+        String fieldsJson;
+        try {
+            fieldsJson = JSON.writeValueAsString(fieldCodes);
+        } catch (java.io.IOException impossible) {
+            throw new IllegalStateException("敏感字段审计载荷无法序列化", impossible);
+        }
+        jdbc.update("""
+                INSERT INTO duno_security_event
+                    (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES (?, ?, ?, jsonb_build_object(
+                    'modelId', ?, 'modelCode', ?, 'releaseNumber', ?,
+                    'releaseSha256', ?, 'recordId', ?, 'operation', ?,
+                    'fieldCodes', ?::jsonb, 'resultCount', ?))
+                """,
+                "DATA_MODEL_SENSITIVE_FIELDS_READ",
+                context.scope().actorId(), context.scope().actorId(),
+                context.contract().releaseNumber() < 1 ? 0L : context.scope().actorId(),
+                context.contract().modelCode(), context.contract().releaseNumber(),
+                context.contract().releaseSha256(), recordId, operation, fieldsJson, resultCount);
+    }
+
+    static List<String> sensitiveFieldCodes(List<DataModelDraftService.FieldDefinition> fields) {
+        return fields.stream().filter(DataModelDraftService.FieldDefinition::sensitive)
+                .map(DataModelDraftService.FieldDefinition::fieldCode).sorted().toList();
     }
 
     private FieldReadSelection readableFields(ReleaseContract contract) {
