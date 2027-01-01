@@ -71,6 +71,8 @@ BEGIN
     IF (SELECT component_key FROM duno_page_registry WHERE page_key = 'ci_registry_probe') <> 'overview' THEN
         RAISE EXCEPTION 'Component allowlist binding changed unexpectedly';
     END IF;
+
+    DELETE FROM duno_menu_item WHERE menu_code = 'ci_registry_probe_menu';
 END
 $page_registry_guards$;
 SQL
