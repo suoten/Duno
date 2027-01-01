@@ -2530,10 +2530,8 @@ async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNod
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
       throw new Error('关联记录缺少有效版本号，已停止编辑。')
     }
-    const relationFields = new Set(node.contract.relations.map(relation => relation.sourceFieldCode))
     const writableFields = node.contract.fields.filter(field =>
-      !relationFields.has(field.fieldCode)
-      && (field.readPermission === null || hasPermission(field.readPermission))
+      (field.readPermission === null || hasPermission(field.readPermission))
       && (field.writePermission === null || hasPermission(field.writePermission)))
     const values = Object.fromEntries(writableFields.map(field => [
       field.fieldCode, body.data[field.fieldCode] ?? '',
@@ -2680,10 +2678,22 @@ async function saveRuntimeRelationRecord() {
     const nextRecord = { ...editor.record, ...values, version: body.data.version }
     const nodeIndex = runtimeRelationNavigator.value.findIndex(node =>
       node.modelId + ':' + node.recordId === editor.nodeKey)
+    const changedRelationFields = editor.contract.relations.some(relation => {
+      const fieldCode = relation.sourceFieldCode
+      return Object.prototype.hasOwnProperty.call(values, fieldCode)
+        && String(values[fieldCode] ?? '') !== String(editor.record[fieldCode] ?? '')
+    })
     if (nodeIndex >= 0) {
+      if (changedRelationFields && nodeIndex < runtimeRelationNavigator.value.length - 1) {
+        runtimeRelationNavigatorGeneration.value += 1
+        runtimeRelationNavigator.value = runtimeRelationNavigator.value.slice(0, nodeIndex + 1)
+        runtimeRelationNavigatorBusy.value = ''
+        runtimeRelationNavigatorError.value = '关联字段已变更，原有下级导航已失效；请从更新后的记录重新展开。'
+      }
       runtimeRelationNavigator.value = runtimeRelationNavigator.value.map((node, index) =>
         index === nodeIndex ? { ...node, record: nextRecord } : node)
     }
+    runtimeRelationEditorGeneration.value += 1
     runtimeRelationEditor.value = null
     dataModelMessage.value = '关联记录 #' + body.data.recordId + ' 已更新至版本 v' + body.data.version + '。'
   } catch (cause) {
