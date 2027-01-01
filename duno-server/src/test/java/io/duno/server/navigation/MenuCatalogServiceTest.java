@@ -35,9 +35,9 @@ class MenuCatalogServiceTest {
 
     @Test
     void keepsChildVisibleWhenParentGrantExistsEvenIfChildSortsFirst() {
-        when(jdbc.query(anyString(), any(RowMapper.class))).thenReturn(List.of(
-                menu(1, "parent", null, PermissionCodes.Security.ROLE_READ, 20),
-                menu(2, "child", 1L, null, 10)));
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any())).thenReturn(List.of(
+                menu(2, "child", 1L, null, 10),
+                menu(1, "parent", null, PermissionCodes.Security.ROLE_READ, 20)));
         when(authorization.currentUserPermissions(any()))
                 .thenReturn(Set.of(PermissionCodes.Security.ROLE_READ));
 
