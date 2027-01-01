@@ -1547,6 +1547,7 @@ const runtimeRelationEditor = ref<{
   values: Record<string, unknown>
 } | null>(null)
 const runtimeRelationEditorLoading = ref(false)
+const runtimeRelationEditorGeneration = ref(0)
 const runtimeRelationEditorSaving = ref(false)
 const runtimeRelationEditorError = ref('')
 const runtimeRelationEditorCanUpdate = computed(() => {
@@ -2495,6 +2496,7 @@ function navigateRuntimeRelationAncestor(index: number) {
 }
 async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNode) {
   if (runtimeRelationEditorLoading.value || runtimeRelationEditorSaving.value) return
+  const generation = ++runtimeRelationEditorGeneration.value
   const updatePermission = node.contract.operations.find(item => item.operation === 'UPDATE')?.requiredPermission
   const readPermission = node.contract.operations.find(item => item.operation === 'READ')?.requiredPermission
   if (!updatePermission || !hasPermission(updatePermission) || !readPermission || !hasPermission(readPermission)) {
@@ -2511,6 +2513,7 @@ async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNod
     })
     const body = await response.json() as ApiEnvelope<Record<string, unknown>>
     if (!response.ok || !body.success) throw new Error(body.message || '关联记录详情读取失败。')
+    if (generation !== runtimeRelationEditorGeneration.value) return
     const expectedVersion = Number(body.data.version)
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
       throw new Error('关联记录缺少有效版本号，已停止编辑。')
@@ -2528,9 +2531,11 @@ async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNod
       expectedVersion, nodeKey, record: body.data, contract: node.contract, values,
     }
   } catch (cause) {
-    runtimeRelationEditorError.value = cause instanceof Error ? cause.message : '关联记录详情读取失败。'
+    if (generation === runtimeRelationEditorGeneration.value) {
+      runtimeRelationEditorError.value = cause instanceof Error ? cause.message : '关联记录详情读取失败。'
+    }
   } finally {
-    runtimeRelationEditorLoading.value = false
+    if (generation === runtimeRelationEditorGeneration.value) runtimeRelationEditorLoading.value = false
   }
 }
 function setRuntimeRelationEditorValue(fieldCode: string, value: unknown) {
@@ -2595,6 +2600,8 @@ async function saveRuntimeRelationRecord() {
 }
 function closeRuntimeRelationRecordEditor() {
   if (runtimeRelationEditorSaving.value) return
+  runtimeRelationEditorGeneration.value += 1
+  runtimeRelationEditorLoading.value = false
   runtimeRelationEditor.value = null
   runtimeRelationEditorError.value = ''
 }
