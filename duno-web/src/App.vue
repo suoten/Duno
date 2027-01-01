@@ -1070,6 +1070,25 @@ type CleanupPreflight = {
   status: 'READY_FOR_REVIEW' | 'BLOCKED'; blockers: string[]; performedBy: number
   performedAt: string; physicalDeletionEnabled: false
 }
+type CleanupExecutionAuthorization = {
+  id: number; cleanupBatchId: number; cleanupPreflightId: number; cleanupBatchDecisionId: number
+  candidateCount: number; authorizedBy: number; authorizedAt: string; authorizationNote: string
+  physicalDeletionEnabled: false; cleanupTaskId: number | null
+}
+type CleanupTaskSummary = {
+  id: number; cleanupBatchId: number; executionAuthorizationId: number; createdBy: number
+  createdAt: string; note: string; currentStatus: 'CREATED' | 'PREPARING' | 'PREPARED' | 'BLOCKED' | 'CANCELLED'
+}
+type CleanupTaskEvent = {
+  id: number; fromStatus: string | null; toStatus: string; actorUserId: number
+  occurredAt: string; note: string
+}
+type CleanupTaskDetail = {
+  id: number; cleanupBatchId: number; executionAuthorizationId: number; createdBy: number
+  authorizedBy: number; createdAt: string; note: string
+  currentStatus: 'CREATED' | 'PREPARING' | 'PREPARED' | 'BLOCKED' | 'CANCELLED'
+  physicalDeletionEnabled: false; events: CleanupTaskEvent[]
+}
 type DeletedRetentionPreview = {
   modelId: number; modelCode: string; releaseNumber: number; minimumAgeDays: number
   page: number; pageSize: number; total: number; previewOnly: boolean; executionStatus: string
@@ -1168,6 +1187,15 @@ const cleanupPreflights = ref<CleanupPreflight[]>([])
 const cleanupPreflightsLoading = ref(false)
 const cleanupPreflightBatchId = ref<number | null>(null)
 const cleanupPreflightBusy = ref<number | null>(null)
+const cleanupAuthorizations = ref<CleanupExecutionAuthorization[]>([])
+const cleanupAuthorizationsLoading = ref(false)
+const cleanupAuthorizationBusy = ref<number | null>(null)
+const cleanupTaskCreating = ref<number | null>(null)
+const cleanupTasks = ref<CleanupTaskSummary[]>([])
+const cleanupTasksLoading = ref(false)
+const cleanupTaskDetail = ref<CleanupTaskDetail | null>(null)
+const cleanupTaskDetailLoading = ref<number | null>(null)
+const cleanupTaskEventBusy = ref<number | null>(null)
 const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
 const modelReleaseDdlPlanLoading = ref<number | null>(null)
 const modelCrudContract = ref<ModelCrudContract | null>(null)
@@ -1481,6 +1509,126 @@ async function decideCleanupBatch(batchId: number, decision: 'approve' | 'reject
     await loadCleanupBatches()
   } finally {
     cleanupBatchDecisionBusy.value = null
+  }
+}
+async function loadCleanupAuthorizations() {
+  if (modelDraftId.value === null || cleanupAuthorizationsLoading.value) return
+  const modelId = modelDraftId.value
+  cleanupAuthorizationsLoading.value = true
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-execution-authorizations', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<CleanupExecutionAuthorization[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '读取清理执行授权失败。')
+    if (modelDraftId.value === modelId) cleanupAuthorizations.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '读取清理执行授权失败。'
+  } finally {
+    cleanupAuthorizationsLoading.value = false
+  }
+}
+async function authorizeCleanupBatch(batchId: number) {
+  if (modelDraftId.value === null || cleanupAuthorizationBusy.value !== null) return
+  const modelId = modelDraftId.value
+  cleanupAuthorizationBusy.value = batchId
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId
+      + '/cleanup-batches/' + batchId + '/execution-authorization', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ note: '独立执行授权；物理删除保持关闭，仅用于创建准备任务。' }),
+    })
+    const body = await response.json() as ApiEnvelope<unknown>
+    if (!response.ok || !body.success) throw new Error(body.message || '独立执行授权失败。')
+    await loadCleanupAuthorizations()
+    dataModelMessage.value = '独立授权已记录。请由另一位有权限的操作者创建准备任务。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '独立执行授权失败。'
+  } finally {
+    cleanupAuthorizationBusy.value = null
+  }
+}
+async function loadCleanupTasks() {
+  if (modelDraftId.value === null || cleanupTasksLoading.value) return
+  const modelId = modelDraftId.value
+  cleanupTasksLoading.value = true
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-tasks', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<CleanupTaskSummary[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '读取清理准备任务失败。')
+    if (modelDraftId.value === modelId) cleanupTasks.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '读取清理准备任务失败。'
+  } finally {
+    cleanupTasksLoading.value = false
+  }
+}
+async function createCleanupTask(executionAuthorizationId: number) {
+  if (modelDraftId.value === null || cleanupTaskCreating.value !== null) return
+  const modelId = modelDraftId.value
+  cleanupTaskCreating.value = executionAuthorizationId
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-tasks', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ executionAuthorizationId, note: '依据独立授权创建非破坏性清理准备任务。' }),
+    })
+    const body = await response.json() as ApiEnvelope<CleanupTaskDetail>
+    if (!response.ok || !body.success) throw new Error(body.message || '创建清理准备任务失败。')
+    if (modelDraftId.value === modelId) cleanupTaskDetail.value = body.data
+    await Promise.all([loadCleanupAuthorizations(), loadCleanupTasks()])
+    dataModelMessage.value = '准备任务已创建；尚未执行任何物理删除。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '创建清理准备任务失败。'
+  } finally {
+    cleanupTaskCreating.value = null
+  }
+}
+async function loadCleanupTask(taskId: number) {
+  if (modelDraftId.value === null || cleanupTaskDetailLoading.value !== null) return
+  const modelId = modelDraftId.value
+  cleanupTaskDetailLoading.value = taskId
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-tasks/' + taskId, {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<CleanupTaskDetail>
+    if (!response.ok || !body.success) throw new Error(body.message || '读取清理任务详情失败。')
+    if (modelDraftId.value === modelId) cleanupTaskDetail.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '读取清理任务详情失败。'
+  } finally {
+    cleanupTaskDetailLoading.value = null
+  }
+}
+async function appendCleanupTaskEvent(task: CleanupTaskDetail, toStatus: CleanupTaskDetail['currentStatus']) {
+  if (modelDraftId.value === null || cleanupTaskEventBusy.value !== null) return
+  const modelId = modelDraftId.value
+  cleanupTaskEventBusy.value = task.id
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-tasks/' + task.id + '/events', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        expectedFromStatus: task.currentStatus, toStatus,
+        note: '准备任务状态变更：' + task.currentStatus + ' -> ' + toStatus,
+      }),
+    })
+    const body = await response.json() as ApiEnvelope<CleanupTaskDetail>
+    if (!response.ok || !body.success) throw new Error(body.message || '清理任务状态更新失败。')
+    if (modelDraftId.value === modelId) cleanupTaskDetail.value = body.data
+    await loadCleanupTasks()
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '清理任务状态更新失败。'
+    await loadCleanupTask(task.id)
+  } finally {
+    cleanupTaskEventBusy.value = null
   }
 }
 async function proposeRetentionPolicy() {
