@@ -33,7 +33,7 @@ import java.util.Set;
  */
 @Service
 public class ModelRecordQueryService {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_PAGE = 1_000_000;
     private static final int MAX_TEXT_LENGTH = 10_000;
@@ -435,6 +435,55 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
+    public CleanupBatch cleanupBatch(long modelId, long cleanupBatchId) {
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        Map<String, Object> row;
+        try {
+            row = jdbc.queryForMap("""
+                    SELECT b.id, b.model_id, b.retention_policy_version_id, p.version AS policy_version,
+                           b.release_number, b.release_sha256, b.minimum_age_days, b.snapshot_sha256,
+                           b.candidate_count, b.requested_by, b.requested_at,
+                           d.decision, d.decided_by, d.decided_at, b.candidate_snapshot::text AS candidate_snapshot
+                      FROM duno_data_model_cleanup_batch b
+                      JOIN duno_data_model_retention_policy_version p ON p.id = b.retention_policy_version_id
+                      LEFT JOIN duno_data_model_cleanup_batch_decision d ON d.cleanup_batch_id = b.id
+                     WHERE b.model_id = ? AND b.id = ?
+                    """, modelId, cleanupBatchId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("清理批次不存在");
+        }
+        String snapshot = stringValue(row.get("candidate_snapshot"));
+        String digest = stringValue(row.get("snapshot_sha256")).trim();
+        if (!digest.equals(sha256(snapshot))) throw new IllegalStateException("清理候选快照摘要校验失败");
+        List<DeletedRetentionCandidate> candidates;
+        try {
+            candidates = JSON.readValue(snapshot, new TypeReference<List<DeletedRetentionCandidate>>() { });
+        } catch (java.io.IOException invalid) {
+            throw new IllegalStateException("清理批次候选快照无法读取", invalid);
+        }
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('DATA_MODEL_CLEANUP_BATCH_DETAIL_VIEWED', ?, ?, jsonb_build_object(
+                    'modelId', ?, 'cleanupBatchId', ?, 'candidateCount', ?, 'snapshotSha256', ?))
+                """, context.scope().actorId(), context.scope().actorId(), modelId, cleanupBatchId,
+                candidates.size(), digest);
+        return new CleanupBatch(((Number) row.get("id")).longValue(), modelId,
+                ((Number) row.get("retention_policy_version_id")).longValue(),
+                ((Number) row.get("policy_version")).longValue(),
+                ((Number) row.get("release_number")).intValue(),
+                stringValue(row.get("release_sha256")).trim(),
+                ((Number) row.get("minimum_age_days")).intValue(), digest,
+                ((Number) row.get("candidate_count")).intValue(),
+                ((Number) row.get("requested_by")).longValue(),
+                (OffsetDateTime) row.get("requested_at"), stringValue(row.get("decision")),
+                (Long) row.get("decided_by"), (OffsetDateTime) row.get("decided_at"), candidates);
+    }
+
+    public static final class CleanupBatchStaleException extends IllegalStateException {
+        public CleanupBatchStaleException(String message) { super(message); }
+    }
+
+    @Transactional(noRollbackFor = CleanupBatchStaleException.class)
     public CleanupBatchDecision decideCleanupBatch(long cleanupBatchId, String decision, String note) {
         if (cleanupBatchId < 1) throw new IllegalArgumentException("清理批次 ID 无效");
         if (!"APPROVED".equals(decision) && !"REJECTED".equals(decision)) {
@@ -475,7 +524,7 @@ public class ModelRecordQueryService {
                     || ((Number) batch.get("release_number")).intValue() != context.contract().releaseNumber()
                     || !context.contract().releaseSha256().equals(stringValue(batch.get("release_sha256")))) {
                 auditCleanupBatchStale(context, cleanupBatchId, "POLICY_OR_RELEASE_CHANGED");
-                throw new IllegalStateException("清理批次绑定的策略或模型发布版本已变化，必须重新生成候选快照");
+                throw new CleanupBatchStaleException("清理批次绑定的策略或模型发布版本已变化，必须重新生成候选快照");
             }
             List<DeletedRetentionCandidate> current = queryRetentionCandidates(context,
                     ((Number) batch.get("minimum_age_days")).intValue(), 5001);
@@ -491,7 +540,7 @@ public class ModelRecordQueryService {
                     || !storedDigest.equals(sha256(storedSnapshot))
                     || !storedDigest.equals(sha256(currentSnapshot))) {
                 auditCleanupBatchStale(context, cleanupBatchId, "CANDIDATE_SNAPSHOT_CHANGED");
-                throw new IllegalStateException("清理候选已发生变化，审批被阻止；请重新生成候选快照");
+                throw new CleanupBatchStaleException("清理候选已发生变化，审批被阻止；请重新生成候选快照");
             }
         }
         CleanupBatchDecision result = jdbc.queryForObject("""
@@ -512,7 +561,7 @@ public class ModelRecordQueryService {
         return result;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<CleanupBatch> cleanupBatches(long modelId) {
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
         List<CleanupBatch> batches = jdbc.query("""
@@ -540,7 +589,7 @@ public class ModelRecordQueryService {
                     rs.getInt("candidate_count"), rs.getLong("requested_by"),
                     rs.getObject("requested_at", OffsetDateTime.class), rs.getString("decision"),
                     rs.getObject("decided_by", Long.class), rs.getObject("decided_at", OffsetDateTime.class),
-                    candidates);
+                    List.of());
         }, modelId);
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
