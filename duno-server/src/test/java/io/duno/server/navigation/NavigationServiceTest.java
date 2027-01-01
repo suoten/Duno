@@ -14,9 +14,11 @@ class NavigationServiceTest {
 
     @Test
     void returnsOnlySectionsVisibleThroughCurrentDatabaseGrants() {
-        when(authorization.hasCurrentUserPermission(PermissionCodes.Identity.USER_READ)).thenReturn(true);
-        when(authorization.hasCurrentUserPermission(PermissionCodes.Developer.MODEL_READ)).thenReturn(true);
-        when(authorization.hasCurrentUserPermission(PermissionCodes.Audit.EVENT_READ)).thenReturn(true);
+        when(authorization.currentUserPermissions(org.mockito.ArgumentMatchers.anyCollection()))
+                .thenReturn(java.util.Set.of(
+                        PermissionCodes.Identity.USER_READ,
+                        PermissionCodes.Developer.MODEL_READ,
+                        PermissionCodes.Audit.EVENT_READ));
 
         NavigationService.NavigationResponse response = service.currentNavigation();
 
@@ -30,6 +32,9 @@ class NavigationServiceTest {
 
     @Test
     void keepsSelfServiceSecurityAndOverviewButHidesUnpermittedAdminAreas() {
+        when(authorization.currentUserPermissions(org.mockito.ArgumentMatchers.anyCollection()))
+                .thenReturn(java.util.Set.of());
+
         NavigationService.NavigationResponse response = service.currentNavigation();
 
         assertEquals(java.util.List.of("overview", "security", "backups"),
@@ -38,8 +43,9 @@ class NavigationServiceTest {
     }
 
     @Test
-    void identitySectionCanBeOpenedByDepartmentOrPositionReadWithoutUserRead() {
-        when(authorization.hasCurrentUserPermission(PermissionCodes.Identity.DEPARTMENT_READ)).thenReturn(true);
+    void identitySectionCanBeOpenedByDepartmentReadWithoutUserRead() {
+        when(authorization.currentUserPermissions(org.mockito.ArgumentMatchers.anyCollection()))
+                .thenReturn(java.util.Set.of(PermissionCodes.Identity.DEPARTMENT_READ));
 
         NavigationService.NavigationResponse response = service.currentNavigation();
 
