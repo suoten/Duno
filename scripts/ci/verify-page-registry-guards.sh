@@ -110,6 +110,17 @@ BEGIN
         RAISE EXCEPTION 'Expected non-model component model binding to be rejected';
     EXCEPTION WHEN check_violation THEN NULL;
     END;
+
+    INSERT INTO duno_data_model(model_code, model_name, published_version)
+    VALUES ('ci_unpublished_page_model', 'CI unpublished model', 0);
+
+    BEGIN
+        INSERT INTO duno_page_registry(page_key, route_path, component_key, model_id, page_label)
+        SELECT 'ci_unpublished_model_page', '/app/ci-unpublished-model-page', 'model-records', id, 'Unpublished model page'
+          FROM duno_data_model WHERE model_code = 'ci_unpublished_page_model';
+        RAISE EXCEPTION 'Expected unpublished model page registration to be rejected';
+    EXCEPTION WHEN SQLSTATE '23514' THEN NULL;
+    END;
 END
 $page_registry_guards$;
 SQL
