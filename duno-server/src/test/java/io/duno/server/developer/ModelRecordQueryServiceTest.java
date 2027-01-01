@@ -249,6 +249,56 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void lifecycleHistoryRequiresDeleteGrantAndScopesRecordAndAppendOnlyEvents() throws Exception {
+        stubPublishedModelContext();
+        when(jdbc.queryForObject(startsWith("SELECT record_row.id"), eq(Long.class), any(Object[].class)))
+                .thenReturn(42L);
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM duno_security_event"),
+                eq(Long.class), eq("9"), eq("42"))).thenReturn(2L);
+        doReturn(List.of(
+                new ModelRecordQueryService.LifecycleHistoryEvent(101L, "DATA_MODEL_RECORD_RESTORED",
+                        7L, java.time.OffsetDateTime.parse("2027-01-02T00:00:00Z"),
+                        4L, 501L, "a".repeat(64)),
+                new ModelRecordQueryService.LifecycleHistoryEvent(99L, "DATA_MODEL_RECORD_SOFT_DELETED",
+                        7L, java.time.OffsetDateTime.parse("2027-01-01T00:00:00Z"),
+                        3L, 499L, "b".repeat(64))))
+                .when(jdbc).query(contains("FROM duno_security_event"),
+                        any(RowMapper.class), eq("9"), eq("42"), eq(20), eq(0L));
+
+        var result = service.lifecycleHistory(9L, 42L, 1, 20);
+
+        assertEquals(2L, result.total());
+        assertEquals(2, result.events().size());
+        assertEquals("DATA_MODEL_RECORD_RESTORED", result.events().get(0).eventType());
+        assertEquals(501L, result.events().get(0).chainPosition());
+        assertEquals("a".repeat(64), result.events().get(0).eventHash());
+        verify(authorization).requireDataModelPermission(
+                "customer_profile", PermissionCodes.DataModel.Action.DELETE);
+        verify(jdbc).queryForObject(argThat(sql -> sql.contains("record_row.created_by = ?")),
+                eq(Long.class), any(Object[].class));
+        verify(jdbc).query(contains("event_type IN ('DATA_MODEL_RECORD_SOFT_DELETED', 'DATA_MODEL_RECORD_RESTORED')"),
+                any(RowMapper.class), eq("9"), eq("42"), eq(20), eq(0L));
+        verify(jdbc).update(contains("DATA_MODEL_RECORD_LIFECYCLE_HISTORY_LISTED"),
+                eq(7L), eq(7L), eq(9L), eq("customer_profile"), eq(1),
+                anyString(), eq(42L), eq(1), eq(20), eq(2));
+    }
+
+    @Test
+    void lifecycleHistoryHidesRecordsOutsideCurrentRowScope() throws Exception {
+        stubPublishedModelContext();
+        when(jdbc.queryForObject(startsWith("SELECT record_row.id"), eq(Long.class), any(Object[].class)))
+                .thenThrow(new org.springframework.dao.EmptyResultDataAccessException(1));
+
+        assertThrows(ModelRecordNotFoundException.class,
+                () -> service.lifecycleHistory(9L, 42L, 1, 20));
+
+        verify(jdbc, never()).query(contains("FROM duno_security_event"),
+                any(RowMapper.class), any(Object[].class));
+        verify(jdbc, never()).queryForObject(startsWith("SELECT COUNT(*) FROM duno_security_event"),
+                eq(Long.class), any(Object[].class));
+    }
+
+    @Test
     void deniedModelPermissionStopsBeforePhysicalTableInspection() {
         when(jdbc.queryForMap(contains("SELECT model_code"), eq(9L))).thenReturn(Map.of(
                 "model_code", "customer_profile", "status", "DRAFT",
