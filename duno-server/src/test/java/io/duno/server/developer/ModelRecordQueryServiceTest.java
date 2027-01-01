@@ -54,6 +54,21 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void sensitiveReadAuditFieldListContainsOnlySensitiveFieldCodesInStableOrder() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition(
+                        "public_name", "Public name", "STRING", false, false, 80, 0),
+                new DataModelDraftService.FieldDefinition(
+                        "tax_identifier", "Tax identifier", "STRING", false, false, 80, 1, true),
+                new DataModelDraftService.FieldDefinition(
+                        "bank_account", "Bank account", "STRING", false, false, 80, 2, true));
+
+        assertEquals(List.of("bank_account", "tax_identifier"),
+                ModelRecordQueryService.sensitiveFieldCodes(fields));
+        assertTrue(ModelRecordQueryService.sensitiveFieldCodes(List.of()).isEmpty());
+    }
+
+    @Test
     void releaseSnapshotDigestMustMatchTableAndSql() throws Exception {
         String table = "duno_biz_customer_profile_12345678";
         String sql = "CREATE TABLE \"" + table + "\" (id BIGINT)";
