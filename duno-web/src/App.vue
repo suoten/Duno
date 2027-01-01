@@ -30,7 +30,7 @@ const loginLoading = ref(false)
 const loginError = ref('')
 const loginMessage = ref('')
 const activeSection = ref('overview')
-type NavigationItem = { id: string; label: string; icon: string }
+type NavigationItem = { id: string; label: string; icon: string; pageKey: string; parentId: number | null; sortOrder: number }
 const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫' }])
 const navigationPermissions = ref<string[]>([])
 const navigationLoading = ref(false)
@@ -154,7 +154,11 @@ async function createMenuItem() {
   if (!code) return
   const label = window.prompt('菜单名称')?.trim()
   if (!label) return
-  const pageKey = window.prompt('页面标识（overview / identity / security / developer / backups / audit）')?.trim()
+  if (!availableMenuPageKeys.value.length) {
+    menuError.value = '当前已注册页面均已分配菜单。新增菜单页面前，需要先注册新的前端页面组件。'
+    return
+  }
+  const pageKey = window.prompt(`选择未占用页面标识：${availableMenuPageKeys.value.join(' / ')}`)?.trim()
   if (!pageKey) return
   await saveMenuItem('/api/v1/system/menus', 'POST', {
     code, parentCode: null, label, icon: '▦', pageKey,
@@ -394,6 +398,8 @@ const menuRecords = ref<MenuRecord[]>([])
 const menuLoading = ref(false)
 const menuError = ref('')
 const menuMessage = ref('')
+const availableMenuPageKeys = computed(() => ['overview', 'identity', 'security', 'developer', 'backups', 'audit']
+  .filter((pageKey) => !menuRecords.value.some((item) => item.pageKey === pageKey)))
 type UserSession = { sessionToken: string; createdAt: string; lastSeenAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null; revoked: boolean; current: boolean }
 const userSessions = ref<UserSession[]>([])
 const sessionsLoading = ref(false)
@@ -2993,7 +2999,7 @@ watch(securityTab, (tab) => {
       <div class="nav-caption">工作空间</div>
       <nav aria-label="主导航">
         <button v-for="item in sections" :key="item.id" class="nav-item"
-          :class="{ active: activeSection === item.id }" type="button" @click="activeSection = item.id">
+          :class="{ active: activeSection === item.id }" :style="{ paddingLeft: item.parentId ? '2rem' : '1rem' }" type="button" @click="activeSection = item.id">
           <span class="nav-icon">{{ item.icon }}</span>{{ item.label }}
         </button>
       </nav>
@@ -3241,7 +3247,7 @@ watch(securityTab, (tab) => {
               </tr>
               <tr v-if="!menuRecords.length"><td colspan="6" class="empty-state">暂无菜单配置。</td></tr>
             </tbody></table></div>
-            <div v-if="canManageMenus" class="page-toolbar"><p>当前仅允许注册页面标识：overview、identity、security、developer、backups、audit。</p><button class="primary-button" type="button" @click="createMenuItem">新增菜单</button></div>
+            <div v-if="canManageMenus" class="page-toolbar"><p>当前仅允许注册页面标识：overview、identity、security、developer、backups、audit。</p><button class="primary-button" type="button" :disabled="!availableMenuPageKeys.length" @click="createMenuItem">新增菜单</button></div>
           </template>
           <template v-else-if="securityTab === 'mfa'">
             <div class="page-toolbar">
