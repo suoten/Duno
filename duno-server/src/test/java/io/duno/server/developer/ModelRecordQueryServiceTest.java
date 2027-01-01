@@ -57,7 +57,7 @@ class ModelRecordQueryServiceTest {
         assertTrue(predicate.sql().contains("record_row.\"display_name\""));
         assertTrue(predicate.sql().contains("record_row.\"notes\""));
         assertFalse(predicate.sql().contains("record_row.\"age\""));
-        assertEquals(List.of("%a!!!_!%%", "%a!!!_!%%"), predicate.parameters());
+        assertEquals(List.of("%a!!!_!%%", "%a!!!_!%%", "%a!!!_!%%"), predicate.parameters());
         assertEquals("TRUE", ModelRecordQueryService.recordSearchPredicate(fields, "  ").sql());
         assertThrows(IllegalArgumentException.class,
                 () -> ModelRecordQueryService.recordSearchPredicate(fields, "x".repeat(101)));
@@ -76,7 +76,8 @@ class ModelRecordQueryServiceTest {
                 visible, "target_row.\"id\"", "  A!_%  ");
 
         assertEquals("(LOWER(CAST(target_row.\"display_name\" AS TEXT)) LIKE ? ESCAPE '!'"
-                + " OR LOWER(CAST(target_row.\"notes\" AS TEXT)) LIKE ? ESCAPE '!')",
+                + " OR LOWER(CAST(target_row.\"notes\" AS TEXT)) LIKE ? ESCAPE '!'"
+                + " OR LOWER(CAST(target_row.\"id\" AS TEXT)) LIKE ? ESCAPE '!')",
                 predicate.sql());
         assertTrue(predicate.sql().contains("target_row.\"display_name\""));
         assertTrue(predicate.sql().contains("target_row.\"notes\""));
@@ -87,6 +88,18 @@ class ModelRecordQueryServiceTest {
         var fallback = ModelRecordQueryService.relationOptionsSearchPredicate(
                 List.of(), "target_row.\"id\"", "42");
         assertEquals("LOWER(CAST(target_row.\"id\" AS TEXT)) LIKE ? ESCAPE '!'", fallback.sql());
+        var numericKey = ModelRecordQueryService.relationOptionsSearchPredicate(
+                List.of(new DataModelDraftService.FieldDefinition(
+                        "display_name", "Display name", "STRING", false, false, 120, 0)),
+                "target_row.\"customer_number\"", "42");
+        assertEquals("(LOWER(CAST(target_row.\"display_name\" AS TEXT)) LIKE ? ESCAPE '!'"
+                + " OR LOWER(CAST(target_row.\"customer_number\" AS TEXT)) LIKE ? ESCAPE '!')",
+                numericKey.sql());
+        assertEquals(List.of("%42%", "%42%"), numericKey.parameters());
+        var noSearch = ModelRecordQueryService.relationOptionsSearchPredicate(
+                List.of(), "target_row.\"id\"", "  ");
+        assertEquals("TRUE", noSearch.sql());
+        assertTrue(noSearch.parameters().isEmpty());
         assertThrows(IllegalArgumentException.class, () ->
                 ModelRecordQueryService.relationOptionsSearchPredicate(List.of(),
                         "target_row.\"id\"; DROP TABLE x", "42"));
