@@ -1483,6 +1483,28 @@ const modelCrudSourcePreview = ref<ModelCrudSourcePreview | null>(null)
 const modelCrudSourcePreviewLoading = ref<number | null>(null)
 const modelOpenApiPreview = ref<ModelOpenApiPreview | null>(null)
 const modelOpenApiPreviewLoading = ref<number | null>(null)
+type RuntimeRecordPage = { modelId: number; modelCode: string; releaseNumber: number; page: number; pageSize: number; total: number; records: Record<string, unknown>[]; redactedFields: string[] }
+const runtimeRecordPage = ref<RuntimeRecordPage | null>(null)
+const runtimeRecordPageLoading = ref(false)
+const runtimeRecordError = ref('')
+const runtimeRecordRelease = ref<number | null>(null)
+const runtimeRecordEditorOpen = ref(false)
+const runtimeRecordEditing = ref<Record<string, unknown> | null>(null)
+const runtimeRecordExpectedVersion = ref<number | null>(null)
+const runtimeRecordValues = ref<Record<string, unknown>>({})
+const runtimeRecordSaving = ref(false)
+const runtimeRecordPageNumber = ref(1)
+const runtimeRecordOperation = (name: string) => modelCrudContract.value?.operations.find(item => item.operation === name)
+const runtimeCan = (name: string) => {
+  const permission = runtimeRecordOperation(name)?.requiredPermission
+  return Boolean(permission && hasPermission(permission))
+}
+const runtimeFieldCanRead = (field: ModelCrudContract['fields'][number]) =>
+  field.readPermission === null || hasPermission(field.readPermission)
+const runtimeFieldCanWrite = (field: ModelCrudContract['fields'][number]) =>
+  field.writePermission === null || hasPermission(field.writePermission)
+const runtimeVisibleFields = computed(() => modelCrudContract.value?.fields.filter(runtimeFieldCanRead) ?? [])
+
 const fieldTypeOptions = [
   { value: 'STRING', label: '短文本' }, { value: 'TEXT', label: '长文本' },
   { value: 'INTEGER', label: '整数' }, { value: 'DECIMAL', label: '小数' },
@@ -2064,6 +2086,143 @@ async function restoreDeletedModelRecord(record: DeletedModelRecord) {
   } finally {
     deletedModelRestoreBusy.value = null
   }
+}
+async function openRuntimeRecords(releaseNumber: number) {
+  if (modelDraftId.value === null || runtimeRecordPageLoading.value) return
+  const modelId = modelDraftId.value
+  runtimeRecordError.value = ''
+  runtimeRecordPageLoading.value = true
+  runtimeRecordRelease.value = releaseNumber
+  runtimeRecordPage.value = null
+  try {
+    const contractResponse = await fetch('/api/v1/developer/models/' + modelId + '/releases/' + releaseNumber + '/crud-contract', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const contractBody = await contractResponse.json() as ApiEnvelope<ModelCrudContract>
+    if (!contractResponse.ok || !contractBody.success) throw new Error(contractBody.message || '读取 CRUD 权限契约失败。')
+    if (modelDraftId.value !== modelId) return
+    modelCrudContract.value = contractBody.data
+    if (!contractBody.data.operations.some(item => item.operation === 'LIST' && hasPermission(item.requiredPermission))) {
+      throw new Error('当前账号没有该模型的列表读取权限。')
+    }
+    await loadRuntimeRecordPage(1, modelId, releaseNumber)
+  } catch (cause) {
+    runtimeRecordError.value = cause instanceof Error ? cause.message : '业务记录暂时不可用。'
+  } finally {
+    runtimeRecordPageLoading.value = false
+  }
+}
+async function loadRuntimeRecordPage(page: number, modelId = modelDraftId.value, releaseNumber = runtimeRecordRelease.value) {
+  if (modelId === null || releaseNumber === null) return
+  runtimeRecordPageLoading.value = true
+  runtimeRecordError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/records?page=' + page + '&pageSize=20', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RuntimeRecordPage>
+    if (!response.ok || !body.success) throw new Error(body.message || '业务记录读取失败。')
+    if (modelDraftId.value === modelId && runtimeRecordRelease.value === releaseNumber) {
+      runtimeRecordPage.value = body.data
+      runtimeRecordPageNumber.value = page
+    }
+  } catch (cause) {
+    runtimeRecordError.value = cause instanceof Error ? cause.message : '业务记录读取失败。'
+  } finally {
+    runtimeRecordPageLoading.value = false
+  }
+}
+function startRuntimeRecordCreate() {
+  if (!runtimeCan('CREATE')) return
+  runtimeRecordEditing.value = null
+  runtimeRecordExpectedVersion.value = null
+  runtimeRecordValues.value = {}
+  runtimeRecordEditorOpen.value = true
+  runtimeRecordError.value = ''
+}
+async function startRuntimeRecordEdit(record: Record<string, unknown>) {
+  if (!runtimeCan('UPDATE') || modelDraftId.value === null) return
+  const recordId = Number(record.id)
+  if (!Number.isSafeInteger(recordId) || recordId < 1) {
+    runtimeRecordError.value = '记录缺少有效 ID，无法编辑。'
+    return
+  }
+  runtimeRecordError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/records/' + recordId, {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<Record<string, unknown>>
+    if (!response.ok || !body.success) throw new Error(body.message || '业务记录详情读取失败。')
+    runtimeRecordEditing.value = body.data
+    runtimeRecordExpectedVersion.value = Number(body.data.version)
+    runtimeRecordValues.value = Object.fromEntries(runtimeVisibleFields.value
+      .filter(runtimeFieldCanWrite)
+      .map(field => [field.fieldCode, body.data[field.fieldCode] ?? '']))
+    runtimeRecordEditorOpen.value = true
+  } catch (cause) {
+    runtimeRecordError.value = cause instanceof Error ? cause.message : '业务记录详情读取失败。'
+  }
+}
+function runtimePayloadValue(field: ModelCrudContract['fields'][number], raw: unknown): unknown {
+  if (raw === '' || raw === null || raw === undefined) return null
+  if (field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL') {
+    const value = Number(raw)
+    if (!Number.isFinite(value)) throw new Error(field.fieldName + '必须是有效数字。')
+    return value
+  }
+  if (field.sourceType === 'BOOLEAN') return raw === true || raw === 'true'
+  return raw
+}
+async function saveRuntimeRecord() {
+  if (modelDraftId.value === null || runtimeRecordSaving.value || !modelCrudContract.value) return
+  const creating = runtimeRecordEditing.value === null
+  const operation = creating ? 'CREATE' : 'UPDATE'
+  if (!runtimeCan(operation)) return
+  const values: Record<string, unknown> = {}
+  try {
+    for (const field of runtimeVisibleFields.value.filter(runtimeFieldCanWrite)) {
+      if (Object.prototype.hasOwnProperty.call(runtimeRecordValues.value, field.fieldCode)) {
+        values[field.fieldCode] = runtimePayloadValue(field, runtimeRecordValues.value[field.fieldCode])
+      }
+    }
+  } catch (cause) {
+    runtimeRecordError.value = cause instanceof Error ? cause.message : '字段值无效。'
+    return
+  }
+  if (!Object.keys(values).length) {
+    runtimeRecordError.value = '没有可提交的字段，请检查字段写入权限。'
+    return
+  }
+  runtimeRecordSaving.value = true
+  runtimeRecordError.value = ''
+  try {
+    const modelId = modelDraftId.value
+    const recordId = Number(runtimeRecordEditing.value?.id)
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/records' +
+      (creating ? '' : '/' + recordId), {
+      method: creating ? 'POST' : 'PUT', credentials: 'same-origin',
+      headers: { ...await csrfHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(creating ? { values } : { expectedVersion: runtimeRecordExpectedVersion.value, values }),
+    })
+    const body = await response.json() as ApiEnvelope<{ recordId: number; version: number }>
+    if (!response.ok || !body.success) throw new Error(body.message || '业务记录保存失败。')
+    runtimeRecordEditorOpen.value = false
+    dataModelMessage.value = creating
+      ? '业务记录 #' + body.data.recordId + ' 已创建。'
+      : '业务记录 #' + body.data.recordId + ' 已更新至版本 v' + body.data.version + '。'
+    await loadRuntimeRecordPage(runtimeRecordPageNumber.value)
+  } catch (cause) {
+    runtimeRecordError.value = cause instanceof Error ? cause.message : '业务记录保存失败。'
+  } finally {
+    runtimeRecordSaving.value = false
+  }
+}
+function closeRuntimeRecordEditor() {
+  if (runtimeRecordSaving.value) return
+  runtimeRecordEditorOpen.value = false
+  runtimeRecordEditing.value = null
+  runtimeRecordValues.value = {}
 }
 async function loadModelCrudContract(releaseNumber: number) {
   if (modelDraftId.value === null || modelCrudContractLoading.value !== null) return
@@ -3981,6 +4140,11 @@ watch(securityTab, (tab) => {
                     {{ modelCrudContractLoading === release.releaseNumber ? '生成中…' : 'CRUD API 契约' }}
                   </button>
                   <button class="text-button" type="button"
+                    :disabled="runtimeRecordPageLoading || !release.integrityVerified"
+                    @click="openRuntimeRecords(release.releaseNumber)">
+                    {{ runtimeRecordPageLoading && runtimeRecordRelease === release.releaseNumber ? '读取中…' : '业务数据' }}
+                  </button>
+                  <button class="text-button" type="button"
                     :disabled="modelOpenApiPreviewLoading !== null || !release.integrityVerified"
                     @click="loadModelOpenApiPreview(release.releaseNumber)">
                     {{ modelOpenApiPreviewLoading === release.releaseNumber ? '生成中…' : 'OpenAPI 3.1 导出' }}
@@ -3998,6 +4162,50 @@ watch(securityTab, (tab) => {
                 </div>
                 <p class="security-note">发布记录保存完整字段定义与 SQL 摘要，可用于后续迁移审查；发布不会直接创建物理业务表。</p>
               </div>
+            </section>
+          </div>
+          <div v-if="runtimeRecordRelease !== null" class="model-preview-backdrop" role="presentation" @click.self="runtimeRecordRelease = null; runtimeRecordPage = null; runtimeRecordEditorOpen = false">
+            <section class="model-preview-dialog runtime-record-dialog" role="dialog" aria-modal="true" aria-labelledby="runtime-record-title">
+              <div class="model-preview-heading">
+                <div><span class="detail-kicker">RUNTIME CRUD</span><h2 id="runtime-record-title">业务数据 · {{ modelDraftName }}</h2>
+                  <p>发布版本 v{{ runtimeRecordRelease }} · 当前页面按服务端 CRUD 权限契约控制字段与操作。</p></div>
+                <button class="text-button" type="button" aria-label="关闭业务数据" @click="runtimeRecordRelease = null; runtimeRecordPage = null; runtimeRecordEditorOpen = false">关闭</button>
+              </div>
+              <div v-if="runtimeRecordError" class="feedback error-feedback" role="alert"><strong>业务数据操作未完成</strong><p>{{ runtimeRecordError }}</p></div>
+              <div class="model-fields-heading">
+                <div><strong>记录列表</strong><span>{{ runtimeRecordPageLoading ? '正在读取…' : '共 ' + (runtimeRecordPage?.total ?? 0) + ' 条' }}</span></div>
+                <button v-if="runtimeCan('CREATE')" class="primary-button" type="button" @click="startRuntimeRecordCreate">新增记录</button>
+              </div>
+              <div class="table-scroll"><table><thead><tr><th>ID / 版本</th><th v-for="field in runtimeVisibleFields" :key="field.fieldCode">{{ field.fieldName }}</th><th>操作</th></tr></thead>
+                <tbody>
+                  <tr v-for="record in runtimeRecordPage?.records ?? []" :key="String(record.id)">
+                    <td><strong>#{{ record.id }}</strong><small class="muted">v{{ record.version }}</small></td>
+                    <td v-for="field in runtimeVisibleFields" :key="field.fieldCode">{{ record[field.fieldCode] === null || record[field.fieldCode] === undefined ? '—' : String(record[field.fieldCode]) }}</td>
+                    <td><button v-if="runtimeCan('UPDATE')" class="text-button" type="button" @click="startRuntimeRecordEdit(record)">编辑</button><span v-else class="muted">只读</span></td>
+                  </tr>
+                  <tr v-if="!runtimeRecordPageLoading && !(runtimeRecordPage?.records.length)"><td :colspan="runtimeVisibleFields.length + 2" class="empty-state">暂无业务记录。若物理业务表尚未完成受控安装，服务端会明确返回不可用原因。</td></tr>
+                </tbody>
+              </table></div>
+              <div v-if="runtimeRecordPage" class="model-editor-footer"><span>第 {{ runtimeRecordPage.page }} 页 · 每页 {{ runtimeRecordPage.pageSize }} 条</span><div>
+                <button class="back-button" type="button" :disabled="runtimeRecordPageLoading || runtimeRecordPage.page <= 1" @click="loadRuntimeRecordPage(runtimeRecordPage.page - 1)">上一页</button>
+                <button class="back-button" type="button" :disabled="runtimeRecordPageLoading || runtimeRecordPage.page * runtimeRecordPage.pageSize >= runtimeRecordPage.total" @click="loadRuntimeRecordPage(runtimeRecordPage.page + 1)">下一页</button>
+              </div></div>
+              <form v-if="runtimeRecordEditorOpen" class="runtime-record-editor" @submit.prevent="saveRuntimeRecord">
+                <div class="model-fields-heading"><div><strong>{{ runtimeRecordEditing ? '编辑业务记录' : '新增业务记录' }}</strong><span>{{ runtimeRecordEditing ? '版本 v' + runtimeRecordExpectedVersion : '填写有写入权限的字段' }}</span></div></div>
+                <label v-for="field in runtimeVisibleFields.filter(runtimeFieldCanWrite)" :key="field.fieldCode">
+                  {{ field.fieldName }} <span v-if="field.required" class="muted">必填</span>
+                  <input v-if="field.sourceType === 'STRING' || field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' || field.sourceType === 'DATE' || field.sourceType === 'DATETIME'"
+                    v-model="runtimeRecordValues[field.fieldCode]" :type="field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' ? 'number' : field.sourceType === 'DATE' ? 'date' : field.sourceType === 'DATETIME' ? 'datetime-local' : 'text'"
+                    :maxlength="field.maxLength ?? undefined" :required="field.required">
+                  <textarea v-else-if="field.sourceType === 'TEXT'" v-model="runtimeRecordValues[field.fieldCode]" rows="3" :required="field.required"></textarea>
+                  <input v-else-if="field.sourceType === 'BOOLEAN'" v-model="runtimeRecordValues[field.fieldCode]" type="checkbox">
+                </label>
+                <div class="model-editor-footer"><span>敏感字段仅在具备相应字段权限时显示和提交。</span><div>
+                  <button class="back-button" type="button" :disabled="runtimeRecordSaving" @click="closeRuntimeRecordEditor">取消</button>
+                  <button class="primary-button" type="submit" :disabled="runtimeRecordSaving">{{ runtimeRecordSaving ? '保存中…' : '保存记录' }}</button>
+                </div></div>
+              </form>
+              <p class="security-note">业务数据 API 仍由服务端独立执行模型权限、行级数据范围、敏感字段权限、版本冲突及字段白名单校验；前端权限仅用于界面呈现。</p>
             </section>
           </div>
           <div v-if="modelCrudContract" class="model-preview-backdrop" role="presentation" @click.self="modelCrudContract = null">
