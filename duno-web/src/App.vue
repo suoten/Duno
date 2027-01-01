@@ -1508,7 +1508,7 @@ const modelCrudSourcePreviewLoading = ref<number | null>(null)
 const modelOpenApiPreview = ref<ModelOpenApiPreview | null>(null)
 const modelOpenApiPreviewLoading = ref<number | null>(null)
 type RuntimeRecordPage = { modelId: number; modelCode: string; releaseNumber: number; page: number; pageSize: number; total: number; records: Record<string, unknown>[]; redactedFields: string[] }
-type RuntimeRelationOptions = { relationCode: string; targetModelId: number; targetFieldCode: string; labelFieldCode: string | null; options: { value: unknown; label: string }[] }
+type RuntimeRelationOptions = { relationCode: string; targetModelId: number; targetFieldCode: string; labelFieldCode: string | null; page: number; pageSize: number; total: number; options: { value: unknown; label: string }[] }
 type RuntimeRelationRecord = { relationCode: string; targetModelId: number; targetRecord: Record<string, unknown> | null; redactedFields: string[] }
 const runtimeRecordPage = ref<RuntimeRecordPage | null>(null)
 const runtimeRecordPageLoading = ref(false)
@@ -1525,6 +1525,7 @@ const runtimeRecordPageNumber = ref(1)
 const runtimeRelationOptions = ref<Record<string, RuntimeRelationOptions>>({})
 const runtimeRelationOptionsLoading = ref(false)
 const runtimeRelationOptionsErrors = ref<Record<string, string>>({})
+const runtimeRelationSearch = ref<Record<string, string>>({})
 const runtimeExpandedRelationRecordId = ref<number | null>(null)
 const runtimeRelationDetails = ref<Record<string, RuntimeRelationRecord>>({})
 const runtimeRelationDetailsLoading = ref(false)
@@ -2278,30 +2279,53 @@ async function openRuntimeRecords(releaseNumber: number) {
     runtimeRecordPageLoading.value = false
   }
 }
-async function loadRuntimeRelationOptions(modelId = modelDraftId.value) {
+async function loadRuntimeRelationOptions(
+  modelId = modelDraftId.value, relationCode?: string, query = '', page = 1,
+) {
   if (modelId === null || !modelCrudContract.value?.relations.length) return
   runtimeRelationOptionsLoading.value = true
-  runtimeRelationOptionsErrors.value = {}
-  const relations = [...modelCrudContract.value.relations]
+  const relations = modelCrudContract.value.relations.filter(relation => !relationCode || relation.relationCode === relationCode)
   const results = await Promise.allSettled(relations.map(async relation => {
-    const response = await fetch('/api/v1/developer/models/' + modelId + '/records/relations/' + encodeURIComponent(relation.relationCode) + '/options', {
+    const params = new URLSearchParams({ q: query, page: String(page), pageSize: '50' })
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/records/relations/' + encodeURIComponent(relation.relationCode) + '/options?' + params.toString(), {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
     const body = await response.json() as ApiEnvelope<RuntimeRelationOptions>
     if (!response.ok || !body.success) throw new Error(body.message || '关联选项读取失败。')
     return [relation.relationCode, body.data] as const
   }))
-  const loaded: Record<string, RuntimeRelationOptions> = {}
-  const errors: Record<string, string> = {}
-  results.forEach((result, index) => {
-    if (result.status === 'fulfilled') loaded[result.value[0]] = result.value[1]
-    else errors[relations[index].relationCode] = result.reason instanceof Error ? result.reason.message : '关联选项读取失败。'
-  })
   if (modelDraftId.value === modelId) {
-    runtimeRelationOptions.value = loaded
+    const loaded: Record<string, RuntimeRelationOptions> = {}
+    const errors = { ...runtimeRelationOptionsErrors.value }
+    results.forEach((result, index) => {
+      const code = relations[index].relationCode
+      if (result.status === 'fulfilled') {
+        const incoming = result.value[1]
+        const previous = runtimeRelationOptions.value[code]
+        const mergedOptions = page > 1 && previous
+          ? [...previous.options, ...incoming.options.filter(option =>
+              !previous.options.some(existing => String(existing.value) === String(option.value)))]
+          : incoming.options
+        loaded[code] = { ...incoming, options: mergedOptions }
+        delete errors[code]
+      } else {
+        errors[code] = result.reason instanceof Error ? result.reason.message : '关联选项读取失败。'
+      }
+    })
+    runtimeRelationOptions.value = { ...runtimeRelationOptions.value, ...loaded }
     runtimeRelationOptionsErrors.value = errors
   }
   runtimeRelationOptionsLoading.value = false
+}
+function searchRuntimeRelationOptions(relationCode: string) {
+  if (modelDraftId.value === null) return
+  void loadRuntimeRelationOptions(modelDraftId.value, relationCode, runtimeRelationSearch.value[relationCode] ?? '', 1)
+}
+function loadMoreRuntimeRelationOptions(relationCode: string) {
+  if (modelDraftId.value === null) return
+  const current = runtimeRelationOptions.value[relationCode]
+  if (!current || current.page * current.pageSize >= current.total) return
+  void loadRuntimeRelationOptions(modelDraftId.value, relationCode, runtimeRelationSearch.value[relationCode] ?? '', current.page + 1)
 }
 async function toggleRuntimeRecordRelations(record: Record<string, unknown>) {
   const recordId = Number(record.id)
@@ -4569,6 +4593,13 @@ watch(securityTab, (tab) => {
                 <label v-for="field in runtimeVisibleFields.filter(runtimeFieldCanWrite)" :key="field.fieldCode">
                   {{ field.fieldName }} <span v-if="!runtimeRecordEditing && field.requiredOnCreate" class="muted">必填</span>
                   <template v-if="modelCrudContract?.relations.some(relation => relation.sourceFieldCode === field.fieldCode)">
+                    <div class="model-editor-footer">
+                      <input type="search" :value="runtimeRelationSearch[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode] ?? ''"
+                        placeholder="搜索关联记录…" @input="runtimeRelationSearch = { ...runtimeRelationSearch, [modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]: ($event.target as HTMLInputElement).value }"
+                        @keydown.enter.prevent="searchRuntimeRelationOptions(modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode)">
+                      <button class="text-button" type="button" :disabled="runtimeRelationOptionsLoading"
+                        @click="searchRuntimeRelationOptions(modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode)">搜索</button>
+                    </div>
                     <select :value="String(runtimeRecordValues[field.fieldCode] ?? '')"
                       @change="setRuntimeRecordValue(field.fieldCode, ($event.target as HTMLSelectElement).value)"
                       :disabled="runtimeRelationOptionsLoading || !runtimeRelationOptions[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]"
@@ -4577,6 +4608,9 @@ watch(securityTab, (tab) => {
                       <option v-for="option in runtimeRelationOptions[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]?.options ?? []"
                         :key="String(option.value)" :value="String(option.value)">{{ option.label }} · {{ option.value }}</option>
                     </select>
+                    <button v-if="(runtimeRelationOptions[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]?.page ?? 1) * (runtimeRelationOptions[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]?.pageSize ?? 50) < (runtimeRelationOptions[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]?.total ?? 0)"
+                      class="text-button" type="button" :disabled="runtimeRelationOptionsLoading"
+                      @click="loadMoreRuntimeRelationOptions(modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode)">加载更多</button>
                     <small v-if="runtimeRelationOptionsErrors[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode]" class="danger-text">
                       {{ runtimeRelationOptionsErrors[modelCrudContract!.relations.find(relation => relation.sourceFieldCode === field.fieldCode)!.relationCode] }}
                     </small>
