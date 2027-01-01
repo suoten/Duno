@@ -2306,6 +2306,14 @@ async function loadRuntimeRelationOptions(
           ? [...previous.options, ...incoming.options.filter(option =>
               !previous.options.some(existing => String(existing.value) === String(option.value)))]
           : incoming.options
+        if (page === 1 && previous && runtimeRecordEditorOpen.value) {
+          const sourceFieldCode = relations[index].sourceFieldCode
+          const selectedValue = runtimeRecordValues.value[sourceFieldCode]
+          const selectedOption = previous.options.find(option => String(option.value) === String(selectedValue ?? ''))
+          if (selectedOption && !mergedOptions.some(option => String(option.value) === String(selectedValue))) {
+            mergedOptions.unshift(selectedOption)
+          }
+        }
         loaded[code] = { ...incoming, options: mergedOptions }
         delete errors[code]
       } else {
@@ -2434,7 +2442,7 @@ async function startRuntimeRecordEdit(record: Record<string, unknown>) {
         ? { ...existing, options: existing.options.some(item => String(item.value) === String(targetValue))
           ? existing.options : [option, ...existing.options] }
         : { relationCode: relation.relationCode, targetModelId: relation.targetModelId,
-            targetFieldCode: relation.targetFieldCode, labelFieldCode: null, options: [option] }
+            targetFieldCode: relation.targetFieldCode, labelFieldCode: null, page: 1, pageSize: 50, total: 1, options: [option] }
     })
     for (const relation of relations) {
       const currentValue = body.data[relation.sourceFieldCode]
@@ -2445,7 +2453,7 @@ async function startRuntimeRecordEdit(record: Record<string, unknown>) {
       options[relation.relationCode] = existing
         ? { ...existing, options: [fallback, ...existing.options] }
         : { relationCode: relation.relationCode, targetModelId: relation.targetModelId,
-            targetFieldCode: relation.targetFieldCode, labelFieldCode: null, options: [fallback] }
+            targetFieldCode: relation.targetFieldCode, labelFieldCode: null, page: 1, pageSize: 50, total: 1, options: [fallback] }
     }
     runtimeRelationOptions.value = options
     runtimeRecordEditorOpen.value = true
