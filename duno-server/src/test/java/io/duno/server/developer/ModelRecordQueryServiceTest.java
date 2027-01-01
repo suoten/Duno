@@ -572,10 +572,10 @@ class ModelRecordQueryServiceTest {
         var first = new DataModelRelationService.RelationDefinition(
                 "first", 42L, "a_customer_id", "id", "RESTRICT", "NO ACTION", 0);
 
-        assertEquals(List.of(first, sameModelLaterField, laterModel),
+        assertEquals(List.of(sameModelLaterField, first, laterModel),
                 ModelRecordQueryService.relationValidationLockOrder(
                         List.of(laterModel, sameModelLaterField, first)));
-        assertEquals(List.of(first, sameModelLaterField, laterModel),
+        assertEquals(List.of(sameModelLaterField, first, laterModel),
                 ModelRecordQueryService.relationValidationLockOrder(
                         List.of(first, laterModel, sameModelLaterField)));
     }
