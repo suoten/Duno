@@ -36,6 +36,13 @@ BEGIN
     VALUES ('ci_registry_probe_menu', 'CI registry probe menu', 'test', 'ci_registry_probe', 99999);
 
     BEGIN
+        INSERT INTO duno_menu_item(menu_code, menu_label, icon_code, page_key, sort_order)
+        VALUES ('ci_duplicate_page_menu', 'Duplicate route menu', 'test', 'overview', 99997);
+        RAISE EXCEPTION 'Expected a registered page to have at most one menu entry';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+
+    BEGIN
         UPDATE duno_page_registry
            SET status = 'DISABLED', row_version = 3
          WHERE page_key = 'ci_registry_probe';
