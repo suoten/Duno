@@ -45,8 +45,10 @@ public class MenuCatalogService {
                 (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
                 rs.getString("page_key"), rs.getString("required_permission_code"),
                 rs.getInt("sort_order"), rs.getString("status"), rs.getLong("row_version")));
-        List<String> candidates = active.stream().map(MenuRecord::requiredPermissionCode)
-                .filter(code -> code != null && !code.isBlank()).distinct().toList();
+        List<String> candidates = new ArrayList<>(active.stream().map(MenuRecord::requiredPermissionCode)
+                .filter(code -> code != null && !code.isBlank()).distinct().toList());
+        candidates.add(PermissionCodes.Security.MENU_READ);
+        candidates.add(PermissionCodes.Security.MENU_MANAGE);
         Set<String> granted = candidates.isEmpty() ? Set.of() : authorization.currentUserPermissions(candidates);
         Map<Long, MenuRecord> byId = new HashMap<>();
         active.forEach(item -> byId.put(item.id(), item));
