@@ -1774,7 +1774,11 @@ public class ModelRecordQueryService {
     }
 
     private void validateRelationTargets(ReleaseContract sourceContract, Map<String, Object> values) {
-        for (DataModelRelationService.RelationDefinition relation : sourceContract.relations()) {
+        // Acquire target-row locks in a stable global order. Different source models
+        // may reference the same targets in opposite declaration order; sorting avoids
+        // lock-order inversions when concurrent transactions update those source rows.
+        for (DataModelRelationService.RelationDefinition relation
+                : relationValidationLockOrder(sourceContract.relations())) {
             if (!values.containsKey(relation.sourceFieldCode())) continue;
             Object targetValue = values.get(relation.sourceFieldCode());
             if (targetValue == null) continue;
@@ -1797,6 +1801,16 @@ public class ModelRecordQueryService {
             List<Integer> matches = jdbc.query(sql, (rs, rowNum) -> rs.getInt(1), parameters.toArray());
             if (matches.isEmpty()) throw new ModelRecordRelationTargetNotFoundException();
         }
+    }
+
+    static List<DataModelRelationService.RelationDefinition> relationValidationLockOrder(
+            List<DataModelRelationService.RelationDefinition> relations) {
+        return relations.stream()
+                .sorted(java.util.Comparator
+                        .comparingLong(DataModelRelationService.RelationDefinition::targetModelId)
+                        .thenComparing(DataModelRelationService.RelationDefinition::targetFieldCode)
+                        .thenComparing(DataModelRelationService.RelationDefinition::sourceFieldCode))
+                .toList();
     }
 
     static void validateRelationContracts(
