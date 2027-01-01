@@ -51,7 +51,7 @@ public class MenuCatalogService {
         List<NavigationService.NavigationItem> items = new ArrayList<>();
         for (MenuRecord item : active) {
             if (isVisible(item, byId, granted, visibleIds, visiting)) {
-                items.add(new NavigationService.NavigationItem(item.pageKey(), item.label(), item.icon(),
+                items.add(new NavigationService.NavigationItem(item.code(), item.label(), item.icon(),
                         item.pageKey(), item.componentKey(), item.parentId(), item.sortOrder()));
             }
         }
