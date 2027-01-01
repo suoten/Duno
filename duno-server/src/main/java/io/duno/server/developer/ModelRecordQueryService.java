@@ -131,6 +131,59 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
+    public RecordLifecycleHistoryPage lifecycleHistory(long modelId, long recordId, int page, int pageSize) {
+        validateRecordIds(modelId, recordId);
+        validatePage(modelId, page, pageSize);
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        ModelRecordDataScopeSql.SqlPredicate predicate =
+                ModelRecordDataScopeSql.forAlias("record_row", context.scope());
+        List<Object> recordParameters = new ArrayList<>();
+        recordParameters.add(recordId);
+        recordParameters.addAll(predicate.parameters());
+        try {
+            jdbc.queryForObject("SELECT record_row.\\"id\\" FROM \\"" + context.contract().tableName()
+                    + "\\" record_row WHERE record_row.\\"id\\" = ? AND (" + predicate.sql() + ")",
+                    Long.class, recordParameters.toArray());
+        } catch (EmptyResultDataAccessException missingOrOutOfScope) {
+            throw new ModelRecordNotFoundException();
+        }
+
+        String filter = " FROM duno_security_event"
+                + " WHERE event_type IN ('DATA_MODEL_RECORD_SOFT_DELETED', 'DATA_MODEL_RECORD_RESTORED')"
+                + " AND detail_json->>'modelId' = ? AND detail_json->>'recordId' = ?";
+        Long total = jdbc.queryForObject("SELECT COUNT(*)" + filter, Long.class,
+                String.valueOf(modelId), String.valueOf(recordId));
+        if (total == null) total = 0L;
+        long offset = Math.multiplyExact((long) page - 1L, pageSize);
+        List<LifecycleHistoryEvent> events = jdbc.query("""
+                SELECT id, event_type, actor_user_id, occurred_at,
+                       (detail_json->>'recordVersion')::BIGINT AS record_version,
+                       chain_position, event_hash
+                  FROM duno_security_event
+                 WHERE event_type IN ('DATA_MODEL_RECORD_SOFT_DELETED', 'DATA_MODEL_RECORD_RESTORED')
+                   AND detail_json->>'modelId' = ? AND detail_json->>'recordId' = ?
+                 ORDER BY id DESC
+                 LIMIT ? OFFSET ?
+                """, (rs, rowNum) -> new LifecycleHistoryEvent(
+                rs.getLong("id"), rs.getString("event_type"),
+                rs.getObject("actor_user_id", Long.class),
+                rs.getObject("occurred_at", OffsetDateTime.class),
+                rs.getLong("record_version"), rs.getLong("chain_position"),
+                rs.getString("event_hash").trim()),
+                String.valueOf(modelId), String.valueOf(recordId), pageSize, offset);
+        jdbc.update("""
+                INSERT INTO duno_security_event
+                    (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('DATA_MODEL_RECORD_LIFECYCLE_HISTORY_LISTED', ?, ?, jsonb_build_object(
+                    'modelId', ?, 'modelCode', ?, 'releaseNumber', ?,
+                    'releaseSha256', ?, 'recordId', ?, 'page', ?, 'pageSize', ?, 'resultCount', ?))
+                """, context.scope().actorId(), context.scope().actorId(),
+                modelId, context.contract().modelCode(), context.contract().releaseNumber(),
+                context.contract().releaseSha256(), recordId, page, pageSize, events.size());
+        return new RecordLifecycleHistoryPage(modelId, recordId, page, pageSize, total, events);
+    }
+
+    @Transactional
     public Map<String, Object> get(long modelId, long recordId) {
         validateRecordIds(modelId, recordId);
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
@@ -920,4 +973,11 @@ public class ModelRecordQueryService {
                                 long deletedBy, long stateVersion) { }
     public record DeletedRecordPage(long modelId, String modelCode, int releaseNumber,
                                     int page, int pageSize, long total, List<DeletedRecord> records) { }
+    public record LifecycleHistoryEvent(long eventId, String eventType, Long actorUserId,
+                                        OffsetDateTime occurredAt, long recordVersion,
+                                        long chainPosition, String eventHash) { }
+    public record RecordLifecycleHistoryPage(long modelId, long recordId, int page, int pageSize,
+                                             long total, List<LifecycleHistoryEvent> events) {
+        public RecordLifecycleHistoryPage { events = List.copyOf(events); }
+    }
 }
