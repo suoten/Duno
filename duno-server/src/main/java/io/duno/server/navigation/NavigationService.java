@@ -22,10 +22,14 @@ public class NavigationService {
     }
 
     public record NavigationItem(String id, String label, String icon, String pageKey,
-                                 String componentKey, Long parentId, int sortOrder) {
+                                 String componentKey, Long modelId, Long parentId, int sortOrder) {
+        public NavigationItem(String id, String label, String icon, String pageKey,
+                              String componentKey, Long parentId, int sortOrder) {
+            this(id, label, icon, pageKey, componentKey, null, parentId, sortOrder);
+        }
         public NavigationItem(String id, String label, String icon, String pageKey,
                               Long parentId, int sortOrder) {
-            this(id, label, icon, pageKey, pageKey, parentId, sortOrder);
+            this(id, label, icon, pageKey, pageKey, null, parentId, sortOrder);
         }
     }
     public record NavigationResponse(List<NavigationItem> sections, Set<String> grantedPermissionCodes) { }
