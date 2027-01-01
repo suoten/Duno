@@ -1531,6 +1531,7 @@ const runtimeRecordPageNumber = ref(1)
 const runtimeRecordSearch = ref('')
 const runtimeRelationOptions = ref<Record<string, RuntimeRelationOptions>>({})
 const runtimeRelationOptionsLoading = ref(false)
+const runtimeRelationOptionsPendingRequests = ref(0)
 const runtimeRelationOptionsErrors = ref<Record<string, string>>({})
 const runtimeRelationOptionsRequestIds = ref<Record<string, number>>({})
 const runtimeRelationSearch = ref<Record<string, string>>({})
@@ -2340,6 +2341,7 @@ async function loadRuntimeRelationOptions(
   })
   runtimeRelationOptionsRequestIds.value = requestIds
 
+  runtimeRelationOptionsPendingRequests.value += 1
   runtimeRelationOptionsLoading.value = true
   try {
     const results = await Promise.allSettled(relations.map(async relation => {
@@ -2382,10 +2384,8 @@ async function loadRuntimeRelationOptions(
     runtimeRelationOptions.value = { ...runtimeRelationOptions.value, ...loaded }
     runtimeRelationOptionsErrors.value = errors
   } finally {
-    // Do not clear the loading indicator while a newer request is still active.
-    const hasCurrentRequest = Object.entries(requestTokens).some(([code, token]) =>
-      runtimeRelationOptionsRequestIds.value[code] === token)
-    if (hasCurrentRequest) runtimeRelationOptionsLoading.value = false
+    runtimeRelationOptionsPendingRequests.value = Math.max(0, runtimeRelationOptionsPendingRequests.value - 1)
+    runtimeRelationOptionsLoading.value = runtimeRelationOptionsPendingRequests.value > 0
   }
 }
 function searchRuntimeRelationOptions(relationCode: string) {
