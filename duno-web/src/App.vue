@@ -1042,6 +1042,8 @@ type ModelMigrationPlan = {
   safeSqlSuggestions: string[]; manualReviewRequired: boolean; notes: string[]
 }
 type ModelRelease = { releaseNumber: number; sourceModelVersion: number; tableName: string; sqlSha256: string; snapshot: string; releasedAt: string; integrityVerified: boolean }
+type DeletedModelRecord = { recordId: number; recordVersion: number; deletedAt: string; deletedBy: number; stateVersion: number }
+type DeletedModelRecordPage = { modelId: number; modelCode: string; releaseNumber: number; page: number; pageSize: number; total: number; records: DeletedModelRecord[] }
 type ModelCrudContract = {
   modelId: number; modelCode: string; modelName: string; releaseNumber: number
   tableName: string; releaseSha256: string; basePath: string
@@ -1108,6 +1110,10 @@ const modelMigrationTaskManifestBindings = ref<Record<number, ModelInstallManife
 const modelMigrationRecording = ref(false)
 const modelPublishing = ref(false)
 const modelReleases = ref<ModelRelease[]>([])
+const deletedModelRecords = ref<DeletedModelRecordPage | null>(null)
+const deletedModelRecordsLoading = ref(false)
+const deletedModelRecordsPage = ref(1)
+const deletedModelRestoreBusy = ref<number | null>(null)
 const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
 const modelReleaseDdlPlanLoading = ref<number | null>(null)
 const modelCrudContract = ref<ModelCrudContract | null>(null)
@@ -1233,6 +1239,50 @@ async function loadModelReleases(modelId: number) {
   } catch (cause) {
     modelReleases.value = []
     dataModelError.value = cause instanceof Error ? cause.message : '模型发布历史暂时不可用。'
+  }
+}
+async function loadDeletedModelRecords(page = 1) {
+  if (modelDraftId.value === null || deletedModelRecordsLoading.value) return
+  const modelId = modelDraftId.value
+  deletedModelRecordsLoading.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/records/deleted?page=' + page + '&pageSize=20', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<DeletedModelRecordPage>
+    if (!response.ok || !body.success) throw new Error(body.message || '已删除记录读取失败。')
+    if (modelDraftId.value !== modelId) return
+    deletedModelRecords.value = body.data
+    deletedModelRecordsPage.value = body.data.page
+  } catch (cause) {
+    deletedModelRecords.value = null
+    dataModelError.value = cause instanceof Error ? cause.message : '已删除记录暂时不可用。'
+  } finally {
+    deletedModelRecordsLoading.value = false
+  }
+}
+async function restoreDeletedModelRecord(record: DeletedModelRecord) {
+  if (modelDraftId.value === null || deletedModelRestoreBusy.value !== null) return
+  if (!window.confirm(`确定恢复记录 #${record.recordId} 吗？恢复后该记录将重新出现在正常列表和关联查询中。`)) return
+  const modelId = modelDraftId.value
+  deletedModelRestoreBusy.value = record.recordId
+  dataModelError.value = ''
+  dataModelMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/records/' + record.recordId
+      + '/restore?expectedVersion=' + record.recordVersion, {
+      method: 'POST', credentials: 'same-origin', headers, body: '{}',
+    })
+    const body = await response.json() as ApiEnvelope<{ recordId: number; version: number; state: string }>
+    if (!response.ok || !body.success) throw new Error(body.message || '记录恢复失败。')
+    dataModelMessage.value = `记录 #${record.recordId} 已恢复，当前版本 v${body.data.version}。`
+    await loadDeletedModelRecords(deletedModelRecordsPage.value)
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '记录恢复失败，请稍后重试。'
+  } finally {
+    deletedModelRestoreBusy.value = null
   }
 }
 async function loadModelCrudContract(releaseNumber: number) {
@@ -2775,6 +2825,43 @@ watch(securityTab, (tab) => {
                     <button class="primary-button" type="button" :disabled="modelSaving || modelDraftStatus !== 'DRAFT'" @click="saveModelDraft">{{ modelSaving ? '正在保存…' : '保存模型草稿' }}</button></div>
                 </div>
               </template>
+              <div v-if="modelReleases.length" class="model-release-history">
+                <div class="model-fields-heading">
+                  <div><strong>已删除记录 / 回收站</strong><span>仅显示记录 ID、版本、删除时间与操作者，不读取业务字段</span></div>
+                  <button class="secondary-button" type="button"
+                    :disabled="deletedModelRecordsLoading"
+                    @click="loadDeletedModelRecords(1)">
+                    {{ deletedModelRecordsLoading ? '读取中…' : '查看已删除记录' }}
+                  </button>
+                </div>
+                <template v-if="deletedModelRecords">
+                  <div v-if="deletedModelRecords.records.length" class="security-event-list">
+                    <div v-for="record in deletedModelRecords.records" :key="record.recordId" class="model-release-row">
+                      <div><strong>记录 #{{ record.recordId }}</strong><small>记录版本 v{{ record.recordVersion }} · 状态版本 v{{ record.stateVersion }}</small></div>
+                      <div><span>删除时间：{{ new Date(record.deletedAt).toLocaleString() }}</span><small>删除操作者用户 ID：{{ record.deletedBy }}</small></div>
+                      <button class="text-button" type="button"
+                        :disabled="deletedModelRestoreBusy !== null"
+                        @click="restoreDeletedModelRecord(record)">
+                        {{ deletedModelRestoreBusy === record.recordId ? '恢复中…' : '恢复记录' }}
+                      </button>
+                    </div>
+                  </div>
+                  <div v-else class="role-detail-empty model-empty">
+                    <strong>当前没有可恢复的已删除记录</strong>
+                  </div>
+                  <div class="model-editor-footer">
+                    <span>共 {{ deletedModelRecords.total }} 条 · 第 {{ deletedModelRecords.page }} 页</span>
+                    <div>
+                      <button class="back-button" type="button"
+                        :disabled="deletedModelRecordsLoading || deletedModelRecords.page <= 1"
+                        @click="loadDeletedModelRecords(deletedModelRecords.page - 1)">上一页</button>
+                      <button class="back-button" type="button"
+                        :disabled="deletedModelRecordsLoading || deletedModelRecords.page * deletedModelRecords.pageSize >= deletedModelRecords.total"
+                        @click="loadDeletedModelRecords(deletedModelRecords.page + 1)">下一页</button>
+                    </div>
+                  </div>
+                </template>
+              </div>
               <div v-if="modelReleases.length" class="model-release-history">
                 <div class="model-fields-heading"><div><strong>已发布版本</strong><span>{{ modelReleases.length }} 个不可变快照</span></div></div>
                 <div v-for="release in modelReleases" :key="release.releaseNumber" class="model-release-row">
