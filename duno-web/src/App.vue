@@ -1319,6 +1319,9 @@ type DataModelField = {
   sensitive: boolean
 }
 type DataModelDetail = { model: DataModelSummary; fields: DataModelField[] }
+type ModelRelation = { relationCode: string; targetModelId: number; sourceFieldCode: string; targetFieldCode: string; onDelete: string; onUpdate: string; sortOrder: number }
+type RelationSqlPreview = { statements: string[]; notes: string[] }
+type RelationSchemaDrift = { modelId: number; status: string; releaseIntegrityVerified: boolean; differences: { constraintName: string; status: string; expectedSourceTable: string; actualSourceTable: string | null; expectedTargetTable: string; actualTargetTable: string | null; expectedSourceField: string; actualSourceField: string | null; expectedTargetField: string; actualTargetField: string | null; expectedOnDelete: string; actualOnDelete: string | null; expectedOnUpdate: string; actualOnUpdate: string | null }[]; notes: string[] }
 type ModelSqlPreview = { tableName: string; sql: string; notes: string[] }
 type ModelMigrationRecord = { id: number; modelId: number; fromRelease: number; targetDraftVersion: number; tableName: string; planSha256: string; integrityVerified: boolean; created: boolean; snapshot: string }
 type ModelMigrationApproval = { id: number; migrationRecordId: number; modelId: number; planSha256: string; decision: 'APPROVED' | 'REJECTED'; decidedBy: number; decidedAt: string; expiresAt: string | null; decisionNote: string; valid: boolean }
@@ -1425,6 +1428,14 @@ const modelDraftDescription = ref('')
 const modelDraftStatus = ref<'DRAFT' | 'ARCHIVED'>('DRAFT')
 const modelDraftVersion = ref(1)
 const modelDraftFields = ref<DataModelField[]>([])
+const modelRelations = ref<ModelRelation[]>([])
+const modelRelationDraft = ref<ModelRelation>({ relationCode: '', targetModelId: 0, sourceFieldCode: '', targetFieldCode: 'id', onDelete: 'RESTRICT', onUpdate: 'NO ACTION', sortOrder: 0 })
+const modelRelationsLoading = ref(false)
+const modelRelationsSaving = ref(false)
+const modelRelationPreview = ref<RelationSqlPreview | null>(null)
+const modelRelationPreviewLoading = ref(false)
+const modelRelationDrift = ref<RelationSchemaDrift | null>(null)
+const modelRelationDriftLoading = ref(false)
 const modelSaving = ref(false)
 const modelPreview = ref<ModelSqlPreview | null>(null)
 const modelPreviewLoading = ref(false)
@@ -1572,6 +1583,10 @@ function resetModelDraft() {
   modelDraftStatus.value = 'DRAFT'
   modelDraftVersion.value = 1
   modelDraftFields.value = []
+  modelRelations.value = []
+  modelRelationDraft.value = { relationCode: '', targetModelId: 0, sourceFieldCode: '', targetFieldCode: 'id', onDelete: 'RESTRICT', onUpdate: 'NO ACTION', sortOrder: 0 }
+  modelRelationPreview.value = null
+  modelRelationDrift.value = null
   dataModelMessage.value = ''
   dataModelError.value = ''
 }
@@ -1668,7 +1683,7 @@ async function openDataModel(modelId: number) {
     modelDraftStatus.value = body.data.model.status
     modelDraftVersion.value = body.data.model.version
     modelDraftFields.value = body.data.fields.map(field => ({ ...field }))
-    await loadModelReleases(modelId)
+    await Promise.all([loadModelReleases(modelId), loadModelRelations(modelId)])
   } catch (cause) {
     dataModelError.value = cause instanceof Error ? cause.message : '数据模型详情暂时不可用。'
   }
@@ -1685,8 +1700,100 @@ function addModelField() {
   })
 }
 function removeModelField(index: number) {
+  const removed = modelDraftFields.value[index]
   modelDraftFields.value.splice(index, 1)
   modelDraftFields.value.forEach((field, order) => { field.sortOrder = order })
+  if (removed) modelRelations.value = modelRelations.value.filter(relation => relation.sourceFieldCode !== removed.fieldCode)
+}
+function addModelRelation() {
+  if (modelDraftStatus.value !== 'DRAFT' || modelDraftId.value === null) return
+  const target = dataModels.value.find(model => model.id !== modelDraftId.value && model.status === 'DRAFT')
+  modelRelationDraft.value = {
+    relationCode: '', targetModelId: target?.id ?? 0,
+    sourceFieldCode: modelDraftFields.value[0]?.fieldCode ?? '',
+    targetFieldCode: 'id', onDelete: 'RESTRICT', onUpdate: 'NO ACTION',
+    sortOrder: modelRelations.value.length,
+  }
+  modelRelationPreview.value = null
+}
+function removeModelRelation(index: number) {
+  modelRelations.value.splice(index, 1)
+  modelRelations.value.forEach((relation, order) => { relation.sortOrder = order })
+}
+async function loadModelRelations(modelId: number) {
+  modelRelationsLoading.value = true
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/relations', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<ModelRelation[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '模型关系读取失败。')
+    if (modelDraftId.value === modelId) modelRelations.value = body.data
+  } catch (cause) {
+    if (modelDraftId.value === modelId) dataModelError.value = cause instanceof Error ? cause.message : '模型关系读取失败。'
+  } finally {
+    modelRelationsLoading.value = false
+  }
+}
+async function saveModelRelations() {
+  if (modelDraftId.value === null || modelDraftStatus.value !== 'DRAFT' || modelRelationsSaving.value) return
+  if (!window.confirm('保存关系定义会递增模型草稿版本，并影响下一次发布快照。当前操作只保存元数据，不执行外键 DDL。继续吗？')) return
+  const modelId = modelDraftId.value
+  modelRelationsSaving.value = true
+  dataModelError.value = ''
+  dataModelMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/relations', {
+      method: 'PUT', credentials: 'same-origin', headers,
+      body: JSON.stringify({ expectedVersion: modelDraftVersion.value, relations: modelRelations.value }),
+    })
+    const body = await response.json() as ApiEnvelope<ModelRelation[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '模型关系保存失败。')
+    modelRelations.value = body.data
+    await openDataModel(modelId)
+    modelRelationPreview.value = null
+    modelRelationDrift.value = null
+    dataModelMessage.value = '模型关系已保存，草稿版本已更新；尚未创建或修改任何物理外键。'
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '模型关系保存失败。'
+  } finally {
+    modelRelationsSaving.value = false
+  }
+}
+async function previewModelRelations() {
+  if (modelDraftId.value === null || modelRelationPreviewLoading.value) return
+  modelRelationPreviewLoading.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/relations/preview', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RelationSqlPreview>
+    if (!response.ok || !body.success) throw new Error(body.message || '关系 SQL 预览失败。')
+    modelRelationPreview.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '关系 SQL 预览失败。'
+  } finally {
+    modelRelationPreviewLoading.value = false
+  }
+}
+async function inspectModelRelationDrift() {
+  if (modelDraftId.value === null || modelRelationDriftLoading.value) return
+  modelRelationDriftLoading.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/relations/schema-drift', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<RelationSchemaDrift>
+    if (!response.ok || !body.success) throw new Error(body.message || '关系结构核验失败。')
+    modelRelationDrift.value = body.data
+  } catch (cause) {
+    dataModelError.value = cause instanceof Error ? cause.message : '关系结构核验失败。'
+  } finally {
+    modelRelationDriftLoading.value = false
+  }
 }
 async function loadModelReleases(modelId: number) {
   try {
@@ -3886,6 +3993,51 @@ watch(securityTab, (tab) => {
                   </div>
                 </div>
                 <div v-else class="role-detail-empty model-empty"><span class="placeholder-icon">▦</span><strong>尚未添加字段</strong><p>字段编码使用小写字母、数字和下划线，例如 customer_name。</p></div>
+                <section class="security-event-list model-relations-editor">
+                  <div class="model-fields-heading">
+                    <div><strong>模型关联关系</strong><span>{{ modelRelations.length }} 条 · 目标字段必须为 id 或单列唯一字段</span></div>
+                    <button class="secondary-button" type="button" :disabled="modelDraftStatus !== 'DRAFT' || modelDraftId === null || modelRelations.length >= 50" @click="addModelRelation">添加关联</button>
+                  </div>
+                  <div v-if="modelRelationsLoading" class="role-detail-empty">正在读取模型关系…</div>
+                  <div v-for="(relation, index) in modelRelations" :key="relation.relationCode + ':' + index" class="model-field-row">
+                    <label>关系编码<input v-model="relation.relationCode" maxlength="48" :disabled="modelDraftStatus !== 'DRAFT'" placeholder="customer_account"></label>
+                    <label>目标模型<select v-model.number="relation.targetModelId" :disabled="modelDraftStatus !== 'DRAFT'">
+                      <option :value="0" disabled>选择已发布目标模型</option>
+                      <option v-for="target in dataModels.filter(item => item.id !== modelDraftId)" :key="target.id" :value="target.id">{{ target.modelName }} · {{ target.modelCode }}</option>
+                    </select></label>
+                    <label>源字段<select v-model="relation.sourceFieldCode" :disabled="modelDraftStatus !== 'DRAFT'">
+                      <option v-for="field in modelDraftFields" :key="field.fieldCode" :value="field.fieldCode">{{ field.fieldName }} · {{ field.fieldCode }} ({{ field.fieldType }})</option>
+                    </select></label>
+                    <label>目标字段<input v-model="relation.targetFieldCode" maxlength="63" :disabled="modelDraftStatus !== 'DRAFT'" placeholder="id 或唯一字段编码"></label>
+                    <label>删除动作<select v-model="relation.onDelete" :disabled="modelDraftStatus !== 'DRAFT'">
+                      <option>NO ACTION</option><option>RESTRICT</option><option>CASCADE</option><option>SET NULL</option>
+                    </select></label>
+                    <label>更新动作<select v-model="relation.onUpdate" :disabled="modelDraftStatus !== 'DRAFT'">
+                      <option>NO ACTION</option><option>RESTRICT</option><option>CASCADE</option><option>SET NULL</option>
+                    </select></label>
+                    <button class="text-button danger-text" type="button" :disabled="modelDraftStatus !== 'DRAFT'" @click="removeModelRelation(index)">移除关联</button>
+                  </div>
+                  <p v-if="!modelRelations.length && !modelRelationsLoading" class="role-detail-empty">尚未定义关联。关联定义只保存模型元数据，目标模型必须已有发布版本。</p>
+                  <div class="model-editor-actions">
+                    <button class="secondary-button" type="button" :disabled="modelRelationsLoading || modelRelationPreviewLoading" @click="previewModelRelations">{{ modelRelationPreviewLoading ? '生成中…' : '关系 SQL 预览' }}</button>
+                    <button class="secondary-button" type="button" :disabled="modelRelationDriftLoading || !modelReleases.length" @click="inspectModelRelationDrift">{{ modelRelationDriftLoading ? '核验中…' : '物理外键漂移核验' }}</button>
+                    <button class="primary-button" type="button" :disabled="modelRelationsSaving || modelSaving || modelDraftStatus !== 'DRAFT' || modelDraftId === null" @click="saveModelRelations">{{ modelRelationsSaving ? '保存中…' : '保存关系定义' }}</button>
+                  </div>
+                  <div v-if="modelRelationPreview" class="model-migration-changes">
+                    <div v-for="(statement, index) in modelRelationPreview.statements" :key="index" class="model-migration-change"><code>{{ statement }}</code></div>
+                    <div v-for="note in modelRelationPreview.notes" :key="note" class="model-migration-change"><small>{{ note }}</small></div>
+                    <p v-if="!modelRelationPreview.statements.length" class="role-detail-empty">当前没有可生成的外键 SQL。</p>
+                  </div>
+                  <div v-if="modelRelationDrift" class="model-migration-changes">
+                    <div class="model-migration-change"><strong>核验状态：{{ modelRelationDrift.status }}</strong><span>发布快照完整性：{{ modelRelationDrift.releaseIntegrityVerified ? '通过' : '未通过/尚无发布' }}</span></div>
+                    <div v-for="(difference, index) in modelRelationDrift.differences" :key="difference.constraintName + ':' + index" class="model-migration-change">
+                      <strong>{{ difference.constraintName }} · {{ difference.status }}</strong>
+                      <span>源字段：{{ difference.expectedSourceField }} / {{ difference.actualSourceField ?? '缺失' }} · 目标字段：{{ difference.expectedTargetField }} / {{ difference.actualTargetField ?? '缺失' }}</span>
+                      <small>删除：{{ difference.expectedOnDelete }} / {{ difference.actualOnDelete ?? '缺失' }} · 更新：{{ difference.expectedOnUpdate }} / {{ difference.actualOnUpdate ?? '缺失' }}</small>
+                    </div>
+                    <p v-for="note in modelRelationDrift.notes" :key="note" class="security-note">{{ note }}</p>
+                  </div>
+                </section>
                 <div class="model-editor-footer">
                   <span>系统保留字段（id、created_at、updated_at 等）由平台统一管理。</span>
                   <div><button v-if="modelDraftId !== null && modelDraftStatus === 'DRAFT'" class="back-button" type="button" :disabled="modelSaving || modelPreviewLoading" @click="previewModelSql">{{ modelPreviewLoading ? '生成中…' : 'SQL 预览' }}</button>
