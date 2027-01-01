@@ -22,6 +22,20 @@ class DataModelRelationServiceTest {
     }
 
     @Test
+    void relationSourceFieldsCannotPointToMultipleTargets() {
+        var first = new DataModelRelationService.RelationDefinition(
+                "primary_customer", 42L, "customer_id", "id", "RESTRICT", "NO ACTION", 0);
+        var secondTarget = new DataModelRelationService.RelationDefinition(
+                "legacy_customer", 43L, "customer_id", "customer_code", "RESTRICT", "NO ACTION", 1);
+        var separateField = new DataModelRelationService.RelationDefinition(
+                "billing_customer", 44L, "billing_customer_id", "id", "RESTRICT", "NO ACTION", 2);
+
+        assertTrue(DataModelRelationService.hasUniqueRelationSourceFields(List.of(first, separateField)));
+        assertFalse(DataModelRelationService.hasUniqueRelationSourceFields(List.of(first, secondTarget)));
+        assertFalse(DataModelRelationService.hasUniqueRelationSourceFields(null));
+    }
+
+    @Test
     void comparesPublishedForeignKeysAndDetectsMissingMismatchAndUnexpectedConstraints() {
         var expected = List.of(
                 new DataModelRelationService.ExpectedForeignKey("duno_fk_customer_account",
