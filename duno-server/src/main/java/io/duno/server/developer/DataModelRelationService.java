@@ -297,11 +297,16 @@ public class DataModelRelationService {
 
     private FieldShape publishedTargetField(long modelId, String code) {
         Map<String, Object> model = jdbc.query("""
-                SELECT model_code, published_version FROM duno_data_model WHERE id = ?
+                SELECT model_code, status, published_version
+                  FROM duno_data_model WHERE id = ? FOR SHARE
                 """, rs -> rs.next() ? java.util.Map.of(
                 "modelCode", rs.getString("model_code"),
+                "status", rs.getString("status"),
                 "releaseNumber", rs.getInt("published_version")) : null, modelId);
-        if (model == null || !(model.get("releaseNumber") instanceof Number releaseNumber)
+        if (model == null || "ARCHIVED".equals(model.get("status"))) {
+            throw new IllegalArgumentException("外键目标模型不存在或已归档");
+        }
+        if (!(model.get("releaseNumber") instanceof Number releaseNumber)
                 || releaseNumber.intValue() < 1) {
             throw new IllegalArgumentException("外键目标模型必须有有效的已发布版本");
         }
