@@ -493,6 +493,7 @@ public class ModelRecordQueryService {
 
     @Transactional
     public CleanupPreflight preflightCleanupBatch(long modelId, long cleanupBatchId) {
+        if (modelId < 1) throw new IllegalArgumentException("数据模型 ID 无效");
         if (cleanupBatchId < 1) throw new IllegalArgumentException("清理批次 ID 无效");
         authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
         Long batchModelId = jdbc.query("""
