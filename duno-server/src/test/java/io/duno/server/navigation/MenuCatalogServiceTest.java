@@ -11,7 +11,10 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -84,6 +87,17 @@ class MenuCatalogServiceTest {
 
         assertEquals(List.of("reports-all"),
                 result.sections().stream().map(NavigationService.NavigationItem::id).toList());
+    }
+
+    @Test
+    void refusesToDisableParentWhileAnyActiveDescendantRemains() {
+        when(jdbc.queryForObject(contains("SELECT id FROM duno_menu_item WHERE menu_code"),
+                eq(Long.class), eq("parent"))).thenReturn(1L);
+        when(jdbc.queryForObject(contains("WITH RECURSIVE descendants"),
+                eq(Integer.class), eq(1L))).thenReturn(1);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.changeStatus("parent", 0, "DISABLED"));
     }
 
     private MenuCatalogService.MenuRecord menuWithRequirements(long id, String code,
