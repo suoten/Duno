@@ -226,15 +226,15 @@ public class ModelRecordQueryService {
                   LEFT JOIN duno_data_model_retention_policy_approval a ON a.policy_version_id = p.id
                  WHERE p.model_id = ?
                  ORDER BY p.version DESC LIMIT 50
-                """, (rs, rowNum) -> new RetentionPolicyHistoryItem(
-                rs.getLong("id"), rs.getLong("model_id"), rs.getLong("version"),
-                rs.getInt("minimum_age_days"), rs.getLong("proposed_by"),
-                rs.getObject("proposed_at", OffsetDateTime.class), rs.getString("reason"),
-                rs.getObject("approval_id", Long.class), rs.getString("decision"),
-                rs.getObject("decided_by", Long.class), rs.getObject("decided_at", OffsetDateTime.class),
-                rs.getString("decision_note")), modelId);
-        RetentionPolicyHistoryItem effective = history.stream()
-                .filter(item -> "APPROVED".equals(item.decision())).findFirst().orElse(null);
+                """, ModelRecordQueryService::mapRetentionPolicyHistoryItem, modelId);
+        RetentionPolicyHistoryItem effective = jdbc.query("""
+                SELECT p.id, p.model_id, p.version, p.minimum_age_days, p.proposed_by, p.proposed_at,
+                       p.reason, a.id AS approval_id, a.decision, a.decided_by, a.decided_at, a.decision_note
+                  FROM duno_data_model_retention_policy_version p
+                  JOIN duno_data_model_retention_policy_approval a ON a.policy_version_id = p.id
+                 WHERE p.model_id = ? AND a.decision = 'APPROVED'
+                 ORDER BY p.version DESC LIMIT 1
+                """, rs -> rs.next() ? mapRetentionPolicyHistoryItem(rs, 0) : null, modelId);
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('DATA_MODEL_RETENTION_POLICY_HISTORY_LISTED', ?, ?, jsonb_build_object(
@@ -287,6 +287,17 @@ public class ModelRecordQueryService {
         UserDataScopeService.UserScope scope = dataScopes.currentUserScope();
         if (scope == null) throw new IdentityAccessDeniedException("无法解析当前账户数据范围，已拒绝访问");
         return new ModelAdminContext(modelCode, scope);
+    }
+
+    private static RetentionPolicyHistoryItem mapRetentionPolicyHistoryItem(
+            java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
+        return new RetentionPolicyHistoryItem(
+                rs.getLong("id"), rs.getLong("model_id"), rs.getLong("version"),
+                rs.getInt("minimum_age_days"), rs.getLong("proposed_by"),
+                rs.getObject("proposed_at", OffsetDateTime.class), rs.getString("reason"),
+                rs.getObject("approval_id", Long.class), rs.getString("decision"),
+                rs.getObject("decided_by", Long.class), rs.getObject("decided_at", OffsetDateTime.class),
+                rs.getString("decision_note"));
     }
 
     private void auditRetentionPolicy(ModelAdminContext context, RetentionPolicyVersion proposal, String event) {
