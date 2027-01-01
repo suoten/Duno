@@ -1554,6 +1554,7 @@ const runtimeRelationEditor = ref<{
 const runtimeRelationEditorLoading = ref(false)
 const runtimeRelationEditorGeneration = ref(0)
 const runtimeRelationEditorSaving = ref(false)
+const runtimeRelationEditorConflict = ref(false)
 const runtimeRelationEditorError = ref('')
 const runtimeRelationEditorCanUpdate = computed(() => {
   const contract = runtimeRelationEditor.value?.contract
@@ -2527,6 +2528,7 @@ async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNod
     return
   }
   runtimeRelationEditorLoading.value = true
+  runtimeRelationEditorConflict.value = false
   runtimeRelationEditorError.value = ''
   runtimeRelationEditor.value = null
   const nodeKey = node.modelId + ':' + node.recordId
@@ -2553,8 +2555,11 @@ async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNod
       relationOptions: {}, relationSearch: {}, relationOptionsLoading: {},
       relationOptionsErrors: {}, relationOptionsRequestIds: {},
     }
-    await Promise.all(node.contract.relations.map(relation =>
-      loadRuntimeRelationEditorOptions(relation.relationCode)))
+    await Promise.all(node.contract.relations.filter(relation => {
+      const field = node.contract.fields.find(item => item.fieldCode === relation.sourceFieldCode)
+      return Boolean(field && (field.readPermission === null || hasPermission(field.readPermission))
+        && (field.writePermission === null || hasPermission(field.writePermission)))
+    }).map(relation => loadRuntimeRelationEditorOptions(relation.relationCode)))
   } catch (cause) {
     if (generation === runtimeRelationEditorGeneration.value) {
       runtimeRelationEditorError.value = cause instanceof Error ? cause.message : '关联记录详情读取失败。'
@@ -2640,6 +2645,52 @@ function loadMoreRuntimeRelationEditorOptions(relationCode: string) {
       || editor.relationOptionsLoading[relationCode]) return
   void loadRuntimeRelationEditorOptions(relationCode, editor.relationSearch[relationCode] ?? '', current.page + 1)
 }
+async function reloadRuntimeRelationRecord() {
+  const editor = runtimeRelationEditor.value
+  if (!editor || runtimeRelationEditorSaving.value || runtimeRelationEditorLoading.value) return
+  if (!window.confirm('重新加载将用服务器当前数据替换本地编辑草稿，是否继续？')) return
+  const generation = ++runtimeRelationEditorGeneration.value
+  runtimeRelationEditorLoading.value = true
+  runtimeRelationEditorError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + editor.modelId + '/records/' + editor.recordId, {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<Record<string, unknown>>
+    if (!response.ok || !body.success) throw new Error(body.message || '服务器记录重新加载失败。')
+    if (generation !== runtimeRelationEditorGeneration.value || !runtimeRelationEditor.value
+        || runtimeRelationEditor.value.nodeKey !== editor.nodeKey) return
+    const expectedVersion = Number(body.data.version)
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+      throw new Error('服务器记录缺少有效版本号，已停止重新加载。')
+    }
+    const writableFields = editor.contract.fields.filter(field =>
+      (field.readPermission === null || hasPermission(field.readPermission))
+      && (field.writePermission === null || hasPermission(field.writePermission)))
+    const values = Object.fromEntries(writableFields.map(field => [
+      field.fieldCode, body.data[field.fieldCode] ?? '',
+    ]))
+    runtimeRelationEditor.value = {
+      ...editor, record: body.data, expectedVersion, values,
+      relationOptions: {}, relationSearch: {}, relationOptionsLoading: {},
+      relationOptionsErrors: {}, relationOptionsRequestIds: {},
+    }
+    runtimeRelationEditorConflict.value = false
+    await Promise.all(editor.contract.relations.filter(relation => {
+      const field = writableFields.find(item => item.fieldCode === relation.sourceFieldCode)
+      return Boolean(field)
+    }).map(relation => loadRuntimeRelationEditorOptions(relation.relationCode)))
+    if (generation === runtimeRelationEditorGeneration.value) {
+      runtimeRelationEditorError.value = '已加载服务器最新版本；本地草稿已被替换，请核对后再保存。'
+    }
+  } catch (cause) {
+    if (generation === runtimeRelationEditorGeneration.value) {
+      runtimeRelationEditorError.value = cause instanceof Error ? cause.message : '服务器记录重新加载失败。'
+    }
+  } finally {
+    if (generation === runtimeRelationEditorGeneration.value) runtimeRelationEditorLoading.value = false
+  }
+}
 async function saveRuntimeRelationRecord() {
   const editor = runtimeRelationEditor.value
   if (!editor || runtimeRelationEditorSaving.value || !runtimeRelationEditorCanUpdate.value) return
@@ -2685,8 +2736,29 @@ async function saveRuntimeRelationRecord() {
       body: JSON.stringify({ expectedVersion: editor.expectedVersion, values }),
     })
     const body = await response.json() as ApiEnvelope<{ recordId: number; version: number }>
-    if (!response.ok || !body.success) throw new Error(body.message || '关联记录更新失败。')
-    const nextRecord = { ...editor.record, ...values, version: body.data.version }
+    if (!response.ok || !body.success) {
+      if (response.status === 409) {
+        runtimeRelationEditorConflict.value = true
+        throw new Error(body.message || '记录已被其他操作更新，当前草稿已保留。可重新加载服务器版本后再编辑。')
+      }
+      throw new Error(body.message || '关联记录更新失败。')
+    }
+    runtimeRelationEditorConflict.value = false
+    let nextRecord = { ...editor.record, ...values, version: body.data.version }
+    try {
+      const refreshed = await fetch('/api/v1/developer/models/' + editor.modelId + '/records/' + editor.recordId, {
+        credentials: 'same-origin', headers: { Accept: 'application/json' },
+      })
+      const refreshedBody = await refreshed.json() as ApiEnvelope<Record<string, unknown>>
+      if (refreshed.ok && refreshedBody.success
+          && Number(refreshedBody.data.version) >= Number(body.data.version)) {
+        nextRecord = refreshedBody.data
+      } else {
+        runtimeRelationEditorError.value = '记录已保存，但服务器最新数据暂时无法重新读取；导航已使用本次提交结果，请稍后刷新。'
+      }
+    } catch {
+      runtimeRelationEditorError.value = '记录已保存，但服务器最新数据暂时无法重新读取；导航已使用本次提交结果，请稍后刷新。'
+    }
     const nodeIndex = runtimeRelationNavigator.value.findIndex(node =>
       node.modelId + ':' + node.recordId === editor.nodeKey)
     const changedRelationFields = editor.contract.relations.some(relation => {
@@ -2706,6 +2778,7 @@ async function saveRuntimeRelationRecord() {
     }
     runtimeRelationEditorGeneration.value += 1
     runtimeRelationEditor.value = null
+    runtimeRelationEditorConflict.value = false
     dataModelMessage.value = '关联记录 #' + body.data.recordId + ' 已更新至版本 v' + body.data.version + '。'
   } catch (cause) {
     runtimeRelationEditorError.value = cause instanceof Error ? cause.message : '关联记录更新失败。'
@@ -2718,6 +2791,7 @@ function closeRuntimeRelationRecordEditor() {
   runtimeRelationEditorGeneration.value += 1
   runtimeRelationEditorLoading.value = false
   runtimeRelationEditor.value = null
+  runtimeRelationEditorConflict.value = false
   runtimeRelationEditorError.value = ''
 }
 function closeRuntimeRelationNavigator() {
@@ -2730,6 +2804,7 @@ function closeRuntimeRelationNavigator() {
   runtimeRelationNavigatorBusy.value = ''
   runtimeRelationNavigatorLoading.value = false
   runtimeRelationEditor.value = null
+  runtimeRelationEditorConflict.value = false
   runtimeRelationEditorError.value = ''
 }
 async function loadRuntimeRecordPage(page: number, modelId = modelDraftId.value, releaseNumber = runtimeRecordRelease.value) {
@@ -5048,7 +5123,10 @@ watch(securityTab, (tab) => {
                   <div><strong>独立编辑关联记录 #{{ runtimeRelationEditor.recordId }}</strong>
                     <span>模型 {{ runtimeRelationEditor.contract.modelCode }} · 发布版本 v{{ runtimeRelationEditor.releaseNumber }} · 记录版本 v{{ runtimeRelationEditor.expectedVersion }}</span>
                   </div>
-                  <button class="text-button" type="button" :disabled="runtimeRelationEditorSaving" @click="closeRuntimeRelationRecordEditor">关闭编辑</button>
+                  <div class="toolbar-actions">
+                    <button v-if="runtimeRelationEditorConflict" class="text-button" type="button" :disabled="runtimeRelationEditorSaving || runtimeRelationEditorLoading" @click="reloadRuntimeRelationRecord">重新加载服务器版本</button>
+                    <button class="text-button" type="button" :disabled="runtimeRelationEditorSaving || runtimeRelationEditorLoading" @click="closeRuntimeRelationRecordEditor">关闭编辑</button>
+                  </div>
                 </div>
                 <label v-for="field in runtimeRelationEditorFields" :key="field.fieldCode">
                   {{ field.fieldName }}
@@ -5083,7 +5161,7 @@ watch(securityTab, (tab) => {
                 <p v-if="runtimeRelationEditor.contract.relations.length" class="security-note">
                   关联字段使用目标模型独立的可访问选项、搜索和分页；服务端仍会重新校验关联目标的数据范围与字段权限。
                 </p>
-                <p v-if="runtimeRelationEditorError" class="danger-text" role="alert">{{ runtimeRelationEditorError }}</p>
+                <p v-if="runtimeRelationEditorError" :class="runtimeRelationEditorConflict ? 'danger-text' : 'security-note'" role="alert">{{ runtimeRelationEditorError }}</p>
                 <div class="model-editor-footer">
                   <span>服务端仍会重新校验模型权限、行级数据范围、字段权限及记录版本。</span>
                   <div>
