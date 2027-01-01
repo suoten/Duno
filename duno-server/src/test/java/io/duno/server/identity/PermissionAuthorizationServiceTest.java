@@ -101,6 +101,29 @@ class PermissionAuthorizationServiceTest {
     }
 
     @Test
+    void currentUserPermissionsReturnsEveryGrantedPermissionForTheActivePrincipal() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("alice", "n/a", List.of()));
+        when(jdbc.queryForList(anyString(), eq(String.class), eq("alice")))
+                .thenReturn(List.of("identity.user.read", "data.invoice_record.create"));
+
+        var granted = service.currentUserPermissions();
+
+        assertEquals(java.util.Set.of("identity.user.read", "data.invoice_record.create"), granted);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForList(sql.capture(), eq(String.class), eq("alice"));
+        assertTrue(sql.getValue().contains("u.status = 'ACTIVE'"));
+        assertTrue(sql.getValue().contains("r.status = 'ACTIVE'"));
+        assertTrue(sql.getValue().contains("SELECT DISTINCT p.permission_code"));
+    }
+
+    @Test
+    void currentUserPermissionsReturnsEmptyForAnonymousPrincipalWithoutQueryingDatabase() {
+        assertEquals(java.util.Set.of(), service.currentUserPermissions());
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void currentUserPermissionsUsesOneBoundedQueryForServerSuppliedCandidates() {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("alice", "n/a", List.of()));
