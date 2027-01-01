@@ -53,6 +53,20 @@ class MenuCatalogServiceTest {
     }
 
     @Test
+    void navigationCarriesInternalRouteAndModelBindingWithoutPageAdminAccess() {
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any()))
+                .thenReturn(List.of(new MenuCatalogService.MenuRecord(9, "customer-data", null,
+                        "客户数据", "table", "customer-page", "model-records", 42L,
+                        "/app/customer-data", null, List.of(), "ANY", 10, "ACTIVE", 0)));
+        when(authorization.currentUserPermissions()).thenReturn(Set.of());
+
+        NavigationService.NavigationItem item = service.visibleMenus().sections().get(0);
+
+        assertEquals("/app/customer-data", item.routePath());
+        assertEquals(42L, item.modelId());
+    }
+
+    @Test
     void anyModeShowsMenuWhenOneRequiredPermissionIsGranted() {
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any()))
                 .thenReturn(List.of(menuWithRequirements(3, "reports-any", List.of(
