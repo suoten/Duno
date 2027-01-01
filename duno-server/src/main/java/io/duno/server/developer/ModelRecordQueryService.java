@@ -141,8 +141,8 @@ public class ModelRecordQueryService {
         recordParameters.add(recordId);
         recordParameters.addAll(predicate.parameters());
         try {
-            jdbc.queryForObject("SELECT record_row.\\"id\\" FROM \\"" + context.contract().tableName()
-                    + "\\" record_row WHERE record_row.\\"id\\" = ? AND (" + predicate.sql() + ")",
+            jdbc.queryForObject("SELECT record_row.id FROM " + context.contract().tableName()
+                    + " record_row WHERE record_row.id = ? AND (" + predicate.sql() + ")",
                     Long.class, recordParameters.toArray());
         } catch (EmptyResultDataAccessException missingOrOutOfScope) {
             throw new ModelRecordNotFoundException();
