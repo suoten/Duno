@@ -43,7 +43,7 @@ public final class PermissionCodes {
 
     public static final class DataModel {
         public enum Action {
-            READ, CREATE, UPDATE
+            READ, CREATE, UPDATE, DELETE
         }
 
         private DataModel() {
