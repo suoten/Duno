@@ -454,7 +454,7 @@ public class ModelRecordQueryService {
         }
         String snapshot = stringValue(row.get("candidate_snapshot"));
         String digest = stringValue(row.get("snapshot_sha256")).trim();
-        if (!digest.equals(sha256(snapshot))) throw new IllegalStateException("清理候选快照摘要校验失败");
+        if (!digest.equals(sha256(canonicalCandidateSnapshot(snapshot)))) throw new IllegalStateException("清理候选快照摘要校验失败");
         List<DeletedRetentionCandidate> candidates;
         try {
             candidates = JSON.readValue(snapshot, new TypeReference<List<DeletedRetentionCandidate>>() { });
@@ -618,6 +618,16 @@ public class ModelRecordQueryService {
                  ORDER BY p.version DESC LIMIT 1
                 """, rs -> rs.next() ? new RetentionPolicyReference(
                 rs.getLong("id"), rs.getLong("version"), rs.getInt("minimum_age_days")) : null, modelId);
+    }
+
+    private String canonicalCandidateSnapshot(String snapshot) {
+        try {
+            List<DeletedRetentionCandidate> candidates = JSON.readValue(snapshot,
+                    new TypeReference<List<DeletedRetentionCandidate>>() { });
+            return JSON.writeValueAsString(candidates);
+        } catch (java.io.IOException invalid) {
+            throw new IllegalStateException("清理候选快照无法读取或规范化", invalid);
+        }
     }
 
     private List<DeletedRetentionCandidate> queryRetentionCandidates(
