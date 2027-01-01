@@ -14,7 +14,7 @@ BEGIN
            SET component_key = 'identity', row_version = 1
          WHERE page_key = 'ci_registry_probe';
         RAISE EXCEPTION 'Expected component binding mutation to be rejected';
-    EXCEPTION WHEN raise_exception THEN NULL;
+    EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
     END;
 
     UPDATE duno_page_registry
@@ -33,7 +33,7 @@ BEGIN
            SET status = 'DISABLED', row_version = 3
          WHERE page_key = 'ci_registry_probe';
         RAISE EXCEPTION 'Expected active menu reference to prevent page disable';
-    EXCEPTION WHEN raise_exception THEN NULL;
+    EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
     END;
 
     BEGIN
@@ -41,19 +41,19 @@ BEGIN
            SET route_path = '/app/changed', row_version = 3
          WHERE page_key = 'ci_registry_probe';
         RAISE EXCEPTION 'Expected row version to advance exactly once';
-    EXCEPTION WHEN raise_exception THEN NULL;
+    EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
     END;
 
     BEGIN
         DELETE FROM duno_page_registry WHERE page_key = 'ci_registry_probe';
         RAISE EXCEPTION 'Expected page registry deletion to be rejected';
-    EXCEPTION WHEN raise_exception THEN NULL;
+    EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
     END;
 
     BEGIN
         EXECUTE 'TRUNCATE TABLE duno_page_registry';
         RAISE EXCEPTION 'Expected page registry truncation to be rejected';
-    EXCEPTION WHEN raise_exception THEN NULL;
+    EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
     END;
 
     SELECT row_version INTO v_version
