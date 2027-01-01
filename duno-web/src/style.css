@@ -325,6 +325,7 @@ td small.muted { display: block; margin-top: 3px; }
 .model-fields-heading > div span { color: #8996a6; font-size: 10px; }
 .model-field-list { display: grid; gap: 9px; }
 .model-field-row { display: grid; grid-template-columns: 1.05fr 1fr .9fr .7fr; gap: 9px; padding: 12px; border: 1px solid #e7ecf2; border-radius: 7px; background: #fbfcfe; }
+.model-relations-editor .model-field-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .model-field-options { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding-top: 2px; }
 .model-field-options label { display: inline-flex; align-items: center; gap: 5px; color: #697a8e; font-size: 10px; }
 .model-field-options input { width: auto; min-height: 0; }
