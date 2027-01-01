@@ -34,7 +34,16 @@ type NavigationItem = { id: string; label: string; icon: string; pageKey: string
 const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', parentId: null, sortOrder: 10 }])
 const navigationPermissions = ref<string[]>([])
 const navigationLoading = ref(false)
-const canReadRoles = computed(() => navigationPermissions.value.includes('security.role.read'))
+const hasPermission = (code: string) => navigationPermissions.value.includes(code)
+const canReadUsers = computed(() => hasPermission('identity.user.read'))
+const canManageUsers = computed(() => hasPermission('identity.user.manage'))
+const canUnlockUsers = computed(() => hasPermission('identity.user.unlock'))
+const canReadDepartments = computed(() => hasPermission('identity.department.read') || hasPermission('identity.department.manage'))
+const canManageDepartments = computed(() => hasPermission('identity.department.manage'))
+const canReadPositions = computed(() => hasPermission('identity.position.read') || hasPermission('identity.position.manage'))
+const canManagePositions = computed(() => hasPermission('identity.position.manage'))
+const canReadRoles = computed(() => hasPermission('security.role.read'))
+const canManageRoles = computed(() => hasPermission('security.role.manage'))
 const canReadMenus = computed(() => navigationPermissions.value.includes('security.menu.read'))
 const canManageMenus = computed(() => navigationPermissions.value.includes('security.menu.manage'))
 const title = computed(() => sections.value.find((item) => item.id === activeSection.value)?.label ?? '总览')
@@ -3120,12 +3129,12 @@ watch(securityTab, (tab) => {
         <template v-else-if="activeSection === 'identity'">
           <div class="page-toolbar">
             <div><h2>用户目录</h2><p>查询用户身份、组织归属与账号状态。敏感凭据不会通过此接口返回。</p></div>
-            <div class="toolbar-actions"><button class="primary-button" type="button" :disabled="loading" @click="loadUsers">刷新列表</button><button class="primary-button" type="button" @click="showCreateUser">新建用户</button></div>
+            <div class="toolbar-actions"><button class="primary-button" type="button" :disabled="loading" @click="loadUsers">刷新列表</button><button v-if="canManageUsers" class="primary-button" type="button" @click="showCreateUser">新建用户</button></div>
           </div>
           <div class="identity-tabs" role="tablist" aria-label="身份与组织管理">
             <button type="button" role="tab" :aria-selected="identityTab === 'users'" :class="{ active: identityTab === 'users' }" @click="identityTab = 'users'">用户</button>
-            <button type="button" role="tab" :aria-selected="identityTab === 'departments'" :class="{ active: identityTab === 'departments' }" @click="identityTab = 'departments'; if (!organizationLoaded) loadOrganization()">部门</button>
-            <button type="button" role="tab" :aria-selected="identityTab === 'positions'" :class="{ active: identityTab === 'positions' }" @click="identityTab = 'positions'; if (!organizationLoaded) loadOrganization()">岗位</button>
+            <button v-if="canReadDepartments" type="button" role="tab" :aria-selected="identityTab === 'departments'" :class="{ active: identityTab === 'departments' }" @click="identityTab = 'departments'; if (!organizationLoaded) loadOrganization()">部门</button>
+            <button v-if="canReadPositions" type="button" role="tab" :aria-selected="identityTab === 'positions'" :class="{ active: identityTab === 'positions' }" @click="identityTab = 'positions'; if (!organizationLoaded) loadOrganization()">岗位</button>
           </div>
           <template v-if="identityTab === 'users'">
           <div class="filter-panel">
@@ -3184,10 +3193,10 @@ watch(securityTab, (tab) => {
               <div v-else-if="detailError" class="detail-error" role="alert">{{ detailError }}</div>
               <template v-else-if="selectedUser">
                 <div class="detail-identity"><span class="detail-avatar">{{ (selectedUser.displayName || selectedUser.username).slice(0, 1).toUpperCase() }}</span><div><strong>{{ selectedUser.displayName || '未设置姓名' }}</strong><small>{{ selectedUser.username }} · #{{ selectedUser.id }}</small></div><span class="user-status" :class="selectedUser.status.toLowerCase()">{{ statusLabel(selectedUser.status) }}</span></div>
-                <div class="profile-edit-row"><label>显示姓名<input v-model="profileName" maxlength="128" aria-label="编辑显示姓名"></label><button class="permission-action grant" type="button" :disabled="profileSaving || !profileName.trim()" @click="saveUserProfile">{{ profileSaving ? '保存中…' : '保存资料' }}</button></div>
+                <div v-if="canManageUsers" class="profile-edit-row"><label>显示姓名<input v-model="profileName" maxlength="128" aria-label="编辑显示姓名"></label><button class="permission-action grant" type="button" :disabled="profileSaving || !profileName.trim()" @click="saveUserProfile">{{ profileSaving ? '保存中…' : '保存资料' }}</button></div>
                 <div class="detail-grid"><div><span>所属部门</span><strong>{{ selectedUser.departmentName || '未分配部门' }}</strong></div><div><span>最近登录</span><strong>{{ formatDate(selectedUser.lastLoginAt) }}</strong></div><div><span>角色</span><strong>{{ selectedUser.roleCodes.join('、') || '未分配' }}</strong></div><div><span>岗位</span><strong>{{ selectedUser.positionCodes.join('、') || '未分配' }}</strong></div></div>
 
-                <div class="assignment-section">
+                <div v-if="canManageUsers" class="assignment-section">
                   <div class="assignment-title"><strong>部门调整</strong><span>仅可调整到启用部门，变更会触发策略版本更新</span></div>
                   <div class="assignment-controls">
                     <select v-model="departmentToAssign" aria-label="选择用户所属部门">
@@ -3197,7 +3206,7 @@ watch(securityTab, (tab) => {
                     <button class="permission-action grant" type="button" :disabled="!departmentToAssign || assignmentLoading" @click="changeUserDepartment">调整</button>
                   </div>
                 </div>
-                <div class="assignment-section">
+                <div v-if="canManageUsers" class="assignment-section">
                   <div class="assignment-title"><strong>角色分配</strong><span>仅可新增启用的普通角色；已停用角色仍可撤销，三员角色受保护</span></div>
                   <div class="assignment-controls">
                     <select v-model="roleToAssign" aria-label="选择要分配的角色">
@@ -3208,7 +3217,7 @@ watch(securityTab, (tab) => {
                   </div>
                   <div class="assignment-chips"><span v-for="code in (selectedUser?.roleCodes ?? [])" :key="code" class="assignment-chip" :class="{ 'assignment-chip-disabled': roles.find(item => item.roleCode === code)?.status === 'DISABLED' }"><span>{{ roles.find(item => item.roleCode === code)?.roleName || code }}<small v-if="roles.find(item => item.roleCode === code)?.status === 'DISABLED'">已停用</small></span><button type="button" :disabled="assignmentLoading" :aria-label="`撤销角色 ${code}`" @click="roleToAssign = code; changeUserAssignment('roles', false)">×</button></span><span v-if="!(selectedUser?.roleCodes?.length)" class="muted">尚未分配普通角色</span></div>
                 </div>
-                <div class="assignment-section">
+                <div v-if="canManageUsers" class="assignment-section">
                   <div class="assignment-title"><strong>岗位分配</strong><span>岗位必须属于用户当前部门</span></div>
                   <div class="assignment-controls">
                     <select v-model="positionToAssign" aria-label="选择要分配的岗位">
@@ -3222,28 +3231,28 @@ watch(securityTab, (tab) => {
 
                 <div v-if="setupLink" class="setup-link-panel"><strong>一次性初始化链接</strong><p>请通过受控渠道交付给用户。链接24小时有效，成功设置密码后立即失效。关闭此窗口后将不再显示。</p><input :value="setupLink" readonly aria-label="一次性初始化链接"><button class="primary-button" type="button" @click="copySetupLink">{{ setupTokenCopied ? '已复制' : '复制初始化链接' }}</button></div>
                 <div v-if="actionMessage" class="action-success" role="status">{{ actionMessage }}</div>
-                <div class="detail-footer"><span>状态变更将由服务端校验并记录审计</span><button v-if="selectedUser.status === 'PENDING'" class="permission-action grant" type="button" :disabled="setupTokenLoading" @click="reissueSetupLink">{{ setupTokenLoading ? '签发中…' : '重新签发初始化链接' }}</button><button v-if="selectedUser.status === 'ACTIVE'" class="permission-action grant" type="button" :disabled="loginUnlockLoading" @click="unlockUserLogin">{{ loginUnlockLoading ? '处理中…' : '解除登录临时锁定' }}</button><button v-if="selectedUser.status === 'ACTIVE' || selectedUser.status === 'DISABLED'" class="danger-button" :class="{ enable: selectedUser.status === 'DISABLED' }" type="button" :disabled="mutationLoading" @click="changeUserStatus">{{ mutationLoading ? '处理中…' : selectedUser.status === 'ACTIVE' ? '停用账号' : '启用账号' }}</button><span v-else class="muted">该状态暂不支持在此处直接切换</span></div>
+                <div class="detail-footer"><span>状态变更将由服务端校验并记录审计</span><button v-if="canManageUsers && selectedUser.status === 'PENDING'" class="permission-action grant" type="button" :disabled="setupTokenLoading" @click="reissueSetupLink">{{ setupTokenLoading ? '签发中…' : '重新签发初始化链接' }}</button><button v-if="canUnlockUsers && selectedUser.status === 'ACTIVE'" class="permission-action grant" type="button" :disabled="loginUnlockLoading" @click="unlockUserLogin">{{ loginUnlockLoading ? '处理中…' : '解除登录临时锁定' }}</button><button v-if="canManageUsers && (selectedUser.status === 'ACTIVE' || selectedUser.status === 'DISABLED')" class="danger-button" :class="{ enable: selectedUser.status === 'DISABLED' }" type="button" :disabled="mutationLoading" @click="changeUserStatus">{{ mutationLoading ? '处理中…' : selectedUser.status === 'ACTIVE' ? '停用账号' : '启用账号' }}</button><span v-else class="muted">该状态暂不支持在此处直接切换</span></div>
               </template>
             </section>
           </div>
           </template>
           <template v-else-if="identityTab === 'departments'">
-            <div class="page-toolbar"><div><h2>部门目录</h2><p>维护组织层级。存在成员或启用子部门时，部门不能停用。</p></div><button class="primary-button" type="button" :disabled="organizationLoading" @click="createDepartment">新建部门</button></div>
+            <div class="page-toolbar"><div><h2>部门目录</h2><p>维护组织层级。存在成员或启用子部门时，部门不能停用。</p></div><button v-if="canManageDepartments" class="primary-button" type="button" :disabled="organizationLoading" @click="createDepartment">新建部门</button></div>
             <div v-if="organizationError" class="feedback error-feedback" role="alert"><strong>部门操作未完成</strong><p>{{ organizationError }}</p></div>
             <div v-if="organizationMessage" class="action-success" role="status">{{ organizationMessage }}</div>
             <div class="table-panel"><div class="table-meta"><span>部门列表</span><span>{{ organizationLoading ? '正在加载…' : `共 ${departments.length} 个部门` }}</span></div>
               <div class="table-scroll"><table><thead><tr><th>部门</th><th>上级部门</th><th>成员数</th><th>状态</th><th>操作</th></tr></thead><tbody>
-                <tr v-for="department in departments" :key="department.id"><td><strong>{{ department.departmentName }}</strong><div class="muted">{{ department.departmentCode }} · #{{ department.id }}</div></td><td>{{ department.parentName || '顶级部门' }}</td><td>{{ department.userCount }}</td><td><span class="user-status" :class="department.status.toLowerCase()">{{ department.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td><td><button class="text-button" type="button" @click="editDepartment(department)">编辑</button><button class="text-button danger-text" type="button" :disabled="department.status !== 'ACTIVE'" @click="disableDepartment(department)">停用</button></td></tr>
+                <tr v-for="department in departments" :key="department.id"><td><strong>{{ department.departmentName }}</strong><div class="muted">{{ department.departmentCode }} · #{{ department.id }}</div></td><td>{{ department.parentName || '顶级部门' }}</td><td>{{ department.userCount }}</td><td><span class="user-status" :class="department.status.toLowerCase()">{{ department.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td><td><button v-if="canManageDepartments" class="text-button" type="button" @click="editDepartment(department)">编辑</button><button v-if="canManageDepartments" class="text-button danger-text" type="button" :disabled="department.status !== 'ACTIVE'" @click="disableDepartment(department)">停用</button></td></tr>
                 <tr v-if="!departments.length"><td colspan="5" class="empty-state">暂无部门，请创建第一个部门。</td></tr>
               </tbody></table></div></div>
           </template>
           <template v-else-if="identityTab === 'positions'">
-            <div class="page-toolbar"><div><h2>岗位目录</h2><p>岗位归属于部门。仍有人员任职的岗位不能停用。</p></div><button class="primary-button" type="button" :disabled="organizationLoading" @click="createPosition">新建岗位</button></div>
+            <div class="page-toolbar"><div><h2>岗位目录</h2><p>岗位归属于部门。仍有人员任职的岗位不能停用。</p></div><button v-if="canManagePositions" class="primary-button" type="button" :disabled="organizationLoading" @click="createPosition">新建岗位</button></div>
             <div v-if="organizationError" class="feedback error-feedback" role="alert"><strong>岗位操作未完成</strong><p>{{ organizationError }}</p></div>
             <div v-if="organizationMessage" class="action-success" role="status">{{ organizationMessage }}</div>
             <div class="table-panel"><div class="table-meta"><span>岗位列表</span><span>{{ organizationLoading ? '正在加载…' : `共 ${positions.length} 个岗位` }}</span></div>
               <div class="table-scroll"><table><thead><tr><th>岗位</th><th>所属部门</th><th>任职人数</th><th>状态</th><th>操作</th></tr></thead><tbody>
-                <tr v-for="position in positions" :key="position.id"><td><strong>{{ position.positionName }}</strong><div class="muted">{{ position.positionCode }} · #{{ position.id }}</div></td><td>{{ position.departmentName }}</td><td>{{ position.userCount }}</td><td><span class="user-status" :class="position.status.toLowerCase()">{{ position.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td><td><button class="text-button" type="button" @click="editPosition(position)">编辑</button><button class="text-button danger-text" type="button" :disabled="position.status !== 'ACTIVE'" @click="disablePosition(position)">停用</button></td></tr>
+                <tr v-for="position in positions" :key="position.id"><td><strong>{{ position.positionName }}</strong><div class="muted">{{ position.positionCode }} · #{{ position.id }}</div></td><td>{{ position.departmentName }}</td><td>{{ position.userCount }}</td><td><span class="user-status" :class="position.status.toLowerCase()">{{ position.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td><td><button v-if="canManagePositions" class="text-button" type="button" @click="editPosition(position)">编辑</button><button v-if="canManagePositions" class="text-button danger-text" type="button" :disabled="position.status !== 'ACTIVE'" @click="disablePosition(position)">停用</button></td></tr>
                 <tr v-if="!positions.length"><td colspan="5" class="empty-state">暂无岗位，请创建第一个岗位。</td></tr>
               </tbody></table></div></div>
           </template>
@@ -3278,7 +3287,7 @@ watch(securityTab, (tab) => {
                     <div><span class="detail-kicker">ROLE PERMISSIONS</span><h2>{{ selectedRole.role.roleName }}</h2><p>{{ selectedRole.role.roleCode }} · {{ selectedRole.permissions.length }} 项已授权</p></div>
                     <span v-if="selectedRole.role.privileged" class="protected-label">三员保护角色</span>
                     <span v-else class="editable-label">{{ selectedRole.role.status === 'ACTIVE' ? '普通角色 · 已启用' : '普通角色 · 已停用' }}</span>
-                    <button v-if="!selectedRole.role.privileged" class="permission-action" type="button" :disabled="roleSaving" @click="changeRoleStatus(selectedRole.role)">{{ roleSaving ? '处理中…' : selectedRole.role.status === 'ACTIVE' ? '停用角色' : '启用角色' }}</button>
+                    <button v-if="canManageRoles && !selectedRole.role.privileged" class="permission-action" type="button" :disabled="roleSaving" @click="changeRoleStatus(selectedRole.role)">{{ roleSaving ? '处理中…' : selectedRole.role.status === 'ACTIVE' ? '停用角色' : '启用角色' }}</button>
                   </div>
                   <div v-if="roleMessage" class="action-success" role="status">{{ roleMessage }}</div>
                   <div v-if="selectedRole.role.privileged" class="protected-note">该角色属于三员分立体系。为避免职责冲突，不能在普通角色工作台中修改其权限。</div>
@@ -3303,8 +3312,8 @@ watch(securityTab, (tab) => {
                     <div class="permission-group-title"><strong>{{ group }}</strong><span>{{ items.filter(item => assignedPermissionCodes.has(item.permissionCode)).length }} / {{ items.length }} 已授权</span></div>
                     <div v-for="permission in items" :key="permission.permissionCode" class="permission-row">
                       <div class="permission-description"><strong>{{ permission.permissionName }}</strong><small>{{ permission.permissionCode }}</small><span>{{ permission.description }}</span></div>
-                      <button v-if="assignedPermissionCodes.has(permission.permissionCode)" class="permission-action revoke" type="button" :disabled="selectedRole.role.privileged || roleSaving" @click="changeRolePermission(permission, false)">{{ roleSaving ? '处理中…' : '撤销' }}</button>
-                      <button v-else class="permission-action grant" type="button" :disabled="selectedRole.role.privileged || roleSaving" @click="changeRolePermission(permission, true)">{{ roleSaving ? '处理中…' : '授予' }}</button>
+                      <button v-if="canManageRoles && assignedPermissionCodes.has(permission.permissionCode)" class="permission-action revoke" type="button" :disabled="selectedRole.role.privileged || roleSaving" @click="changeRolePermission(permission, false)">{{ roleSaving ? '处理中…' : '撤销' }}</button>
+                      <button v-else-if="canManageRoles" class="permission-action grant" type="button" :disabled="selectedRole.role.privileged || roleSaving" @click="changeRolePermission(permission, true)">{{ roleSaving ? '处理中…' : '授予' }}</button>
                     </div>
                   </div>
                   <p class="security-note">权限变更由服务端实时校验操作者权限，并与审计事件在同一事务中提交。重复授权或撤销不会产生重复审计记录。</p>
