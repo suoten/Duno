@@ -395,8 +395,9 @@ public class ModelRecordQueryService {
 
     @Transactional
     public CleanupBatch createCleanupBatch(long modelId) {
-        lockModelRow(modelId);
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        lockModelRow(modelId);
+        context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
         if (!context.scope().all() && ((!context.scope().department() && !context.scope().departmentTree())
                 || context.scope().departmentId() == null)) {
             throw new IdentityAccessDeniedException("仅 SELF 数据范围无法安全建立独立清理审批，请先配置部门或全部数据范围");
@@ -506,8 +507,9 @@ public class ModelRecordQueryService {
                 SELECT model_id FROM duno_data_model_cleanup_batch WHERE id = ?
                 """, rs -> rs.next() ? rs.getLong(1) : null, cleanupBatchId);
         if (modelId == null) throw new IllegalArgumentException("清理批次不存在");
-        lockModelRow(modelId);
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        lockModelRow(modelId);
+        context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
         Map<String, Object> batch;
         try {
             batch = jdbc.queryForMap("""
@@ -584,7 +586,7 @@ public class ModelRecordQueryService {
                        b.candidate_count, b.requested_by, b.requested_at,
                        b.requester_department_id, b.requester_scope_all, b.requester_scope_department,
                        b.requester_scope_department_tree,
-                       d.decision, d.decided_by, d.decided_at, b.candidate_snapshot::text AS candidate_snapshot
+                       d.decision, d.decided_by, d.decided_at
                   FROM duno_data_model_cleanup_batch b
                   JOIN duno_data_model_retention_policy_version p ON p.id = b.retention_policy_version_id
                   LEFT JOIN duno_data_model_cleanup_batch_decision d ON d.cleanup_batch_id = b.id
@@ -635,7 +637,7 @@ public class ModelRecordQueryService {
                 rs.getLong("id"), rs.getLong("version"), rs.getInt("minimum_age_days")) : null, modelId);
     }
 
-    private static void requireSameCleanupScope(
+    static void requireSameCleanupScope(
             Map<String, Object> batch, UserDataScopeService.UserScope scope) {
         boolean all = Boolean.TRUE.equals(batch.get("requester_scope_all"));
         if (all) {
