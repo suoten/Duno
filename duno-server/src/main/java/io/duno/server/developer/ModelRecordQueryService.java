@@ -1091,7 +1091,6 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
-    @Transactional
     public RelationOptions relationOptions(long modelId, String relationCode) {
         validateModelId(modelId);
         if (relationCode == null || !relationCode.matches("[a-z][a-z0-9_]{0,47}")) {
@@ -1141,6 +1140,7 @@ public class ModelRecordQueryService {
                 labelField == null ? null : labelField.fieldCode(), options);
     }
 
+    @Transactional(readOnly = true)
     public RelationRecord getRelation(long modelId, long recordId, String relationCode) {
         validateRecordIds(modelId, recordId);
         if (relationCode == null || !relationCode.matches("[a-z][a-z0-9_]{0,47}")) {
