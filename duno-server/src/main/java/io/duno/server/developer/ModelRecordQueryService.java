@@ -1090,12 +1090,16 @@ public class ModelRecordQueryService {
         return immutableRows(rows).get(0);
     }
 
-    @Transactional
-    public RelationOptions relationOptions(long modelId, String relationCode) {
+    @Transactional(readOnly = true)
+    public RelationOptions relationOptions(long modelId, String relationCode, String query, int page, int pageSize) {
         validateModelId(modelId);
         if (relationCode == null || !relationCode.matches("[a-z][a-z0-9_]{0,47}")) {
             throw new IllegalArgumentException("关联编码无效");
         }
+        String search = query == null ? "" : query.trim();
+        if (search.length() > 100) throw new IllegalArgumentException("关联搜索关键词不能超过 100 个字符");
+        if (page < 1 || page > 1_000_000) throw new IllegalArgumentException("关联选项页码无效");
+        if (pageSize < 1 || pageSize > 100) throw new IllegalArgumentException("关联选项分页大小必须为 1 至 100");
         ModelContext source = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
         DataModelRelationService.RelationDefinition relation = source.contract().relations().stream()
                 .filter(item -> relationCode.equals(item.relationCode()))
@@ -1119,14 +1123,22 @@ public class ModelRecordQueryService {
                 ? "target_row.\"id\"" : "target_row.\"" + relation.targetFieldCode() + "\"";
         String labelColumn = labelField == null ? valueColumn
                 : "target_row.\"" + labelField.fieldCode() + "\"";
+        String searchColumn = labelColumn;
         ModelRecordDataScopeSql.SqlPredicate targetScope =
                 ModelRecordDataScopeSql.forAlias("target_row", target.scope());
-        String sql = "SELECT " + valueColumn + " AS option_value, " + labelColumn
-                + " AS option_label FROM \"" + target.contract().tableName() + "\" target_row"
+        String fromWhere = " FROM \"" + target.contract().tableName() + "\" target_row"
                 + " WHERE (" + targetScope.sql() + ") AND " + activeRecordPredicate("target_row")
-                + " ORDER BY target_row.\"id\" DESC LIMIT 50";
-        List<Object> parameters = new ArrayList<>(targetScope.parameters());
-        parameters.add(target.modelId());
+                + " AND CAST(" + searchColumn + " AS TEXT) ILIKE ?";
+        List<Object> countParameters = new ArrayList<>(targetScope.parameters());
+        countParameters.add(target.modelId());
+        countParameters.add("%" + search + "%");
+        Long total = jdbc.queryForObject("SELECT COUNT(*)" + fromWhere, Long.class, countParameters.toArray());
+        String sql = "SELECT " + valueColumn + " AS option_value, " + labelColumn
+                + " AS option_label" + fromWhere
+                + " ORDER BY target_row.\"id\" DESC LIMIT ? OFFSET ?";
+        List<Object> parameters = new ArrayList<>(countParameters);
+        parameters.add(pageSize);
+        parameters.add((long) (page - 1) * pageSize);
         List<RelationOption> options = jdbc.query(sql, (rs, rowNum) -> {
             Object value = rs.getObject("option_value");
             Object label = rs.getObject("option_label");
@@ -1137,7 +1149,7 @@ public class ModelRecordQueryService {
                     List.of(labelField.fieldCode()), List.of(), options.size());
         }
         return new RelationOptions(relationCode, relation.targetModelId(), relation.targetFieldCode(),
-                labelField == null ? null : labelField.fieldCode(), options);
+                labelField == null ? null : labelField.fieldCode(), page, pageSize, total == null ? 0 : total, options);
     }
 
     @Transactional(readOnly = true)
@@ -1912,7 +1924,8 @@ public class ModelRecordQueryService {
     public record CreatedRecord(long recordId, long version) { }
     public record RelationOption(Object value, String label) { }
     public record RelationOptions(String relationCode, long targetModelId, String targetFieldCode,
-                                  String labelFieldCode, List<RelationOption> options) {
+                                  String labelFieldCode, int page, int pageSize, long total,
+                                  List<RelationOption> options) {
         public RelationOptions { options = List.copyOf(options); }
     }
     public record RelationRecord(String relationCode, long targetModelId, Map<String, Object> targetRecord,
