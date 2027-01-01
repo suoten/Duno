@@ -445,6 +445,30 @@ const menuError = ref('')
 const menuMessage = ref('')
 const availableMenuPageKeys = computed(() => ['overview', 'identity', 'security', 'developer', 'backups', 'audit']
   .filter((pageKey) => !menuRecords.value.some((item) => item.pageKey === pageKey)))
+type MenuTreeRow = MenuRecord & { depth: number; parentLabel: string | null }
+const menuTreeRows = computed<MenuTreeRow[]>(() => {
+  const children = new Map<number | null, MenuRecord[]>()
+  for (const item of menuRecords.value) {
+    const siblings = children.get(item.parentId) ?? []
+    siblings.push(item)
+    children.set(item.parentId, siblings)
+  }
+  for (const siblings of children.values()) siblings.sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+  const rows: MenuTreeRow[] = []
+  const visited = new Set<number>()
+  const append = (item: MenuRecord, depth: number) => {
+    if (visited.has(item.id)) return
+    visited.add(item.id)
+    const parentLabel = item.parentId === null ? null
+      : menuRecords.value.find((candidate) => candidate.id === item.parentId)?.label ?? '父级缺失'
+    rows.push({ ...item, depth, parentLabel })
+    for (const child of children.get(item.id) ?? []) append(child, depth + 1)
+  }
+  for (const root of children.get(null) ?? []) append(root, 0)
+  // Keep malformed legacy rows visible to administrators rather than silently hiding them.
+  for (const item of menuRecords.value) append(item, 0)
+  return rows
+})
 type UserSession = { sessionToken: string; createdAt: string; lastSeenAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null; revoked: boolean; current: boolean }
 const userSessions = ref<UserSession[]>([])
 const sessionsLoading = ref(false)
@@ -3283,12 +3307,12 @@ watch(securityTab, (tab) => {
             </div>
             <div v-if="menuError" class="feedback error-feedback" role="alert"><strong>菜单管理暂不可用</strong><p>{{ menuError }}</p></div>
             <div v-if="menuMessage" class="feedback success-feedback" role="status">{{ menuMessage }}</div>
-            <div class="table-scroll"><table><thead><tr><th>菜单</th><th>页面</th><th>所需权限</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
-              <tr v-for="item in menuRecords" :key="item.code">
-                <td><strong>{{ item.label }}</strong><div class="muted">{{ item.code }} · #{{ item.id }}</div></td>
+            <div class="table-scroll"><table><thead><tr><th>菜单树 / 父级</th><th>页面</th><th>所需权限</th><th>同级排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
+              <tr v-for="item in menuTreeRows" :key="item.code">
+                <td><div :style="{ paddingLeft: (item.depth * 22) + 'px' }"><strong>{{ item.depth ? '↳ ' : '◆ ' }}{{ item.label }}</strong><div class="muted">{{ item.code }} · #{{ item.id }}<span v-if="item.parentLabel"> · 父级：{{ item.parentLabel }}</span></div></div></td>
                 <td>{{ item.pageKey }}</td><td>{{ item.requiredPermissionCodes.length ? item.requiredPermissionCodes.join(item.permissionMatchMode === 'ALL' ? ' + ' : ' / ') : '登录可见' }}<div v-if="item.requiredPermissionCodes.length" class="muted">{{ item.permissionMatchMode === 'ALL' ? '必须全部满足' : '满足任意一项' }}</div></td><td>{{ item.sortOrder }}</td>
                 <td><span class="user-status" :class="item.status.toLowerCase()">{{ item.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td>
-                <td><button v-if="canManageMenus" class="text-button" type="button" @click="editMenuItem(item)">编辑</button><button v-if="canManageMenus" class="text-button" type="button" @click="toggleMenuItem(item)">{{ item.status === 'ACTIVE' ? '停用' : '启用' }}</button></td>
+                <td><button v-if="canManageMenus" class="text-button" type="button" @click="editMenuItem(item)">编辑 / 调整父级</button><button v-if="canManageMenus" class="text-button" type="button" @click="toggleMenuItem(item)">{{ item.status === 'ACTIVE' ? '停用' : '启用' }}</button></td>
               </tr>
               <tr v-if="!menuRecords.length"><td colspan="6" class="empty-state">暂无菜单配置。</td></tr>
             </tbody></table></div>
