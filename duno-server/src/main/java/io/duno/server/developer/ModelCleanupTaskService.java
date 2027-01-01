@@ -56,6 +56,9 @@ public class ModelCleanupTaskService {
         if (!Boolean.FALSE.equals(auth.get("physical_deletion_enabled"))) {
             throw new IllegalStateException("当前授权未保持物理删除关闭状态，拒绝创建准备任务");
         }
+        if (scope.actorId() == ((Number) auth.get("authorized_by")).longValue()) {
+            throw new IdentityAccessDeniedException("准备任务创建人必须区别于执行授权人");
+        }
         Long taskId = jdbc.queryForObject("""
                 INSERT INTO duno_data_model_cleanup_task
                     (cleanup_batch_id, execution_authorization_id, created_by, task_note)
