@@ -31,7 +31,7 @@ public class PageRegistryController {
     public ApiResponse<PageRegistryService.PageRecord> create(
             @Valid @RequestBody PageCreateRequest body, HttpServletRequest request) {
         return ApiResponse.ok(pages.create(new PageRegistryService.PageWrite(
-                body.pageKey(), body.routePath(), body.componentKey(), body.label())), traceId(request));
+                body.pageKey(), body.routePath(), body.componentKey(), body.modelId(), body.label())), traceId(request));
     }
 
     @PutMapping("/{pageKey}")
@@ -52,6 +52,7 @@ public class PageRegistryController {
     public record PageCreateRequest(@NotBlank @Size(max = 64) String pageKey,
                                     @NotBlank @Size(max = 160) String routePath,
                                     @NotBlank @Size(max = 32) String componentKey,
+                                    Long modelId,
                                     @NotBlank @Size(max = 128) String label) { }
     public record PageUpdateRequest(@Min(0) long expectedVersion,
                                     @NotBlank @Size(max = 160) String routePath,
