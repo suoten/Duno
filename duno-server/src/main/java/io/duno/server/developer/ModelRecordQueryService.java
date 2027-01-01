@@ -556,7 +556,8 @@ public class ModelRecordQueryService {
         } catch (java.io.IOException impossible) {
             throw new IllegalStateException("无法序列化清理预检阻断项", impossible);
         }
-        Long approvalId = (Long) batch.get("approval_id");
+        Object approvalValue = batch.get("approval_id");
+        Long approvalId = approvalValue instanceof Number number ? number.longValue() : null;
         Long preflightId = jdbc.queryForObject("""
                 INSERT INTO duno_data_model_cleanup_preflight
                     (cleanup_batch_id, cleanup_batch_decision_id, model_id, retention_policy_version_id,
@@ -581,7 +582,7 @@ public class ModelRecordQueryService {
                 status, blockers, context.scope().actorId(), OffsetDateTime.now(), false);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<CleanupPreflight> cleanupPreflights(long modelId, long cleanupBatchId) {
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
         Map<String, Object> batch;
