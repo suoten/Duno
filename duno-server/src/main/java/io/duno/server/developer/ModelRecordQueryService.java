@@ -144,9 +144,10 @@ public class ModelRecordQueryService {
         List<String> predicates = columns.stream()
                 .map(column -> "LOWER(CAST(" + column + " AS TEXT)) LIKE ? ESCAPE '!'")
                 .toList();
+        String sql = predicates.size() == 1 ? predicates.get(0)
+                : predicates.stream().collect(java.util.stream.Collectors.joining(" OR ", "(", ")"));
         return new RelationOptionsSearchPredicate(
-                predicates.stream().collect(java.util.stream.Collectors.joining(" OR ", "(", ")")),
-                predicates.stream().map(ignored -> (Object) pattern).toList());
+                sql, predicates.stream().map(ignored -> (Object) pattern).toList());
     }
 
     record RelationOptionsSearchPredicate(String sql, List<Object> parameters) {}
