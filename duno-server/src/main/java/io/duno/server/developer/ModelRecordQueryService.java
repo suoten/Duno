@@ -724,6 +724,123 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
+    public CleanupExecutionAuthorization authorizeCleanupExecution(long modelId, long cleanupBatchId, String note) {
+        validateModelId(modelId);
+        if (cleanupBatchId < 1) throw new IllegalArgumentException("清理批次 ID 无效");
+        if (note == null || note.isBlank() || note.length() > 1000) {
+            throw new IllegalArgumentException("授权说明不能为空且不能超过1000个字符");
+        }
+        authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_MANAGE);
+        lockModelRow(modelId);
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        Map<String, Object> batch;
+        try {
+            batch = jdbc.queryForMap("""
+                    SELECT b.id, b.model_id, b.retention_policy_version_id, b.release_number,
+                           b.release_sha256, b.minimum_age_days, b.snapshot_sha256,
+                           b.candidate_count, b.candidate_snapshot::text AS candidate_snapshot,
+                           b.requested_by, b.requester_department_id, b.requester_scope_all,
+                           b.requester_scope_department, b.requester_scope_department_tree,
+                           d.id AS decision_id, d.decision, d.decided_by
+                      FROM duno_data_model_cleanup_batch b
+                      LEFT JOIN duno_data_model_cleanup_batch_decision d ON d.cleanup_batch_id = b.id
+                     WHERE b.id = ? AND b.model_id = ?
+                     FOR UPDATE OF b
+                    """, cleanupBatchId, modelId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("清理批次不存在");
+        }
+        requireSameCleanupScope(batch, context.scope());
+        if (!"APPROVED".equals(stringValue(batch.get("decision")))) {
+            throw new IllegalStateException("只有已批准的清理批次才能申请独立执行授权");
+        }
+        long policyId = ((Number) batch.get("retention_policy_version_id")).longValue();
+        long releaseNumber = ((Number) batch.get("release_number")).longValue();
+        String releaseDigest = stringValue(batch.get("release_sha256")).trim();
+        String snapshotDigest = stringValue(batch.get("snapshot_sha256")).trim();
+        int candidateCount = ((Number) batch.get("candidate_count")).intValue();
+        if (releaseNumber != context.contract().releaseNumber()
+                || !releaseDigest.equals(context.contract().releaseSha256())) {
+            throw new CleanupBatchStaleException("模型发布版本已变化，拒绝创建执行授权");
+        }
+        RetentionPolicyReference latestPolicy = latestApprovedRetentionPolicy(modelId);
+        if (latestPolicy == null || latestPolicy.id() != policyId) {
+            throw new CleanupBatchStaleException("保留期限策略已变化，拒绝创建执行授权");
+        }
+        String storedSnapshot = stringValue(batch.get("candidate_snapshot"));
+        if (!snapshotDigest.equals(sha256(canonicalCandidateSnapshot(storedSnapshot)))) {
+            throw new CleanupBatchStaleException("已批准候选快照完整性校验失败，拒绝创建执行授权");
+        }
+
+        Map<String, Object> preflight;
+        try {
+            preflight = jdbc.queryForMap("""
+                    SELECT id, cleanup_batch_decision_id, preflight_status,
+                           approved_snapshot_sha256, checked_snapshot_sha256,
+                           checked_candidate_count, performed_by, physical_deletion_enabled
+                      FROM duno_data_model_cleanup_preflight
+                     WHERE cleanup_batch_id = ?
+                     ORDER BY performed_at DESC, id DESC LIMIT 1
+                    """, cleanupBatchId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalStateException("清理批次尚无二阶段复核证据");
+        }
+        long decisionId = ((Number) batch.get("decision_id")).longValue();
+        if (!"READY_FOR_REVIEW".equals(stringValue(preflight.get("preflight_status")))
+                || ((Number) preflight.get("cleanup_batch_decision_id")).longValue() != decisionId
+                || !snapshotDigest.equals(stringValue(preflight.get("approved_snapshot_sha256")).trim())
+                || !snapshotDigest.equals(stringValue(preflight.get("checked_snapshot_sha256")).trim())
+                || ((Number) preflight.get("checked_candidate_count")).intValue() != candidateCount
+                || !Boolean.FALSE.equals(preflight.get("physical_deletion_enabled"))) {
+            throw new IllegalStateException("最新清理复核未通过或已不再匹配已批准批次");
+        }
+
+        List<DeletedRetentionCandidate> current = queryRetentionCandidates(
+                context, ((Number) batch.get("minimum_age_days")).intValue(), 5001);
+        String currentSnapshot;
+        try {
+            currentSnapshot = JSON.writeValueAsString(current);
+        } catch (java.io.IOException impossible) {
+            throw new IllegalStateException("无法重新计算清理候选快照", impossible);
+        }
+        if (current.size() > 5000 || current.size() != candidateCount
+                || !snapshotDigest.equals(sha256(currentSnapshot))) {
+            throw new CleanupBatchStaleException("当前清理候选已变化，拒绝创建执行授权；请重新生成批次并复核");
+        }
+
+        CleanupExecutionAuthorization result = jdbc.queryForObject("""
+                INSERT INTO duno_data_model_cleanup_execution_authorization
+                    (cleanup_batch_id, cleanup_preflight_id, cleanup_batch_decision_id, model_id,
+                     retention_policy_version_id, release_number, release_sha256, snapshot_sha256,
+                     candidate_count, authorized_by, authorization_note, physical_deletion_enabled)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)
+                RETURNING id, cleanup_batch_id, cleanup_preflight_id, cleanup_batch_decision_id,
+                          model_id, retention_policy_version_id, release_number, release_sha256,
+                          snapshot_sha256, candidate_count, authorized_by, authorized_at,
+                          authorization_note, physical_deletion_enabled
+                """, (rs, rowNum) -> new CleanupExecutionAuthorization(
+                rs.getLong("id"), rs.getLong("cleanup_batch_id"), rs.getLong("cleanup_preflight_id"),
+                rs.getLong("cleanup_batch_decision_id"), rs.getLong("model_id"),
+                rs.getLong("retention_policy_version_id"), rs.getInt("release_number"),
+                rs.getString("release_sha256").trim(), rs.getString("snapshot_sha256").trim(),
+                rs.getInt("candidate_count"), rs.getLong("authorized_by"),
+                rs.getObject("authorized_at", OffsetDateTime.class), rs.getString("authorization_note"),
+                rs.getBoolean("physical_deletion_enabled")),
+                cleanupBatchId, ((Number) preflight.get("id")).longValue(), decisionId, modelId,
+                policyId, releaseNumber, releaseDigest, snapshotDigest, candidateCount,
+                context.scope().actorId(), note.trim());
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('DATA_MODEL_CLEANUP_EXECUTION_AUTHORIZED', ?, ?, jsonb_build_object(
+                    'modelId', ?, 'cleanupBatchId', ?, 'executionAuthorizationId', ?,
+                    'preflightId', ?, 'candidateCount', ?, 'snapshotSha256', ?,
+                    'physicalDeletionEnabled', FALSE))
+                """, context.scope().actorId(), context.scope().actorId(), modelId,
+                cleanupBatchId, result.id(), result.cleanupPreflightId(), candidateCount, snapshotDigest);
+        return result;
+    }
+
+    @Transactional
     public List<CleanupBatch> cleanupBatches(long modelId) {
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
         List<CleanupBatch> batches = jdbc.query("""
@@ -1727,6 +1844,12 @@ public class ModelRecordQueryService {
                                     boolean physicalDeletionEnabled) {
         public CleanupPreflight { blockers = List.copyOf(blockers); }
     }
+    public record CleanupExecutionAuthorization(long id, long cleanupBatchId, long cleanupPreflightId,
+                                                long cleanupBatchDecisionId, long modelId,
+                                                long retentionPolicyVersionId, int releaseNumber,
+                                                String releaseSha256, String snapshotSha256, int candidateCount,
+                                                long authorizedBy, OffsetDateTime authorizedAt,
+                                                String authorizationNote, boolean physicalDeletionEnabled) { }
     public record CleanupBatchDecision(long id, long cleanupBatchId, String decision, long decidedBy,
                                        OffsetDateTime decidedAt, String decisionNote) { }
     public record RetentionPolicyVersion(long id, long modelId, long version, int minimumAgeDays,
