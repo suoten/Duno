@@ -58,24 +58,32 @@ public class ModelRecordQueryService {
 
     @Transactional
     public RecordPage list(long modelId, int page, int pageSize) {
+        return list(modelId, page, pageSize, "");
+    }
+
+    public RecordPage list(long modelId, int page, int pageSize, String query) {
         validatePage(modelId, page, pageSize);
+        String search = query == null ? "" : query.trim();
+        if (search.length() > 100) throw new IllegalArgumentException("记录搜索关键词不能超过 100 个字符");
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.READ);
-        ModelRecordDataScopeSql.SqlPredicate predicate =
+        ModelRecordDataScopeSql.SqlPredicate scopePredicate =
                 ModelRecordDataScopeSql.forAlias("record_row", context.scope());
+        FieldReadSelection fieldSelection = readableFields(context.contract());
+        RecordSearchPredicate searchPredicate = recordSearchPredicate(fieldSelection.fields(), search);
         String active = activeRecordPredicate("record_row");
-        String from = " FROM \"" + context.contract().tableName()
-                + "\" record_row WHERE (" + predicate.sql() + ") AND " + active;
-        List<Object> countParameters = new ArrayList<>(predicate.parameters());
+        String where = "(" + scopePredicate.sql() + ") AND " + active + " AND (" + searchPredicate.sql() + ")";
+        String from = " FROM \"" + context.contract().tableName() + "\" record_row WHERE " + where;
+        List<Object> countParameters = new ArrayList<>(scopePredicate.parameters());
         countParameters.add(modelId);
+        countParameters.addAll(searchPredicate.parameters());
         Long total = jdbc.queryForObject("SELECT COUNT(*)" + from, Long.class, countParameters.toArray());
         if (total == null) total = 0L;
 
         long offset = Math.multiplyExact((long) page - 1L, pageSize);
-        FieldReadSelection fieldSelection = readableFields(context.contract());
-        String select = buildSelectSql(context.contract().tableName(),
-                fieldSelection.fields(), "(" + predicate.sql() + ") AND " + active);
-        List<Object> queryParameters = new ArrayList<>(predicate.parameters());
+        String select = buildSelectSql(context.contract().tableName(), fieldSelection.fields(), where);
+        List<Object> queryParameters = new ArrayList<>(scopePredicate.parameters());
         queryParameters.add(modelId);
+        queryParameters.addAll(searchPredicate.parameters());
         queryParameters.add(pageSize);
         queryParameters.add(offset);
         List<Map<String, Object>> rows = immutableRows(jdbc.queryForList(select, queryParameters.toArray()));
@@ -87,6 +95,29 @@ public class ModelRecordQueryService {
                 context.contract().releaseSha256(), page, pageSize, total, rows,
                 fieldSelection.redactedFields());
     }
+
+    static RecordSearchPredicate recordSearchPredicate(
+            List<DataModelDraftService.FieldDefinition> readableFields, String query) {
+        if (query == null || query.isBlank()) return new RecordSearchPredicate("TRUE", List.of());
+        String normalized = query.trim();
+        if (normalized.length() > 100) throw new IllegalArgumentException("记录搜索关键词不能超过 100 个字符");
+        List<String> searchable = readableFields.stream()
+                .filter(field -> "STRING".equals(field.fieldType()) || "TEXT".equals(field.fieldType()))
+                .map(DataModelDraftService.FieldDefinition::fieldCode)
+                .filter(code -> code != null && code.matches("[a-z][a-z0-9_]{0,47}"))
+                .toList();
+        if (searchable.isEmpty()) return new RecordSearchPredicate("FALSE", List.of());
+        String sql = searchable.stream()
+                .map(code -> "LOWER(CAST(record_row.\"" + code + "\" AS TEXT)) LIKE ? ESCAPE '!'")
+                .collect(java.util.stream.Collectors.joining(" OR ", "(", ")"));
+        String escaped = normalized.toLowerCase(java.util.Locale.ROOT)
+                .replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        List<Object> parameters = searchable.stream().map(ignored -> "%" + escaped + "%")
+                .map(value -> (Object) value).toList();
+        return new RecordSearchPredicate(sql, parameters);
+    }
+
+    record RecordSearchPredicate(String sql, List<Object> parameters) {}
 
     @Transactional
     public DeletedRecordPage listDeleted(long modelId, int page, int pageSize) {
