@@ -1571,13 +1571,13 @@ public class ModelRecordQueryService {
                 || targetActivePredicate == null || targetActivePredicate.isBlank()) {
             throw new IllegalArgumentException("恢复关联完整性条件无效");
         }
-        String targetValue = targetAlias + ".\\"" + targetFieldCode + "\\"";
+        String targetValue = targetAlias + ".\"" + targetFieldCode + "\"";
         String selfReference = allowSelfReference
-                ? " OR " + targetAlias + ".\\"id\\" = record_row.\\"id\\""
+                ? " OR " + targetAlias + ".\"id\" = record_row.\"id\""
                 : "";
-        return "(record_row.\\"" + sourceFieldCode + "\\" IS NULL OR EXISTS (SELECT 1 FROM \\"" 
-                + targetTable + "\\" " + targetAlias + " WHERE " + targetValue
-                + " = record_row.\\"" + sourceFieldCode + "\\" AND (" + targetScopePredicate
+        return "(record_row.\"" + sourceFieldCode + "\" IS NULL OR EXISTS (SELECT 1 FROM \""
+                + targetTable + "\" " + targetAlias + " WHERE " + targetValue
+                + " = record_row.\"" + sourceFieldCode + "\" AND (" + targetScopePredicate
                 + ") AND (" + targetActivePredicate + selfReference + ")))";
     }
 
