@@ -38,7 +38,7 @@ BEGIN
 
     BEGIN
         UPDATE duno_page_registry
-           SET route_path = '/app/changed', row_version = 3
+           SET route_path = '/app/changed', row_version = 2
          WHERE page_key = 'ci_registry_probe';
         RAISE EXCEPTION 'Expected row version to advance exactly once';
     EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
