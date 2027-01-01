@@ -1511,7 +1511,7 @@ type RuntimeRecordPage = { modelId: number; modelCode: string; releaseNumber: nu
 type RuntimeRelationOptions = { relationCode: string; targetModelId: number; targetFieldCode: string; labelFieldCode: string | null; page: number; pageSize: number; total: number; options: { value: unknown; label: string }[] }
 type RuntimeRelationRecord = { relationCode: string; targetModelId: number; targetRecord: Record<string, unknown> | null; redactedFields: string[] }
 type RuntimeRelationNavigatorNode = {
-  modelId: number; modelName: string; recordId: number; record: Record<string, unknown>
+  modelId: number; modelName: string; recordId: number; record: Record<string, unknown>; redactedFields: string[]
   fields: ModelCrudContract['fields']; relations: ModelCrudContract['relations']
 }
 const runtimeRecordPage = ref<RuntimeRecordPage | null>(null)
@@ -2376,7 +2376,7 @@ async function toggleRuntimeRecordRelations(record: Record<string, unknown>) {
   }
   runtimeRelationDetailsLoading.value = false
 }
-async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<string, unknown>, modelNameFallback: string) {
+async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<string, unknown>, modelNameFallback: string, redactedFields: string[] = []) {
   const recordId = Number(record.id)
   if (!Number.isSafeInteger(recordId) || recordId < 1) throw new Error('关联记录缺少有效记录编号，无法继续导航。')
   const releasesResponse = await fetch('/api/v1/developer/models/' + modelId + '/releases', {
@@ -2393,17 +2393,17 @@ async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<
   const contractBody = await contractResponse.json() as ApiEnvelope<ModelCrudContract>
   if (!contractResponse.ok || !contractBody.success) throw new Error(contractBody.message || '关联模型 CRUD 契约读取失败。')
   runtimeRelationNavigator.value = [...runtimeRelationNavigator.value, {
-    modelId, modelName: contractBody.data.modelName || modelNameFallback, recordId, record,
+    modelId, modelName: contractBody.data.modelName || modelNameFallback, recordId, record, redactedFields,
     fields: contractBody.data.fields, relations: contractBody.data.relations,
   }]
 }
 async function openRuntimeRelatedRecord(detail: RuntimeRelationRecord) {
-  if (!detail.targetRecord) return
+  if (!detail.targetRecord || runtimeRelationNavigatorLoading.value) return
   runtimeRelationNavigator.value = []
   runtimeRelationNavigatorError.value = ''
   runtimeRelationNavigatorLoading.value = true
   try {
-    await loadRuntimeRelationNavigatorNode(detail.targetModelId, detail.targetRecord, '关联模型 #' + detail.targetModelId)
+    await loadRuntimeRelationNavigatorNode(detail.targetModelId, detail.targetRecord, '关联模型 #' + detail.targetModelId, detail.redactedFields)
   } catch (cause) {
     runtimeRelationNavigatorError.value = cause instanceof Error ? cause.message : '关联记录导航失败。'
   } finally {
@@ -2422,7 +2422,7 @@ async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, rel
     const body = await response.json() as ApiEnvelope<RuntimeRelationRecord>
     if (!response.ok || !body.success) throw new Error(body.message || '下一层关联记录读取失败。')
     if (!body.data.targetRecord) throw new Error('该字段当前没有关联记录。')
-    await loadRuntimeRelationNavigatorNode(body.data.targetModelId, body.data.targetRecord, '关联模型 #' + body.data.targetModelId)
+    await loadRuntimeRelationNavigatorNode(body.data.targetModelId, body.data.targetRecord, '关联模型 #' + body.data.targetModelId, body.data.redactedFields)
   } catch (cause) {
     runtimeRelationNavigatorError.value = cause instanceof Error ? cause.message : '下一层关联记录读取失败。'
   } finally {
@@ -4720,7 +4720,7 @@ watch(securityTab, (tab) => {
                 <div class="model-migration-changes">
                   <div v-for="field in runtimeRelationNavigator[runtimeRelationNavigator.length - 1].fields" :key="field.fieldCode" class="model-migration-change">
                     <strong>{{ field.fieldName }}</strong>
-                    <span>{{ runtimeRelationNavigator[runtimeRelationNavigator.length - 1].record[field.fieldCode] === undefined ? (runtimeRelationNavigator[runtimeRelationNavigator.length - 1].record[field.fieldCode] === null ? '—' : '无读取权限或字段不可用') : String(runtimeRelationNavigator[runtimeRelationNavigator.length - 1].record[field.fieldCode] ?? '—') }}</span>
+                    <span>{{ runtimeRelationNavigator[runtimeRelationNavigator.length - 1].redactedFields.includes(field.fieldCode) ? '已按字段权限隐藏' : runtimeRelationNavigator[runtimeRelationNavigator.length - 1].record[field.fieldCode] === undefined ? '字段不可用' : String(runtimeRelationNavigator[runtimeRelationNavigator.length - 1].record[field.fieldCode] ?? '—') }}</span>
                   </div>
                 </div>
                 <div v-if="runtimeRelationNavigator[runtimeRelationNavigator.length - 1].relations.length" class="model-migration-changes">
