@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -96,6 +97,31 @@ class PermissionAuthorizationServiceTest {
 
         assertThrows(IdentityAccessDeniedException.class,
                 () -> service.requireCurrentUserPermission("identity.user.read"));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void currentUserPermissionsUsesOneBoundedQueryForServerSuppliedCandidates() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("alice", "n/a", List.of()));
+        when(jdbc.queryForList(anyString(), eq(String.class), any(Object[].class)))
+                .thenReturn(List.of("identity.user.read", "audit.event.read"));
+
+        var granted = service.currentUserPermissions(List.of(
+                "identity.user.read", "audit.event.read", "security.role.read"));
+
+        assertEquals(java.util.Set.of("identity.user.read", "audit.event.read"), granted);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForList(sql.capture(), eq(String.class), any(Object[].class));
+        assertTrue(sql.getValue().contains("u.status = 'ACTIVE'"));
+        assertTrue(sql.getValue().contains("r.status = 'ACTIVE'"));
+        assertTrue(sql.getValue().contains("p.permission_code IN (?, ?, ?)"));
+    }
+
+    @Test
+    void currentUserPermissionsReturnsEmptyForAnonymousAndRejectsInvalidCandidates() {
+        assertEquals(java.util.Set.of(), service.currentUserPermissions(List.of("identity.user.read")));
+        assertThrows(IllegalArgumentException.class, () -> service.currentUserPermissions(List.of(" ")));
         verifyNoInteractions(jdbc);
     }
 
