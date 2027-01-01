@@ -182,7 +182,7 @@ public class DataModelController {
     public ApiResponse<ModelRecordQueryService.CleanupPreflight> preflightCleanupBatch(
             @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long cleanupBatchId,
             HttpServletRequest request) {
-        return ApiResponse.ok(recordQueries.preflightCleanupBatch(cleanupBatchId), traceId(request));
+        return ApiResponse.ok(recordQueries.preflightCleanupBatch(modelId, cleanupBatchId), traceId(request));
     }
 
     @GetMapping("/{modelId}/cleanup-batches/{cleanupBatchId}/preflights")
