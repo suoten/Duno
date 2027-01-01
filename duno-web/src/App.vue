@@ -1351,6 +1351,10 @@ async function loadCleanupBatches() {
     const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-batches', {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
+    if (response.status === 403) {
+      if (modelDraftId.value === modelId) cleanupBatches.value = []
+      return
+    }
     const body = await response.json() as ApiEnvelope<CleanupBatch[]>
     if (!response.ok || !body.success) throw new Error(body.message || '读取清理审批批次失败。')
     if (modelDraftId.value === modelId) cleanupBatches.value = body.data
