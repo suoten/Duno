@@ -2463,7 +2463,13 @@ async function openRuntimeRelatedRecord(detail: RuntimeRelationRecord) {
 }
 async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, relation: ModelCrudContract['relations'][number]) {
   const key = node.recordId + ':' + relation.relationCode
-  if (runtimeRelationNavigatorBusy.value) return
+  if (runtimeRelationNavigatorBusy.value || runtimeRelationEditorSaving.value) return
+  if (runtimeRelationEditor.value || runtimeRelationEditorLoading.value) {
+    runtimeRelationEditorGeneration.value += 1
+    runtimeRelationEditor.value = null
+    runtimeRelationEditorLoading.value = false
+    runtimeRelationEditorError.value = ''
+  }
   if (runtimeRelationNavigator.value.length >= runtimeRelationNavigatorMaxDepth) {
     runtimeRelationNavigatorError.value = '关联导航已达到最大深度（' + runtimeRelationNavigatorMaxDepth + ' 层），请返回上层后继续。'
     return
@@ -2500,7 +2506,12 @@ async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, rel
   }
 }
 function navigateRuntimeRelationAncestor(index: number) {
-  if (!Number.isInteger(index) || index < 0 || index >= runtimeRelationNavigator.value.length) return
+  if (runtimeRelationEditorSaving.value || !Number.isInteger(index)
+      || index < 0 || index >= runtimeRelationNavigator.value.length) return
+  runtimeRelationEditorGeneration.value += 1
+  runtimeRelationEditor.value = null
+  runtimeRelationEditorLoading.value = false
+  runtimeRelationEditorError.value = ''
   runtimeRelationNavigatorGeneration.value += 1
   runtimeRelationNavigator.value = runtimeRelationNavigator.value.slice(0, index + 1)
   runtimeRelationNavigatorError.value = ''
@@ -2711,6 +2722,8 @@ function closeRuntimeRelationRecordEditor() {
 }
 function closeRuntimeRelationNavigator() {
   if (runtimeRelationEditorSaving.value) return
+  runtimeRelationEditorGeneration.value += 1
+  runtimeRelationEditorLoading.value = false
   runtimeRelationNavigatorGeneration.value += 1
   runtimeRelationNavigator.value = []
   runtimeRelationNavigatorError.value = ''
