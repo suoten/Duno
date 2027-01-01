@@ -1538,6 +1538,7 @@ const runtimeRelationSearch = ref<Record<string, string>>({})
 const runtimeExpandedRelationRecordId = ref<number | null>(null)
 const runtimeRelationDetails = ref<Record<string, RuntimeRelationRecord>>({})
 const runtimeRelationDetailsLoading = ref(false)
+const runtimeRelationDetailsGeneration = ref(0)
 const runtimeRelationNavigator = ref<RuntimeRelationNavigatorNode[]>([])
 const runtimeRelationNavigatorGeneration = ref(0)
 const runtimeRelationNavigatorMaxDepth = 12
@@ -1601,6 +1602,10 @@ async function copyModelPreview() {
 }
 
 function resetModelDraft() {
+  runtimeRelationDetailsGeneration.value += 1
+  runtimeExpandedRelationRecordId.value = null
+  runtimeRelationDetails.value = {}
+  runtimeRelationDetailsLoading.value = false
   runtimeRecordRelease.value = null
   runtimeRecordPage.value = null
   runtimeRecordEditorOpen.value = false
@@ -1680,6 +1685,10 @@ async function openRegisteredModelPage(item: NavigationItem) {
   await openRuntimeRecords(releaseNumber)
 }
 async function openDataModel(modelId: number) {
+  runtimeRelationDetailsGeneration.value += 1
+  runtimeExpandedRelationRecordId.value = null
+  runtimeRelationDetails.value = {}
+  runtimeRelationDetailsLoading.value = false
   deletedModelRecords.value = null
   deletedModelRecordsPage.value = 1
   deletedModelRestoreBusy.value = null
@@ -2402,34 +2411,43 @@ async function toggleRuntimeRecordRelations(record: Record<string, unknown>) {
   const recordId = Number(record.id)
   if (!Number.isSafeInteger(recordId) || recordId < 1 || modelDraftId.value === null) return
   if (runtimeExpandedRelationRecordId.value === recordId) {
+    runtimeRelationDetailsGeneration.value += 1
     runtimeExpandedRelationRecordId.value = null
+    runtimeRelationDetailsLoading.value = false
     return
   }
+  const modelId = modelDraftId.value
+  const generation = ++runtimeRelationDetailsGeneration.value
   runtimeExpandedRelationRecordId.value = recordId
   runtimeRelationDetailsLoading.value = true
-  const modelId = modelDraftId.value
   const relations = modelCrudContract.value?.relations ?? []
-  const results = await Promise.allSettled(relations.map(async relation => {
-    const response = await fetch('/api/v1/developer/models/' + modelId + '/records/' + recordId + '/relations/' + encodeURIComponent(relation.relationCode), {
-      credentials: 'same-origin', headers: { Accept: 'application/json' },
+  try {
+    const results = await Promise.allSettled(relations.map(async relation => {
+      const response = await fetch('/api/v1/developer/models/' + modelId + '/records/' + recordId + '/relations/' + encodeURIComponent(relation.relationCode), {
+        credentials: 'same-origin', headers: { Accept: 'application/json' },
+      })
+      const body = await response.json() as ApiEnvelope<RuntimeRelationRecord>
+      if (!response.ok || !body.success) throw new Error(body.message || '关联记录读取失败。')
+      return [relation.relationCode, body.data] as const
+    }))
+    if (generation !== runtimeRelationDetailsGeneration.value
+        || modelDraftId.value !== modelId || runtimeExpandedRelationRecordId.value !== recordId) return
+    const loaded: Record<string, RuntimeRelationRecord> = {}
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') loaded[result.value[0]] = result.value[1]
+      else loaded[relations[index].relationCode] = {
+        relationCode: relations[index].relationCode, targetModelId: relations[index].targetModelId,
+        targetRecord: { _error: result.reason instanceof Error ? result.reason.message : '关联记录读取失败。' }, redactedFields: [],
+      }
     })
-    const body = await response.json() as ApiEnvelope<RuntimeRelationRecord>
-    if (!response.ok || !body.success) throw new Error(body.message || '关联记录读取失败。')
-    return [relation.relationCode, body.data] as const
-  }))
-  const loaded: Record<string, RuntimeRelationRecord> = {}
-  results.forEach((result, index) => {
-    if (result.status === 'fulfilled') loaded[result.value[0]] = result.value[1]
-    else loaded[relations[index].relationCode] = {
-      relationCode: relations[index].relationCode, targetModelId: relations[index].targetModelId,
-      targetRecord: { _error: result.reason instanceof Error ? result.reason.message : '关联记录读取失败。' }, redactedFields: [],
-    }
-  })
-  if (modelDraftId.value === modelId && runtimeExpandedRelationRecordId.value === recordId) {
     runtimeRelationDetails.value = { ...runtimeRelationDetails.value, ...Object.fromEntries(
       Object.entries(loaded).map(([code, detail]) => [recordId + ':' + code, detail])) }
+  } finally {
+    if (generation === runtimeRelationDetailsGeneration.value
+        && modelDraftId.value === modelId && runtimeExpandedRelationRecordId.value === recordId) {
+      runtimeRelationDetailsLoading.value = false
+    }
   }
-  runtimeRelationDetailsLoading.value = false
 }
 async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<string, unknown>, modelNameFallback: string, redactedFields: string[] = []) {
   const recordId = Number(record.id)
