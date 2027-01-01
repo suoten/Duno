@@ -30,8 +30,8 @@ const loginLoading = ref(false)
 const loginError = ref('')
 const loginMessage = ref('')
 const activeSection = ref('overview')
-type NavigationItem = { id: string; label: string; icon: string; pageKey: string; componentKey: string; modelId: number | null; parentId: number | null; sortOrder: number }
-const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', componentKey: 'overview', modelId: null, parentId: null, sortOrder: 10 }])
+type NavigationItem = { id: string; label: string; icon: string; pageKey: string; componentKey: string; modelId: number | null; routePath: string; parentId: number | null; sortOrder: number }
+const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', componentKey: 'overview', modelId: null, routePath: '/app/overview', parentId: null, sortOrder: 10 }])
 const navigationPermissions = ref<string[]>([])
 const navigationLoading = ref(false)
 const hasPermission = (code: string) => navigationPermissions.value.includes(code)
@@ -58,12 +58,12 @@ function navigateToMenu(item: NavigationItem) {
   activeSection.value = item.id
   if (item.componentKey === 'model-records' && item.modelId !== null) void openRegisteredModelPage(item)
   else { runtimeRecordRelease.value = null; runtimeRecordPage.value = null; runtimeRecordEditorOpen.value = false }
-  const page = pageRegistry.value.find((candidate) => candidate.pageKey === item.pageKey && candidate.status === 'ACTIVE')
-  if (page && window.location.pathname !== page.routePath) window.history.pushState({}, '', page.routePath)
+  if (item.routePath && window.location.pathname !== item.routePath) {
+    window.history.pushState({}, '', item.routePath)
+  }
 }
 function syncRouteFromLocation() {
-  const page = pageRegistry.value.find((candidate) => candidate.routePath === window.location.pathname && candidate.status === 'ACTIVE')
-  const destination = page ? sections.value.find((item) => item.pageKey === page.pageKey) : undefined
+  const destination = sections.value.find((item) => item.routePath === window.location.pathname)
   if (destination && destination.id !== activeSection.value) {
     activeSection.value = destination.id
     if (destination.componentKey === 'model-records' && destination.modelId !== null) void openRegisteredModelPage(destination)
