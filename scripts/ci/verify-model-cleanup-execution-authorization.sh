@@ -4,12 +4,12 @@ set -euo pipefail
 psql --host localhost --username duno --dbname duno_migration_test --set ON_ERROR_STOP=1 <<'SQL'
 DO $cleanup_authorization$
 DECLARE
-    v_policy_author UUID;
-    v_policy_reviewer UUID;
-    v_requester UUID;
-    v_batch_reviewer UUID;
-    v_preflight_actor UUID;
-    v_authorizer UUID;
+    v_policy_author BIGINT;
+    v_policy_reviewer BIGINT;
+    v_requester BIGINT;
+    v_batch_reviewer BIGINT;
+    v_preflight_actor BIGINT;
+    v_authorizer BIGINT;
     v_model_id BIGINT;
     v_policy_id BIGINT;
     v_stale_batch_id BIGINT;
