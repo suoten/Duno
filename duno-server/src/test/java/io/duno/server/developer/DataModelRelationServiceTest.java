@@ -22,6 +22,26 @@ class DataModelRelationServiceTest {
     }
 
     @Test
+    void relationTargetMustExistAndBeUniqueInPublishedFieldSnapshot() {
+        var fields = List.of(
+                new DataModelDraftService.FieldDefinition(
+                        "customer_code", "Customer code", "STRING", true, true, 40, 0),
+                new DataModelDraftService.FieldDefinition(
+                        "display_name", "Display name", "STRING", false, false, 120, 1));
+
+        var shape = DataModelRelationService.publishedTargetFieldShape(fields, "customer_code");
+
+        assertEquals("STRING", shape.type());
+        assertEquals(40, shape.length());
+        assertThrows(IllegalArgumentException.class,
+                () -> DataModelRelationService.publishedTargetFieldShape(fields, "display_name"));
+        assertThrows(IllegalArgumentException.class,
+                () -> DataModelRelationService.publishedTargetFieldShape(fields, "missing_code"));
+        assertThrows(IllegalArgumentException.class,
+                () -> DataModelRelationService.publishedTargetFieldShape(null, "customer_code"));
+    }
+
+    @Test
     void relationSourceFieldsCannotPointToMultipleTargets() {
         var first = new DataModelRelationService.RelationDefinition(
                 "primary_customer", 42L, "customer_id", "id", "RESTRICT", "NO ACTION", 0);
