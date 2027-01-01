@@ -92,10 +92,7 @@ public class DataModelRelationService {
                     + targetTable + " (" + relation.targetFieldCode() + ") ON DELETE "
                     + relation.onDelete() + " ON UPDATE " + relation.onUpdate() + ";");
         }
-        return new RelationSqlPreview(List.copyOf(statements),
-                List.of("仅生成供审查的 PostgreSQL 外键 SQL，不执行任何 DDL。",
-                        "目标字段必须是平台 id 或单列唯一字段；目标模型必须已有发布版本。",
-                        "外键新增/变更可能扫描数据并持有锁，实际执行前必须进行独立审批和数据校验。"));
+        return new RelationSqlPreview(List.copyOf(statements), relationPreviewNotes());
     }
 
     @Transactional(readOnly = true)
@@ -217,6 +214,14 @@ public class DataModelRelationService {
         if (sourceFieldRequired && ("SET NULL".equals(onDelete) || "SET NULL".equals(onUpdate))) {
             throw new IllegalArgumentException("必填源字段不能配置 SET NULL");
         }
+    }
+
+    static List<String> relationPreviewNotes() {
+        return List.of(
+                "仅生成供审查的 PostgreSQL 外键 SQL，不执行任何 DDL。",
+                "ON DELETE / ON UPDATE 描述物理外键动作，不代表平台记录软删除或恢复已实现相同级联行为。",
+                "目标字段必须是平台 id 或单列唯一字段；目标模型必须已有发布版本。",
+                "外键新增/变更可能扫描数据并持有锁，实际执行前必须进行独立审批和数据校验。");
     }
 
     static boolean hasUniqueRelationSourceFields(List<RelationDefinition> relations) {
