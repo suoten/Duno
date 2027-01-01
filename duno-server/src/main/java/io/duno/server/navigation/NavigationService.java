@@ -22,6 +22,11 @@ public class NavigationService {
     }
 
     public record NavigationItem(String id, String label, String icon, String pageKey,
-                                 Long parentId, int sortOrder) { }
+                                 String componentKey, Long parentId, int sortOrder) {
+        public NavigationItem(String id, String label, String icon, String pageKey,
+                              Long parentId, int sortOrder) {
+            this(id, label, icon, pageKey, pageKey, parentId, sortOrder);
+        }
+    }
     public record NavigationResponse(List<NavigationItem> sections, Set<String> grantedPermissionCodes) { }
 }
