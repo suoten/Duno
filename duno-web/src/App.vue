@@ -2462,9 +2462,21 @@ async function openRuntimeRelatedRecord(detail: RuntimeRelationRecord) {
     if (generation === runtimeRelationNavigatorGeneration.value) runtimeRelationNavigatorLoading.value = false
   }
 }
+function runtimeRelationEditorHasUnsavedChanges() {
+  const editor = runtimeRelationEditor.value
+  if (!editor) return false
+  return runtimeRelationEditorFields.value.some(field =>
+    Object.prototype.hasOwnProperty.call(editor.values, field.fieldCode)
+    && String(editor.values[field.fieldCode] ?? '') !== String(editor.record[field.fieldCode] ?? ''))
+}
+function confirmDiscardRuntimeRelationEditorChanges() {
+  return !runtimeRelationEditorHasUnsavedChanges()
+    || window.confirm('关联记录编辑内容尚未保存。继续操作将丢弃当前草稿，是否继续？')
+}
 async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, relation: ModelCrudContract['relations'][number]) {
   const key = node.recordId + ':' + relation.relationCode
   if (runtimeRelationNavigatorBusy.value || runtimeRelationEditorSaving.value) return
+  if (runtimeRelationEditor.value && !confirmDiscardRuntimeRelationEditorChanges()) return
   if (runtimeRelationEditor.value || runtimeRelationEditorLoading.value) {
     runtimeRelationEditorGeneration.value += 1
     runtimeRelationEditor.value = null
@@ -2509,6 +2521,7 @@ async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, rel
 function navigateRuntimeRelationAncestor(index: number) {
   if (runtimeRelationEditorSaving.value || !Number.isInteger(index)
       || index < 0 || index >= runtimeRelationNavigator.value.length) return
+  if (runtimeRelationEditor.value && !confirmDiscardRuntimeRelationEditorChanges()) return
   runtimeRelationEditorGeneration.value += 1
   runtimeRelationEditor.value = null
   runtimeRelationEditorLoading.value = false
@@ -2793,7 +2806,7 @@ async function saveRuntimeRelationRecord() {
   }
 }
 function closeRuntimeRelationRecordEditor() {
-  if (runtimeRelationEditorSaving.value) return
+  if (runtimeRelationEditorSaving.value || !confirmDiscardRuntimeRelationEditorChanges()) return
   runtimeRelationEditorGeneration.value += 1
   runtimeRelationEditorLoading.value = false
   runtimeRelationEditor.value = null
@@ -2801,7 +2814,7 @@ function closeRuntimeRelationRecordEditor() {
   runtimeRelationEditorError.value = ''
 }
 function closeRuntimeRelationNavigator() {
-  if (runtimeRelationEditorSaving.value) return
+  if (runtimeRelationEditorSaving.value || !confirmDiscardRuntimeRelationEditorChanges()) return
   runtimeRelationEditorGeneration.value += 1
   runtimeRelationEditorLoading.value = false
   runtimeRelationNavigatorGeneration.value += 1
