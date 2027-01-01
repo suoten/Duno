@@ -47,6 +47,37 @@ class MenuCatalogServiceTest {
                 result.sections().stream().map(NavigationService.NavigationItem::id).toList());
     }
 
+    @Test
+    void anyModeShowsMenuWhenOneRequiredPermissionIsGranted() {
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any()))
+                .thenReturn(List.of(menuWithRequirements(3, "reports-any", List.of(
+                        PermissionCodes.Security.ROLE_READ, PermissionCodes.Security.ROLE_MANAGE), "ANY")));
+        when(authorization.currentUserPermissions(any())).thenReturn(Set.of(PermissionCodes.Security.ROLE_READ));
+
+        MenuCatalogService.MenuCatalog result = service.visibleMenus();
+
+        assertEquals(List.of("reports-any"),
+                result.sections().stream().map(NavigationService.NavigationItem::id).toList());
+    }
+
+    @Test
+    void allModeHidesMenuUntilEveryRequiredPermissionIsGranted() {
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any()))
+                .thenReturn(List.of(menuWithRequirements(4, "reports-all", List.of(
+                        PermissionCodes.Security.ROLE_READ, PermissionCodes.Security.ROLE_MANAGE), "ALL")));
+        when(authorization.currentUserPermissions(any())).thenReturn(Set.of(PermissionCodes.Security.ROLE_READ));
+
+        MenuCatalogService.MenuCatalog result = service.visibleMenus();
+
+        assertEquals(List.of(), result.sections());
+    }
+
+    private MenuCatalogService.MenuRecord menuWithRequirements(long id, String code,
+                                                                 List<String> requirements, String mode) {
+        return new MenuCatalogService.MenuRecord(id, code, null, code, "icon", code, null,
+                requirements, mode, 10, "ACTIVE", 0);
+    }
+
     private MenuCatalogService.MenuRecord menu(long id, String code, Long parentId,
                                                 String permission, int order) {
         return new MenuCatalogService.MenuRecord(id, code, parentId, code, "icon",
