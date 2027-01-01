@@ -131,6 +131,65 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
+    public DeletedRetentionPreview previewDeletedRetention(long modelId, int minimumAgeDays, int page, int pageSize) {
+        validatePage(modelId, page, pageSize);
+        if (minimumAgeDays < 30 || minimumAgeDays > 3650) {
+            throw new IllegalArgumentException("minimumAgeDays 必须在30到3650之间");
+        }
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        ModelRecordDataScopeSql.SqlPredicate predicate =
+                ModelRecordDataScopeSql.forAlias("record_row", context.scope());
+        String from = " FROM \"" + context.contract().tableName() + "\" record_row"
+                + " JOIN duno_data_model_record_state state_row"
+                + " ON state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
+                + " AND state_row.state = 'DELETED'"
+                + " JOIN LATERAL (SELECT event.id, event.event_type, event.event_hash"
+                + " FROM duno_security_event event"
+                + " WHERE event.event_type IN ('DATA_MODEL_RECORD_SOFT_DELETED', 'DATA_MODEL_RECORD_RESTORED')"
+                + " AND event.detail_json->>'modelId' = ?"
+                + " AND event.detail_json->>'recordId' = record_row.\"id\"::text"
+                + " ORDER BY event.id DESC LIMIT 1) latest_event ON TRUE"
+                + " WHERE (" + predicate.sql() + ")"
+                + " AND latest_event.event_type = 'DATA_MODEL_RECORD_SOFT_DELETED'"
+                + " AND latest_event.event_hash IS NOT NULL"
+                + " AND state_row.deleted_at <= CURRENT_TIMESTAMP - (? * INTERVAL '1 day')";
+        List<Object> countParameters = new ArrayList<>();
+        countParameters.add(modelId);
+        countParameters.add(String.valueOf(modelId));
+        countParameters.addAll(predicate.parameters());
+        countParameters.add(minimumAgeDays);
+        Long total = jdbc.queryForObject("SELECT COUNT(*)" + from,
+                Long.class, countParameters.toArray());
+        if (total == null) total = 0L;
+        long offset = Math.multiplyExact((long) page - 1L, pageSize);
+        String sql = "SELECT record_row.\"id\" AS record_id, record_row.\"version\" AS record_version,"
+                + " state_row.deleted_at, state_row.deleted_by, state_row.state_version,"
+                + " latest_event.id AS audit_event_id, latest_event.event_hash"
+                + from + " ORDER BY state_row.deleted_at ASC, record_row.\"id\" ASC LIMIT ? OFFSET ?";
+        List<Object> parameters = new ArrayList<>(countParameters);
+        parameters.add(pageSize);
+        parameters.add(offset);
+        List<DeletedRetentionCandidate> candidates = jdbc.query(sql, (rs, rowNum) ->
+                new DeletedRetentionCandidate(rs.getLong("record_id"), rs.getLong("record_version"),
+                        rs.getObject("deleted_at", OffsetDateTime.class), rs.getLong("deleted_by"),
+                        rs.getLong("state_version"), rs.getLong("audit_event_id"),
+                        rs.getString("event_hash").trim()), parameters.toArray());
+        jdbc.update("""
+                INSERT INTO duno_security_event
+                    (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('DATA_MODEL_DELETED_RETENTION_PREVIEWED', ?, ?, jsonb_build_object(
+                    'modelId', ?, 'modelCode', ?, 'releaseNumber', ?,
+                    'releaseSha256', ?, 'minimumAgeDays', ?, 'page', ?, 'pageSize', ?,
+                    'candidateCount', ?))
+                """, context.scope().actorId(), context.scope().actorId(),
+                modelId, context.contract().modelCode(), context.contract().releaseNumber(),
+                context.contract().releaseSha256(), minimumAgeDays, page, pageSize, candidates.size());
+        return new DeletedRetentionPreview(modelId, context.contract().modelCode(),
+                context.contract().releaseNumber(), minimumAgeDays, page, pageSize, total,
+                true, "PREVIEW_ONLY_NO_DATA_DELETED", candidates);
+    }
+
+    @Transactional
     public RecordLifecycleHistoryPage lifecycleHistory(long modelId, long recordId, int page, int pageSize) {
         validateRecordIds(modelId, recordId);
         validatePage(modelId, page, pageSize);
@@ -973,6 +1032,15 @@ public class ModelRecordQueryService {
                                 long deletedBy, long stateVersion) { }
     public record DeletedRecordPage(long modelId, String modelCode, int releaseNumber,
                                     int page, int pageSize, long total, List<DeletedRecord> records) { }
+    public record DeletedRetentionCandidate(long recordId, long recordVersion, OffsetDateTime deletedAt,
+                                             long deletedBy, long stateVersion, long auditEventId,
+                                             String auditEventHash) { }
+    public record DeletedRetentionPreview(long modelId, String modelCode, int releaseNumber,
+                                          int minimumAgeDays, int page, int pageSize, long total,
+                                          boolean previewOnly, String executionStatus,
+                                          List<DeletedRetentionCandidate> candidates) {
+        public DeletedRetentionPreview { candidates = List.copyOf(candidates); }
+    }
     public record LifecycleHistoryEvent(long eventId, String eventType, Long actorUserId,
                                         OffsetDateTime occurredAt, long recordVersion,
                                         long chainPosition, String eventHash) { }
