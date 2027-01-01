@@ -848,6 +848,42 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
+    public List<CleanupExecutionAuthorizationSummary> cleanupExecutionAuthorizations(long modelId) {
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        List<CleanupExecutionAuthorizationSummary> authorizations = jdbc.query("""
+                SELECT a.id, a.cleanup_batch_id, a.cleanup_preflight_id, a.cleanup_batch_decision_id,
+                       a.candidate_count, a.authorized_by, a.authorized_at, a.authorization_note,
+                       a.physical_deletion_enabled, t.id AS cleanup_task_id,
+                       b.requester_department_id, b.requester_scope_all,
+                       b.requester_scope_department, b.requester_scope_department_tree
+                  FROM duno_data_model_cleanup_execution_authorization a
+                  JOIN duno_data_model_cleanup_batch b ON b.id = a.cleanup_batch_id
+                  LEFT JOIN duno_data_model_cleanup_task t ON t.execution_authorization_id = a.id
+                 WHERE a.model_id = ?
+                   AND ((b.requester_scope_all = TRUE AND ? = TRUE)
+                     OR (b.requester_scope_all = FALSE AND ? = FALSE
+                         AND b.requester_department_id IS NOT DISTINCT FROM ?
+                         AND b.requester_scope_department = ?
+                         AND b.requester_scope_department_tree = ?))
+                 ORDER BY a.authorized_at DESC, a.id DESC LIMIT 50
+                """, (rs, rowNum) -> new CleanupExecutionAuthorizationSummary(
+                rs.getLong("id"), rs.getLong("cleanup_batch_id"), rs.getLong("cleanup_preflight_id"),
+                rs.getLong("cleanup_batch_decision_id"), rs.getInt("candidate_count"),
+                rs.getLong("authorized_by"), rs.getObject("authorized_at", OffsetDateTime.class),
+                rs.getString("authorization_note"), rs.getBoolean("physical_deletion_enabled"),
+                rs.getObject("cleanup_task_id", Long.class)),
+                modelId, context.scope().all(), context.scope().all(), context.scope().departmentId(),
+                context.scope().department(), context.scope().departmentTree());
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('DATA_MODEL_CLEANUP_AUTHORIZATIONS_LISTED', ?, ?, jsonb_build_object(
+                    'modelId', ?, 'modelCode', ?, 'resultCount', ?))
+                """, context.scope().actorId(), context.scope().actorId(), modelId,
+                context.contract().modelCode(), authorizations.size());
+        return List.copyOf(authorizations);
+    }
+
+    @Transactional
     public List<CleanupBatch> cleanupBatches(long modelId) {
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
         List<CleanupBatch> batches = jdbc.query("""
@@ -1851,6 +1887,11 @@ public class ModelRecordQueryService {
                                     boolean physicalDeletionEnabled) {
         public CleanupPreflight { blockers = List.copyOf(blockers); }
     }
+    public record CleanupExecutionAuthorizationSummary(long id, long cleanupBatchId,
+            long cleanupPreflightId, long cleanupBatchDecisionId, int candidateCount, long authorizedBy,
+            OffsetDateTime authorizedAt, String authorizationNote, boolean physicalDeletionEnabled,
+            Long cleanupTaskId) { }
+
     public record CleanupExecutionAuthorization(long id, long cleanupBatchId, long cleanupPreflightId,
                                                 long cleanupBatchDecisionId, long modelId,
                                                 long retentionPolicyVersionId, int releaseNumber,
