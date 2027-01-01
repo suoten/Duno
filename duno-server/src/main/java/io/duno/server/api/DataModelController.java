@@ -115,6 +115,16 @@ public class DataModelController {
         return ApiResponse.ok(recordQueries.get(modelId, recordId), traceId(request));
     }
 
+    @GetMapping("/{modelId}/records/{recordId}/lifecycle-history")
+    public ApiResponse<ModelRecordQueryService.RecordLifecycleHistoryPage> recordLifecycleHistory(
+            @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(1000000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize,
+            HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.lifecycleHistory(modelId, recordId, page, pageSize),
+                traceId(request));
+    }
+
     @GetMapping("/{modelId}/records/{recordId}/relations/{relationCode}")
     public ApiResponse<ModelRecordQueryService.RelationRecord> recordRelation(
             @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
