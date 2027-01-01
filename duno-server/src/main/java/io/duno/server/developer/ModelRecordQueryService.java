@@ -119,6 +119,34 @@ public class ModelRecordQueryService {
 
     record RecordSearchPredicate(String sql, List<Object> parameters) {}
 
+    static RelationOptionsSearchPredicate relationOptionsSearchPredicate(
+            List<DataModelDraftService.FieldDefinition> readableTextFields,
+            String fallbackColumn, String query) {
+        String normalized = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
+        String escaped = normalized.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        String pattern = "%" + escaped + "%";
+        List<String> columns = readableTextFields.stream()
+                .filter(field -> "STRING".equals(field.fieldType()) || "TEXT".equals(field.fieldType()))
+                .map(DataModelDraftService.FieldDefinition::fieldCode)
+                .filter(code -> code != null && code.matches("[a-z][a-z0-9_]{0,47}"))
+                .map(code -> "LOWER(CAST(target_row.\\\"" + code + "\\\" AS TEXT)) LIKE ? ESCAPE '!'")
+                .toList();
+        if (columns.isEmpty()) {
+            if (fallbackColumn == null || !fallbackColumn.matches(
+                    "target_row\\.\\\"(?:id|[a-z][a-z0-9_]{0,47})\\\"")) {
+                throw new IllegalArgumentException("关联搜索字段无效");
+            }
+            return new RelationOptionsSearchPredicate(
+                    "LOWER(CAST(" + fallbackColumn + " AS TEXT)) LIKE ? ESCAPE '!'",
+                    List.of(pattern));
+        }
+        return new RelationOptionsSearchPredicate(
+                columns.stream().collect(java.util.stream.Collectors.joining(" OR ", "(", ")")),
+                columns.stream().map(ignored -> (Object) pattern).toList());
+    }
+
+    record RelationOptionsSearchPredicate(String sql, List<Object> parameters) {}
+
     @Transactional
     public DeletedRecordPage listDeleted(long modelId, int page, int pageSize) {
         validatePage(modelId, page, pageSize);
@@ -1154,15 +1182,19 @@ public class ModelRecordQueryService {
                 ? "target_row.\"id\"" : "target_row.\"" + relation.targetFieldCode() + "\"";
         String labelColumn = labelField == null ? valueColumn
                 : "target_row.\"" + labelField.fieldCode() + "\"";
-        String searchColumn = labelColumn;
+        List<DataModelDraftService.FieldDefinition> searchableFields = selection.fields().stream()
+                .filter(field -> "STRING".equals(field.fieldType()) || "TEXT".equals(field.fieldType()))
+                .toList();
+        RelationOptionsSearchPredicate searchPredicate =
+                relationOptionsSearchPredicate(searchableFields, valueColumn, search);
         ModelRecordDataScopeSql.SqlPredicate targetScope =
                 ModelRecordDataScopeSql.forAlias("target_row", target.scope());
         String fromWhere = " FROM \"" + target.contract().tableName() + "\" target_row"
                 + " WHERE (" + targetScope.sql() + ") AND " + activeRecordPredicate("target_row")
-                + " AND CAST(" + searchColumn + " AS TEXT) ILIKE ?";
+                + " AND (" + searchPredicate.sql() + ")";
         List<Object> countParameters = new ArrayList<>(targetScope.parameters());
         countParameters.add(target.modelId());
-        countParameters.add("%" + search + "%");
+        countParameters.addAll(searchPredicate.parameters());
         Long total = jdbc.queryForObject("SELECT COUNT(*)" + fromWhere, Long.class, countParameters.toArray());
         String sql = "SELECT " + valueColumn + " AS option_value, " + labelColumn
                 + " AS option_label" + fromWhere
@@ -1175,9 +1207,17 @@ public class ModelRecordQueryService {
             Object label = rs.getObject("option_label");
             return new RelationOption(value, label == null ? String.valueOf(value) : String.valueOf(label));
         }, parameters.toArray());
-        if (labelField != null && labelField.sensitive()) {
+        List<String> searchedSensitiveFields = new ArrayList<>(sensitiveFieldCodes(searchableFields));
+        if (searchableFields.isEmpty() && !"id".equals(relation.targetFieldCode())) {
+            target.contract().fields().stream()
+                    .filter(field -> relation.targetFieldCode().equals(field.fieldCode()) && field.sensitive())
+                    .map(DataModelDraftService.FieldDefinition::fieldCode)
+                    .forEach(searchedSensitiveFields::add);
+        }
+        if (!searchedSensitiveFields.isEmpty()) {
             auditSensitiveFieldAccess(target, null, "RELATION_OPTIONS",
-                    List.of(labelField.fieldCode()), List.of(), options.size());
+                    searchedSensitiveFields.stream().distinct().sorted().toList(),
+                    List.of(), options.size());
         }
         return new RelationOptions(relationCode, relation.targetModelId(), relation.targetFieldCode(),
                 labelField == null ? null : labelField.fieldCode(), page, pageSize, total == null ? 0 : total, options);
