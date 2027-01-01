@@ -36,6 +36,19 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void activeRecordPredicateIsModelScopedAndUsesOnlyValidatedAliases() {
+        assertEquals("NOT EXISTS (SELECT 1 FROM duno_data_model_record_state state_row"
+                        + " WHERE state_row.model_id = ? AND state_row.record_id = record_row.\"id\""
+                        + " AND state_row.state = 'DELETED')",
+                ModelRecordQueryService.activeRecordPredicate("record_row"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelRecordQueryService.activeRecordPredicate("record_row; DROP TABLE x"));
+        assertEquals("data.customer_profile.delete",
+                PermissionCodes.DataModel.permissionCode("customer_profile",
+                        PermissionCodes.DataModel.Action.DELETE));
+    }
+
+    @Test
     void selectSqlContainsOnlyReleaseFieldsAndSystemColumns() {
         String table = "duno_biz_customer_profile_12345678";
         var fields = List.of(
