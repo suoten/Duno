@@ -6,7 +6,7 @@ CREATE TABLE duno_data_model_retention_policy_version (
     minimum_age_days INTEGER NOT NULL CHECK (minimum_age_days BETWEEN 30 AND 3650),
     proposed_by BIGINT NOT NULL REFERENCES duno_user(id) ON DELETE RESTRICT,
     proposed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    reason VARCHAR(1000) NOT NULL,
+    reason VARCHAR(1000) NOT NULL CHECK (length(btrim(reason)) > 0),
     CONSTRAINT uq_duno_model_retention_policy_version UNIQUE (model_id, version),
     CONSTRAINT uq_duno_model_retention_policy_identity UNIQUE (id, model_id)
 );
