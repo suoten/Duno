@@ -213,19 +213,19 @@ public class MenuCatalogService {
         int index = siblings.indexOf(current);
         int targetIndex = direction.equals("UP") ? index - 1 : index + 1;
         if (targetIndex < 0 || targetIndex >= siblings.size()) return current;
-        MenuRecord target = siblings.get(targetIndex);
-        int currentChanged = jdbc.update("""
-                UPDATE duno_menu_item SET sort_order = ?, row_version = row_version + 1,
-                       updated_at = CURRENT_TIMESTAMP
-                 WHERE id = ? AND row_version = ?
-                """, target.sortOrder(), current.id(), current.version());
-        int targetChanged = jdbc.update("""
-                UPDATE duno_menu_item SET sort_order = ?, row_version = row_version + 1,
-                       updated_at = CURRENT_TIMESTAMP
-                 WHERE id = ? AND row_version = ?
-                """, current.sortOrder(), target.id(), target.version());
-        if (currentChanged != 1 || targetChanged != 1) {
-            throw new IllegalStateException("同级菜单已被其他管理员修改，请刷新后重试");
+        List<MenuRecord> reordered = new ArrayList<>(siblings);
+        reordered.remove(index);
+        reordered.add(targetIndex, current);
+        for (int position = 0; position < reordered.size(); position++) {
+            MenuRecord sibling = reordered.get(position);
+            int normalizedOrder = position * 10;
+            if (sibling.sortOrder() == normalizedOrder) continue;
+            int changed = jdbc.update("""
+                    UPDATE duno_menu_item SET sort_order = ?, row_version = row_version + 1,
+                           updated_at = CURRENT_TIMESTAMP
+                     WHERE id = ? AND row_version = ?
+                    """, normalizedOrder, sibling.id(), sibling.version());
+            if (changed != 1) throw new IllegalStateException("同级菜单已被其他管理员修改，请刷新后重试");
         }
         audit(actorName(), "MENU_ITEM_REORDERED", menuCode);
         return findById(current.id());
