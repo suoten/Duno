@@ -2419,6 +2419,10 @@ async function toggleRuntimeRecordRelations(record: Record<string, unknown>) {
   const generation = ++runtimeRelationDetailsGeneration.value
   runtimeExpandedRelationRecordId.value = recordId
   runtimeRelationDetailsLoading.value = true
+  // Drop the previous snapshot before revalidating visibility and target state.
+  const detailPrefix = recordId + ':'
+  runtimeRelationDetails.value = Object.fromEntries(
+    Object.entries(runtimeRelationDetails.value).filter(([key]) => !key.startsWith(detailPrefix)))
   const relations = modelCrudContract.value?.relations ?? []
   try {
     const results = await Promise.allSettled(relations.map(async relation => {
@@ -5154,7 +5158,7 @@ watch(securityTab, (tab) => {
                             {{ Object.entries(runtimeRelationDetails[record.id + ':' + relation.relationCode].targetRecord!).filter(([key]) => !['created_by', 'updated_by', 'created_at', 'updated_at', 'version'].includes(key)).map(([key, value]) => key + ': ' + String(value ?? '—')).join(' · ') }}
                             <button v-if="runtimeRelationDetails[record.id + ':' + relation.relationCode]?.targetRecord?.id" class="text-button" type="button" @click="openRuntimeRelatedRecord(runtimeRelationDetails[record.id + ':' + relation.relationCode])">打开记录</button>
                           </span>
-                          <span v-else>{{ runtimeRelationDetails[record.id + ':' + relation.relationCode]?.targetRecord?._error ?? '未关联记录' }}</span>
+                          <span v-else>{{ runtimeRelationDetailsLoading ? '正在验证关联状态…' : (runtimeRelationDetails[record.id + ':' + relation.relationCode]?.targetRecord?._error ?? '未关联记录') }}</span>
                         </div>
                       </div>
                     </td>
