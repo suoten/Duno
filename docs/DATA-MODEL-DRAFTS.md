@@ -62,7 +62,7 @@ LIST and READ are live business-record operations. CREATE and UPDATE are also ex
 
 Before any LIST/READ/CREATE/UPDATE query, runtime access now compares the current physical table's complete column contract against the immutable release: required system columns, absence of unexpected columns, PostgreSQL types, STRING lengths, NULL constraints, single-column UNIQUE constraints, DECIMAL precision/scale and the single-column `id` primary key. Any missing or drifted column fails closed; the CRUD API does not attempt automatic repair. This column-level gate complements the read-only schema-drift inspection and still does not prove foreign-key/data integrity.
 
-The records API now includes three additional runtime operations:
+The records API includes runtime LIST/READ/CREATE/UPDATE plus the following lifecycle and relation operations:
 
 - `GET /api/v1/developer/models/{modelId}/records/{recordId}`: reads one record using the same model READ grant, current model-creator scope, latest-release integrity check and row-scope predicate as the list endpoint. A record outside the actor's row scope is reported as not found.
 - `POST /api/v1/developer/models/{modelId}/records`: requires the model CREATE grant. The request contains only a `values` map. The server rejects unknown/unpublished fields and system-managed columns, validates each field against the latest release type and constraints, enforces required fields, and supplies `created_by`, `updated_by` and initial `version=1` from the authenticated identity.
@@ -80,7 +80,7 @@ These APIs do not create or alter physical tables. Because the platform's DDL ex
 
 A reusable `ModelRecordDataScopeSql` helper now builds parameterized predicates against the system-managed `created_by` column. It covers SELF, DEPARTMENT and DEPARTMENT_TREE policies, unions permissions from multiple active roles, always retains the actor's own records, and uses a cycle-safe recursive `UNION` for department trees. The table alias is allow-listed and all values remain bind parameters; a missing actor department cannot broaden access.
 
-This helper is connected to LIST/READ/CREATE/UPDATE and relation reads. The predicate is applied in the database statement itself, including the UPDATE target row and both sides of relation lookup. CREATE sets `created_by` from the authenticated principal. This creator-based scope is not tenant isolation.
+This helper is connected to LIST/READ/CREATE/UPDATE/soft DELETE/RESTORE and relation reads. The predicate is applied in the database statement itself, including the UPDATE target row and both sides of relation lookup. CREATE sets `created_by` from the authenticated principal. This creator-based scope is not tenant isolation.
 
 ## System-managed business record columns
 
