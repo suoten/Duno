@@ -18,6 +18,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 class MenuCatalogServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
@@ -87,6 +89,25 @@ class MenuCatalogServiceTest {
 
         assertEquals(List.of("reports-all"),
                 result.sections().stream().map(NavigationService.NavigationItem::id).toList());
+    }
+
+    @Test
+    void modelRecordMenuRequiresAllModeAndBothModelReadPermissions() {
+        when(jdbc.query(contains("FROM duno_page_registry page"),
+                ArgumentMatchers.<RowMapper<String>>any(), eq("customer_page")))
+                .thenReturn(List.of("customer_profile"));
+        String modelRead = PermissionCodes.DataModel.permissionCode(
+                "customer_profile", PermissionCodes.DataModel.Action.READ);
+
+        assertThrows(IllegalArgumentException.class, () -> service.create(
+                new MenuCatalogService.MenuWrite("customer_menu", null, "客户", "table",
+                        "customer_page", null,
+                        List.of(PermissionCodes.Developer.MODEL_READ, modelRead), "ANY", 10)));
+        assertThrows(IllegalArgumentException.class, () -> service.create(
+                new MenuCatalogService.MenuWrite("customer_menu", null, "客户", "table",
+                        "customer_page", null,
+                        List.of(PermissionCodes.Developer.MODEL_READ), "ALL", 10)));
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
     }
 
     @Test
