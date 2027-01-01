@@ -6,7 +6,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -24,7 +23,6 @@ public class NavigationService {
 
     @Transactional(readOnly = true)
     public NavigationResponse currentNavigation() {
-        Set<String> granted = new LinkedHashSet<>();
         List<String> knownPermissions = List.of(
                 PermissionCodes.Identity.USER_READ,
                 PermissionCodes.Identity.USER_MANAGE,
@@ -41,9 +39,7 @@ public class NavigationService {
                 PermissionCodes.Audit.EVENT_READ,
                 PermissionCodes.Audit.EVENT_EXPORT,
                 PermissionCodes.Audit.CHAIN_VERIFY);
-        for (String permission : knownPermissions) {
-            if (authorization.hasCurrentUserPermission(permission)) granted.add(permission);
-        }
+        Set<String> granted = authorization.currentUserPermissions(knownPermissions);
 
         List<NavigationItem> items = new ArrayList<>();
         items.add(new NavigationItem("overview", "总览", "◫"));
