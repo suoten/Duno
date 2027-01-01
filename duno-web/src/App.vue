@@ -3633,6 +3633,9 @@ type RestoreExecution = { executionId: number; backupArtifactId: number; status:
 type RetentionCandidate = { artifactId: number; storageReference: string; sha256: string; sizeBytes: number; backupKind: string; artifactStatus: string; createdAt: string; retentionRank: number; latestVerificationStatus: string | null; latestArchiveStatus: string | null; restoreExecutionCount: number; reason: string; eligible: boolean }
 type RetentionPlan = { minimumAgeDays: number; retainLatestPerKind: number; totalArtifacts: number; returnedArtifacts: number; eligibleCandidateCount: number; evaluatedAt: string; candidates: RetentionCandidate[]; safetyNote: string }
 type RestoreVerificationCheck = { name: string; status: string; detail?: string; table?: string; baselineRowCount?: number; restoredRowCount?: number; rowCountMatches?: boolean; baselineSha256?: string | null; restoredSha256?: string | null; sha256Matches?: boolean | null }
+type QuarantinePendingReview = { executionId: number; deletionRequestId: number; quarantineId: number; artifactId: number; errorCode: string; recoveryAssessment: string | null; checkedAt: string | null; expectedSha256: string; expectedSizeBytes: number; observedSha256: string | null; observedSizeBytes: number | null; retryEligible: boolean; recommendedAction: string }
+type QuarantineDeletionReview = { id: number; executionId: number; quarantineId: number; disposition: string; reason: string; reviewedBy: number; reviewedAt: string }
+type QuarantineReviewQueueSummary = { totalPending: number; presentMatch: number; presentMismatch: number; stagedMatch: number; stagedMismatch: number; ambiguousCopies: number; missing: number; unsafePath: number; unavailable: number; unclassified: number }
 type QuarantineDeletionRequest = { id: number; quarantineId: number; artifactId: number; evaluationId: number | null; requestedBy: number; requestedAt: string; notBefore: string; status: string; approvedBy: number | null; approvedAt: string | null; cancelledBy: number | null; cancelledAt: string | null; executedAt: string | null; executedExecutionId: number | null }
 type QuarantineDeletionExecution = { id: number; deletionRequestId: number; quarantineId: number; artifactId: number; evaluationId: number | null; status: string; verifiedSha256: string; verifiedSizeBytes: number; startedAt: string; lastHeartbeatAt: string | null; completedAt: string | null; executedBy: number; errorCode: string | null; recoveryAssessment: string | null; recoveryCheckedAt: string | null; recoveryObservedSha256: string | null; recoveryObservedSizeBytes: number | null; retryReviewId: number | null; retryOfExecutionId: number | null }
 type QuarantineReconciliationStatus = { pendingExecutions: number; staleHeartbeatCandidates: number; oldestPendingHeartbeat: string | null; awaitingManualReview: number; stagedMatch: number; stagedMismatch: number; ambiguousCopies: number; unsafeOrUnavailable: number; originalMatch: number; originalMismatch: number; missingFiles: number; unclassified: number; staleAfterMillis: number; stagedFileInventory: { available: boolean; totalEntries: number; malformedEntries: number; unsafeEntries: number; oldestModifiedAt: string | null; oldestAgeMillis: number } }
@@ -3691,6 +3694,10 @@ const backupExecutions = ref<BackupExecution[]>([])
 const restoreExecutions = ref<RestoreExecution[]>([])
 const restoreReport = ref<RestoreReport | null>(null)
 const quarantineDeletionRequests = ref<QuarantineDeletionRequest[]>([])
+const quarantinePendingReviews = ref<QuarantinePendingReview[]>([])
+const quarantineReviewHistory = ref<QuarantineDeletionReview[]>([])
+const quarantineReviewQueueSummary = ref<QuarantineReviewQueueSummary | null>(null)
+
 const quarantineDeletionExecutions = ref<QuarantineDeletionExecution[]>([])
 const quarantineReconciliationStatus = ref<QuarantineReconciliationStatus | null>(null)
 const quarantineReconciliationRuns = ref<QuarantineReconciliationRun[]>([])
@@ -4050,6 +4057,9 @@ async function loadQuarantineDeletionObservability() {
     ['/quarantine-deletion-reconciliation/runs?limit=20', 'runs'],
     ['/quarantine-deletion-executions?limit=50', 'executions'],
     ['/quarantine-deletion-requests?limit=50', 'requests'],
+    ['/quarantine-deletion-reviews/pending?limit=50', 'pendingReviews'],
+    ['/quarantine-deletion-reviews/pending/summary', 'reviewSummary'],
+    ['/quarantine-deletion-reviews?limit=50', 'reviewHistory'],
   ] as const
   const results = await Promise.allSettled(endpoints.map(async ([path]) => {
     const response = await fetch('/api/v1/developer/backup-artifacts' + path, {
@@ -4070,6 +4080,9 @@ async function loadQuarantineDeletionObservability() {
       case 'runs': quarantineReconciliationRuns.value = result.value as QuarantineReconciliationRun[]; break
       case 'executions': quarantineDeletionExecutions.value = result.value as QuarantineDeletionExecution[]; break
       case 'requests': quarantineDeletionRequests.value = result.value as QuarantineDeletionRequest[]; break
+      case 'pendingReviews': quarantinePendingReviews.value = result.value as QuarantinePendingReview[]; break
+      case 'reviewSummary': quarantineReviewQueueSummary.value = result.value as QuarantineReviewQueueSummary; break
+      case 'reviewHistory': quarantineReviewHistory.value = result.value as QuarantineDeletionReview[]; break
     }
   })
   quarantineObservabilityError.value = errors.join('；')
@@ -5782,6 +5795,27 @@ watch(securityTab, (tab) => {
                 <td>{{ request.approvedBy ? '批准人 #' + request.approvedBy : '未批准' }}<small class="table-subtitle">{{ request.executedExecutionId ? '执行 #' + request.executedExecutionId : '尚未执行' }}</small></td>
               </tr>
               <tr v-if="!quarantineDeletionRequests.length"><td colspan="5" class="empty-state">暂无隔离删除申请，或当前账户无法读取申请记录。</td></tr>
+            </tbody></table></div>
+            <div class="permission-heading"><div><span class="detail-kicker">MANUAL EVIDENCE REVIEW</span><h3>待人工复核队列</h3><p>仅展示失败执行的恢复证据与服务端建议；复核动作仍需独立审核人通过受保护的服务端接口提交。</p></div></div>
+            <div v-if="quarantineReviewQueueSummary" class="security-note">
+              待复核 {{ quarantineReviewQueueSummary.totalPending }} · 原文件匹配 {{ quarantineReviewQueueSummary.presentMatch }} · 原文件不匹配 {{ quarantineReviewQueueSummary.presentMismatch }} · 暂存匹配 {{ quarantineReviewQueueSummary.stagedMatch }} · 暂存不匹配 {{ quarantineReviewQueueSummary.stagedMismatch }} · 双副本歧义 {{ quarantineReviewQueueSummary.ambiguousCopies }} · 缺失 {{ quarantineReviewQueueSummary.missing }} · 路径不安全 {{ quarantineReviewQueueSummary.unsafePath }} · 不可用 {{ quarantineReviewQueueSummary.unavailable }} · 未分类 {{ quarantineReviewQueueSummary.unclassified }}
+            </div>
+            <div class="table-scroll"><table class="data-table"><thead><tr><th>失败执行</th><th>文件证据</th><th>摘要 / 大小</th><th>重试资格</th><th>建议处置</th></tr></thead><tbody>
+              <tr v-for="review in quarantinePendingReviews" :key="'pending-review-' + review.executionId">
+                <td>#{{ review.executionId }}<small class="table-subtitle">申请 #{{ review.deletionRequestId }} · 隔离 #{{ review.quarantineId }} · 备份 #{{ review.artifactId }}</small><small class="table-subtitle">{{ review.errorCode }}</small></td>
+                <td>{{ review.recoveryAssessment || 'UNCLASSIFIED' }}<small class="table-subtitle">{{ formatDate(review.checkedAt) }}</small></td>
+                <td>期望 {{ review.expectedSha256.slice(0, 12) }}…<small class="table-subtitle">{{ formatBytes(review.expectedSizeBytes) }}</small><small class="table-subtitle">现场 {{ review.observedSha256 ? review.observedSha256.slice(0, 12) + '…' : '无摘要' }} · {{ review.observedSizeBytes === null ? '未知大小' : formatBytes(review.observedSizeBytes) }}</small></td>
+                <td>{{ review.retryEligible ? '满足初步条件，仍需独立审批' : '禁止重试' }}</td><td>{{ review.recommendedAction }}</td>
+              </tr>
+              <tr v-if="!quarantinePendingReviews.length"><td colspan="5" class="empty-state">当前数据范围内没有待人工复核记录。</td></tr>
+            </tbody></table></div>
+            <div class="permission-heading"><div><span class="detail-kicker">MANUAL REVIEW HISTORY</span><h3>人工复核历史</h3></div></div>
+            <div class="table-scroll"><table class="data-table"><thead><tr><th>复核</th><th>执行 / 隔离</th><th>结论</th><th>审核人</th><th>时间</th><th>原因</th></tr></thead><tbody>
+              <tr v-for="review in quarantineReviewHistory" :key="'review-history-' + review.id">
+                <td>#{{ review.id }}</td><td>#{{ review.executionId }} / #{{ review.quarantineId }}</td>
+                <td>{{ review.disposition }}</td><td>#{{ review.reviewedBy }}</td><td>{{ formatDate(review.reviewedAt) }}</td><td>{{ review.reason }}</td>
+              </tr>
+              <tr v-if="!quarantineReviewHistory.length"><td colspan="6" class="empty-state">暂无人工复核历史。</td></tr>
             </tbody></table></div>
             <div class="table-scroll"><table class="data-table"><thead><tr><th>执行</th><th>状态</th><th>恢复证据</th><th>校验时间</th><th>错误代码</th></tr></thead><tbody>
               <tr v-for="execution in quarantineDeletionExecutions" :key="'deletion-execution-' + execution.id">
