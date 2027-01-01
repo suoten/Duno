@@ -294,6 +294,17 @@ class ModelRecordQueryServiceTest {
     }
 
     @Test
+    void cleanupBatchDecisionRejectsInvalidIdentityDecisionAndNoteBeforeDatabaseAccess() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.decideCleanupBatch(0L, "APPROVED", ""));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.decideCleanupBatch(1L, "EXECUTE", ""));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.decideCleanupBatch(1L, "APPROVED", "x".repeat(1001)));
+        verifyNoInteractions(jdbc, authorization, dataScopes);
+    }
+
+    @Test
     void retentionPolicyDecisionRejectsInvalidIdentityDecisionAndNoteBeforeDatabaseAccess() {
         assertThrows(IllegalArgumentException.class,
                 () -> service.decideRetentionPolicy(0L, "APPROVED", ""));
