@@ -372,16 +372,25 @@ public class ModelRecordQueryService {
     @Transactional
     public DeletedRetentionPreview previewDeletedRetentionUsingPolicy(long modelId, int page, int pageSize) {
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
-        Integer days = jdbc.query("""
-                SELECT p.minimum_age_days
+        RetentionPolicyReference policy = jdbc.query("""
+                SELECT p.id, p.version, p.minimum_age_days
                   FROM duno_data_model_retention_policy_version p
                   JOIN duno_data_model_retention_policy_approval a
                     ON a.policy_version_id = p.id AND a.decision = 'APPROVED'
                  WHERE p.model_id = ?
                  ORDER BY p.version DESC LIMIT 1
-                """, rs -> rs.next() ? rs.getInt(1) : null, modelId);
-        if (days == null) throw new IllegalStateException("该模型尚无已批准的保留期限策略");
-        return previewDeletedRetention(modelId, days, page, pageSize);
+                """, rs -> rs.next() ? new RetentionPolicyReference(
+                        rs.getLong("id"), rs.getLong("version"), rs.getInt("minimum_age_days")) : null, modelId);
+        if (policy == null) throw new IllegalStateException("该模型尚无已批准的保留期限策略");
+        DeletedRetentionPreview preview = previewDeletedRetention(modelId, policy.minimumAgeDays(), page, pageSize);
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
+                VALUES ('DATA_MODEL_RETENTION_POLICY_APPLIED_TO_PREVIEW', ?, ?, jsonb_build_object(
+                    'modelId', ?, 'policyVersionId', ?, 'policyVersion', ?,
+                    'minimumAgeDays', ?, 'candidateCount', ?))
+                """, context.scope().actorId(), context.scope().actorId(), modelId,
+                policy.id(), policy.version(), policy.minimumAgeDays(), preview.candidates().size());
+        return preview;
     }
 
     @Transactional
@@ -1208,6 +1217,7 @@ public class ModelRecordQueryService {
                     rs.getString("decision"), rs.getLong("decided_by"),
                     rs.getObject("decided_at", OffsetDateTime.class), rs.getString("decision_note"));
     private record ModelAdminContext(String modelCode, UserDataScopeService.UserScope scope) { }
+    private record RetentionPolicyReference(long id, long version, int minimumAgeDays) { }
     record FieldReadSelection(List<DataModelDraftService.FieldDefinition> fields, List<String> redactedFields) { }
     private record ModelContext(long modelId, ReleaseContract contract, UserDataScopeService.UserScope scope) { }
     private record ReleaseContract(String modelCode, int releaseNumber, String tableName,
