@@ -1501,8 +1501,8 @@ public class ModelRecordQueryService {
         for (int index = 0; index < context.contract().relations().size(); index++) {
             DataModelRelationService.RelationDefinition relation =
                     context.contract().relations().get(index);
-            ModelContext target = resolveContext(
-                    relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
+            ModelContext target = relation.targetModelId() == modelId ? context
+                    : resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
             DataModelDraftService.FieldDefinition sourceField = context.contract().fields().stream()
                     .filter(field -> relation.sourceFieldCode().equals(field.fieldCode()))
                     .findFirst().orElseThrow(() -> new IllegalStateException("关联源字段不在发布契约中"));
