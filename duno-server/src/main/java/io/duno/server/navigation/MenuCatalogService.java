@@ -160,6 +160,33 @@ public class MenuCatalogService {
         lockMenuCatalog();
         if (!Set.of("ACTIVE", "DISABLED").contains(status)) throw new IllegalArgumentException("菜单状态无效");
         Long id = findId(menuCode);
+        if ("DISABLED".equals(status)) {
+            Integer activeChildren = jdbc.queryForObject("""
+                    WITH RECURSIVE descendants(id) AS (
+                        SELECT id FROM duno_menu_item WHERE parent_id = ?
+                        UNION ALL
+                        SELECT child.id FROM duno_menu_item child
+                        JOIN descendants parent ON child.parent_id = parent.id
+                    )
+                    SELECT COUNT(*) FROM descendants d
+                    JOIN duno_menu_item child ON child.id = d.id
+                    WHERE child.status = 'ACTIVE'
+                    """, Integer.class, id);
+            if (activeChildren != null && activeChildren > 0) {
+                throw new IllegalArgumentException("请先停用该菜单下的启用子菜单，再停用父级菜单");
+            }
+        } else {
+            Long parentId = jdbc.queryForObject(
+                    "SELECT parent_id FROM duno_menu_item WHERE id = ?",
+                    (rs, n) -> (Long) rs.getObject(1), id);
+            if (parentId != null) {
+                String parentStatus = jdbc.queryForObject(
+                        "SELECT status FROM duno_menu_item WHERE id = ?", String.class, parentId);
+                if (!"ACTIVE".equals(parentStatus)) {
+                    throw new IllegalArgumentException("父级菜单未启用，不能单独启用该子菜单");
+                }
+            }
+        }
         int changed = jdbc.update("""
                 UPDATE duno_menu_item
                    SET status = ?, row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
