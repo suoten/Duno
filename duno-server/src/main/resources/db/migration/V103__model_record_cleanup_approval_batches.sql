@@ -10,7 +10,7 @@ CREATE TABLE duno_data_model_cleanup_batch (
     minimum_age_days INTEGER NOT NULL CHECK (minimum_age_days BETWEEN 30 AND 3650),
     candidate_snapshot JSONB NOT NULL,
     snapshot_sha256 CHAR(64) NOT NULL CHECK (snapshot_sha256 ~ '^[0-9a-f]{64}$'),
-    candidate_count INTEGER NOT NULL CHECK (candidate_count BETWEEN 0 AND 5000),
+    candidate_count INTEGER NOT NULL CHECK (candidate_count BETWEEN 1 AND 5000),
     requested_by BIGINT NOT NULL REFERENCES duno_user(id) ON DELETE RESTRICT,
     requester_department_id BIGINT REFERENCES duno_department(id) ON DELETE RESTRICT,
     requester_scope_all BOOLEAN NOT NULL,
