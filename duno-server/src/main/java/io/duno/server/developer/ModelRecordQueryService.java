@@ -77,7 +77,8 @@ public class ModelRecordQueryService {
         queryParameters.add(offset);
         List<Map<String, Object>> rows = immutableRows(jdbc.queryForList(select, queryParameters.toArray()));
         if (!rows.isEmpty()) {
-            auditSensitiveFieldRead(context, null, "LIST", sensitiveFieldCodes(fieldSelection.fields()), rows.size());
+            auditSensitiveFieldAccess(context, null, "LIST", sensitiveFieldCodes(fieldSelection.fields()),
+                fieldSelection.redactedFields(), rows.size());
         }
         return new RecordPage(modelId, context.contract().modelCode(), context.contract().releaseNumber(),
                 context.contract().releaseSha256(), page, pageSize, total, rows,
@@ -99,8 +100,8 @@ public class ModelRecordQueryService {
         parameters.addAll(predicate.parameters());
         List<Map<String, Object>> rows = jdbc.queryForList(sql, parameters.toArray());
         if (rows.isEmpty()) throw new ModelRecordNotFoundException();
-        auditSensitiveFieldRead(context, recordId, "READ",
-                sensitiveFieldCodes(fieldSelection.fields()), 1);
+        auditSensitiveFieldAccess(context, recordId, "READ", sensitiveFieldCodes(fieldSelection.fields()),
+                fieldSelection.redactedFields(), 1);
         return immutableRows(rows).get(0);
     }
 
@@ -136,14 +137,16 @@ public class ModelRecordQueryService {
         if (sourceValues.isEmpty()) throw new ModelRecordNotFoundException();
         Object targetValue = sourceValues.get(0);
         if (sourceField.sensitive()) {
-            auditSensitiveFieldRead(source, recordId, "RELATION_SOURCE",
-                    List.of(sourceField.fieldCode()), 1);
+            auditSensitiveFieldAccess(source, recordId, "RELATION_SOURCE",
+                    List.of(sourceField.fieldCode()), List.of(), 1);
         }
         ModelContext target = resolveContext(relation.targetModelId(), PermissionCodes.DataModel.Action.READ);
         validateRelationFieldCompatibility(sourceField, target.contract().fields(), relation.targetFieldCode());
         requireRelationTargetFieldReadPermission(target.contract(), relation.targetFieldCode());
         FieldReadSelection targetFieldSelection = readableFields(target.contract());
         if (targetValue == null) {
+            auditSensitiveFieldAccess(target, null, "RELATION_TARGET",
+                    List.of(), targetFieldSelection.redactedFields(), 0);
             return new RelationRecord(relationCode, relation.targetModelId(), null,
                     targetFieldSelection.redactedFields());
         }
@@ -158,8 +161,9 @@ public class ModelRecordQueryService {
         targetParameters.addAll(targetScope.parameters());
         List<Map<String, Object>> targetRows = jdbc.queryForList(targetSql, targetParameters.toArray());
         if (targetRows.isEmpty()) throw new ModelRecordRelationTargetNotFoundException();
-        auditSensitiveFieldRead(target, null, "RELATION_TARGET",
-                sensitiveFieldCodes(targetFieldSelection.fields()), targetRows.size());
+        auditSensitiveFieldAccess(target, null, "RELATION_TARGET",
+                sensitiveFieldCodes(targetFieldSelection.fields()), targetFieldSelection.redactedFields(),
+                targetRows.size());
         return new RelationRecord(relationCode, relation.targetModelId(), immutableRows(targetRows).get(0),
                 targetFieldSelection.redactedFields());
     }
@@ -287,12 +291,15 @@ public class ModelRecordQueryService {
         return new UpdatedRecord(recordId, newVersion);
     }
 
-    private void auditSensitiveFieldRead(ModelContext context, Long recordId,
-                                         String operation, List<String> fieldCodes, int resultCount) {
-        if (fieldCodes.isEmpty()) return;
-        String fieldsJson;
+    private void auditSensitiveFieldAccess(ModelContext context, Long recordId,
+                                           String operation, List<String> readFieldCodes,
+                                           List<String> redactedFieldCodes, int resultCount) {
+        if (readFieldCodes.isEmpty() && redactedFieldCodes.isEmpty()) return;
+        String readFieldsJson;
+        String redactedFieldsJson;
         try {
-            fieldsJson = JSON.writeValueAsString(fieldCodes);
+            readFieldsJson = JSON.writeValueAsString(readFieldCodes);
+            redactedFieldsJson = JSON.writeValueAsString(redactedFieldCodes);
         } catch (java.io.IOException impossible) {
             throw new IllegalStateException("敏感字段审计载荷无法序列化", impossible);
         }
@@ -302,13 +309,14 @@ public class ModelRecordQueryService {
                 VALUES (?, ?, ?, jsonb_build_object(
                     'modelId', ?, 'modelCode', ?, 'releaseNumber', ?,
                     'releaseSha256', ?, 'recordId', ?, 'operation', ?,
-                    'fieldCodes', ?::jsonb, 'resultCount', ?))
+                    'sensitiveFieldsRead', ?::jsonb,
+                    'sensitiveFieldsRedacted', ?::jsonb, 'resultCount', ?))
                 """,
-                "DATA_MODEL_SENSITIVE_FIELDS_READ",
+                "DATA_MODEL_SENSITIVE_FIELD_ACCESS",
                 context.scope().actorId(), context.scope().actorId(),
-                context.modelId(),
-                context.contract().modelCode(), context.contract().releaseNumber(),
-                context.contract().releaseSha256(), recordId, operation, fieldsJson, resultCount);
+                context.modelId(), context.contract().modelCode(),
+                context.contract().releaseNumber(), context.contract().releaseSha256(),
+                recordId, operation, readFieldsJson, redactedFieldsJson, resultCount);
     }
 
     static List<String> sensitiveFieldCodes(List<DataModelDraftService.FieldDefinition> fields) {
