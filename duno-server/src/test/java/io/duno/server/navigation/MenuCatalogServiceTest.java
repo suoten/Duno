@@ -72,6 +72,20 @@ class MenuCatalogServiceTest {
         assertEquals(List.of(), result.sections());
     }
 
+    @Test
+    void allModeShowsMenuOnlyWhenEveryRequiredPermissionIsGranted() {
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MenuCatalogService.MenuRecord>>any()))
+                .thenReturn(List.of(menuWithRequirements(5, "reports-all", List.of(
+                        PermissionCodes.Security.ROLE_READ, PermissionCodes.Security.ROLE_MANAGE), "ALL")));
+        when(authorization.currentUserPermissions(any())).thenReturn(Set.of(
+                PermissionCodes.Security.ROLE_READ, PermissionCodes.Security.ROLE_MANAGE));
+
+        MenuCatalogService.MenuCatalog result = service.visibleMenus();
+
+        assertEquals(List.of("reports-all"),
+                result.sections().stream().map(NavigationService.NavigationItem::id).toList());
+    }
+
     private MenuCatalogService.MenuRecord menuWithRequirements(long id, String code,
                                                                  List<String> requirements, String mode) {
         return new MenuCatalogService.MenuRecord(id, code, null, code, "icon", code, null,
