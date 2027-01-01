@@ -28,6 +28,8 @@ public final class PermissionCodes {
         public static final String ROLE_READ = "security.role.read";
         public static final String ROLE_MANAGE = "security.role.manage";
         public static final String PERMISSION_MANAGE = "security.permission.manage";
+        public static final String MENU_READ = "security.menu.read";
+        public static final String MENU_MANAGE = "security.menu.manage";
 
         private Security() {
         }
