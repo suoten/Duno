@@ -21,6 +21,13 @@ BEGIN
        SET status = 'DISABLED', row_version = 1
      WHERE page_key = 'ci_registry_probe';
 
+    BEGIN
+        INSERT INTO duno_menu_item(menu_code, menu_label, icon_code, page_key, sort_order)
+        VALUES ('ci_registry_probe_disabled_menu', 'Disabled registry menu', 'test', 'ci_registry_probe', 99998);
+        RAISE EXCEPTION 'Expected disabled page registration to prevent menu activation';
+    EXCEPTION WHEN SQLSTATE '23514' THEN NULL;
+    END;
+
     UPDATE duno_page_registry
        SET status = 'ACTIVE', row_version = 2
      WHERE page_key = 'ci_registry_probe';
