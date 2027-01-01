@@ -2258,6 +2258,7 @@ async function openRuntimeRecords(releaseNumber: number) {
   if (modelDraftId.value === null || runtimeRecordPageLoading.value) return
   const modelId = modelDraftId.value
   runtimeRecordError.value = ''
+  closeRuntimeRelationNavigator()
   if (releaseNumber !== latestModelReleaseNumber.value) {
     runtimeRecordError.value = '业务记录工作台只对当前最新发布版本开放，历史版本仅用于契约和源码审查。'
     return
