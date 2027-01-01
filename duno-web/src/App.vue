@@ -1708,12 +1708,12 @@ function removeModelField(index: number) {
 function addModelRelation() {
   if (modelDraftStatus.value !== 'DRAFT' || modelDraftId.value === null) return
   const target = dataModels.value.find(model => model.id !== modelDraftId.value && model.status === 'DRAFT')
-  modelRelationDraft.value = {
+  modelRelations.value.push({
     relationCode: '', targetModelId: target?.id ?? 0,
     sourceFieldCode: modelDraftFields.value[0]?.fieldCode ?? '',
     targetFieldCode: 'id', onDelete: 'RESTRICT', onUpdate: 'NO ACTION',
     sortOrder: modelRelations.value.length,
-  }
+  })
   modelRelationPreview.value = null
 }
 function removeModelRelation(index: number) {
