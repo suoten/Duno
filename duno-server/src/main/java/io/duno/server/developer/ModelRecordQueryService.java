@@ -129,7 +129,7 @@ public class ModelRecordQueryService {
                 .filter(field -> "STRING".equals(field.fieldType()) || "TEXT".equals(field.fieldType()))
                 .map(DataModelDraftService.FieldDefinition::fieldCode)
                 .filter(code -> code != null && code.matches("[a-z][a-z0-9_]{0,47}"))
-                .map(code -> "LOWER(CAST(target_row.\"" + code + "\" AS TEXT)) LIKE ? ESCAPE '!')")
+                .map(code -> "LOWER(CAST(target_row.\"" + code + "\" AS TEXT)) LIKE ? ESCAPE '!'")
                 .toList();
         if (columns.isEmpty()) {
             if (fallbackColumn == null || !fallbackColumn.matches(
