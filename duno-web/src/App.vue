@@ -150,7 +150,7 @@ async function loadNavigation() {
     if (!canReadUsers.value && identityTab.value === 'users') {
       identityTab.value = canReadDepartments.value ? 'departments' : canReadPositions.value ? 'positions' : 'users'
     }
-    if (!sections.value.some((item) => item.id === activeSection.value)) activeSection.value = 'overview'
+    if (!sections.value.some((item) => item.id === activeSection.value)) activeSection.value = sections.value[0]?.id ?? 'overview'
     if (!navigationPermissions.value.includes('security.role.read') && securityTab.value === 'roles') {
       securityTab.value = navigationPermissions.value.includes('security.menu.read') ? 'menus' : 'mfa'
     }
@@ -249,7 +249,7 @@ async function createMenuItem() {
   const label = window.prompt('菜单名称')?.trim()
   if (!label) return
   if (!availableMenuPageKeys.value.length) {
-    menuError.value = '当前已注册页面均已分配菜单。新增菜单页面前，需要先注册新的前端页面组件。'
+    menuError.value = '当前没有可分配的页面注册项。请先在“页面注册”中登记新的页面标识，再回来添加菜单。'
     return
   }
   const pageKey = window.prompt(`选择未占用页面标识：${availableMenuPageKeys.value.join(' / ')}`)?.trim()
