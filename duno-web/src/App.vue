@@ -1534,6 +1534,8 @@ const runtimeExpandedRelationRecordId = ref<number | null>(null)
 const runtimeRelationDetails = ref<Record<string, RuntimeRelationRecord>>({})
 const runtimeRelationDetailsLoading = ref(false)
 const runtimeRelationNavigator = ref<RuntimeRelationNavigatorNode[]>([])
+const runtimeRelationNavigatorGeneration = ref(0)
+const runtimeRelationNavigatorMaxDepth = 12
 const runtimeRelationNavigatorLoading = ref(false)
 const runtimeRelationNavigatorError = ref('')
 const runtimeRelationNavigatorBusy = ref('')
@@ -2380,6 +2382,15 @@ async function toggleRuntimeRecordRelations(record: Record<string, unknown>) {
 async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<string, unknown>, modelNameFallback: string, redactedFields: string[] = []) {
   const recordId = Number(record.id)
   if (!Number.isSafeInteger(recordId) || recordId < 1) throw new Error('关联记录缺少有效记录编号，无法继续导航。')
+  const currentPath = runtimeRelationNavigator.value
+  if (currentPath.length >= runtimeRelationNavigatorMaxDepth) {
+    throw new Error('关联导航已达到最大深度（' + runtimeRelationNavigatorMaxDepth + ' 层），请返回上层后继续。')
+  }
+  if (currentPath.some(node => node.modelId === modelId && node.recordId === recordId)) {
+    throw new Error('检测到循环关联：该模型记录已在当前导航路径中，已阻止重复展开。')
+  }
+  const generation = runtimeRelationNavigatorGeneration.value
+  const expectedPath = currentPath.map(node => node.modelId + ':' + node.recordId)
   const releasesResponse = await fetch('/api/v1/developer/models/' + modelId + '/releases', {
     credentials: 'same-origin', headers: { Accept: 'application/json' },
   })
@@ -2393,6 +2404,10 @@ async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<
   })
   const contractBody = await contractResponse.json() as ApiEnvelope<ModelCrudContract>
   if (!contractResponse.ok || !contractBody.success) throw new Error(contractBody.message || '关联模型 CRUD 契约读取失败。')
+  const latestPath = runtimeRelationNavigator.value.map(node => node.modelId + ':' + node.recordId)
+  if (generation !== runtimeRelationNavigatorGeneration.value
+      || latestPath.length !== expectedPath.length
+      || latestPath.some((key, index) => key !== expectedPath[index])) return
   runtimeRelationNavigator.value = [...runtimeRelationNavigator.value, {
     modelId, modelName: contractBody.data.modelName || modelNameFallback, recordId, record, redactedFields,
     fields: contractBody.data.fields, relations: contractBody.data.relations,
@@ -2400,6 +2415,7 @@ async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<
 }
 async function openRuntimeRelatedRecord(detail: RuntimeRelationRecord) {
   if (!detail.targetRecord || runtimeRelationNavigatorLoading.value) return
+  runtimeRelationNavigatorGeneration.value += 1
   runtimeRelationNavigator.value = []
   runtimeRelationNavigatorError.value = ''
   runtimeRelationNavigatorLoading.value = true
@@ -2414,6 +2430,10 @@ async function openRuntimeRelatedRecord(detail: RuntimeRelationRecord) {
 async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, relation: ModelCrudContract['relations'][number]) {
   const key = node.recordId + ':' + relation.relationCode
   if (runtimeRelationNavigatorBusy.value) return
+  if (runtimeRelationNavigator.value.length >= runtimeRelationNavigatorMaxDepth) {
+    runtimeRelationNavigatorError.value = '关联导航已达到最大深度（' + runtimeRelationNavigatorMaxDepth + ' 层），请返回上层后继续。'
+    return
+  }
   runtimeRelationNavigatorBusy.value = key
   runtimeRelationNavigatorError.value = ''
   try {
@@ -2423,6 +2443,10 @@ async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, rel
     const body = await response.json() as ApiEnvelope<RuntimeRelationRecord>
     if (!response.ok || !body.success) throw new Error(body.message || '下一层关联记录读取失败。')
     if (!body.data.targetRecord) throw new Error('该字段当前没有关联记录。')
+    const targetRecordId = Number(body.data.targetRecord.id)
+    if (runtimeRelationNavigator.value.some(item => item.modelId === body.data.targetModelId && item.recordId === targetRecordId)) {
+      throw new Error('检测到循环关联：该模型记录已在当前导航路径中，已阻止重复展开。')
+    }
     await loadRuntimeRelationNavigatorNode(body.data.targetModelId, body.data.targetRecord, '关联模型 #' + body.data.targetModelId, body.data.redactedFields)
   } catch (cause) {
     runtimeRelationNavigatorError.value = cause instanceof Error ? cause.message : '下一层关联记录读取失败。'
@@ -2431,6 +2455,7 @@ async function openRuntimeNestedRelation(node: RuntimeRelationNavigatorNode, rel
   }
 }
 function closeRuntimeRelationNavigator() {
+  runtimeRelationNavigatorGeneration.value += 1
   runtimeRelationNavigator.value = []
   runtimeRelationNavigatorError.value = ''
   runtimeRelationNavigatorBusy.value = ''
@@ -4709,7 +4734,7 @@ watch(securityTab, (tab) => {
           <div v-if="runtimeRelationNavigatorLoading || runtimeRelationNavigator.length" class="model-preview-backdrop" role="presentation" @click.self="closeRuntimeRelationNavigator">
             <section class="model-preview-panel" role="dialog" aria-modal="true" aria-label="关联记录导航">
               <header class="model-preview-header">
-                <div><strong>关联记录导航</strong><p v-if="runtimeRelationNavigator.length">{{ runtimeRelationNavigator.map(node => node.modelName + ' #' + node.recordId).join(' / ') }}</p><p v-else>正在读取关联模型与发布契约…</p></div>
+                <div><strong>关联记录导航</strong><p v-if="runtimeRelationNavigator.length">{{ runtimeRelationNavigator.map(node => node.modelName + ' #' + node.recordId).join(' / ') }}</p><p v-else>正在读取关联模型与发布契约…</p><small v-if="runtimeRelationNavigator.length" class="muted">导航层级：{{ runtimeRelationNavigator.length }} / {{ runtimeRelationNavigatorMaxDepth }}</small></div>
                 <div class="model-editor-footer">
                   <button v-if="runtimeRelationNavigator.length > 1" class="back-button" type="button" @click="runtimeRelationNavigator = runtimeRelationNavigator.slice(0, -1)">返回上层</button>
                   <button class="text-button" type="button" @click="closeRuntimeRelationNavigator">关闭</button>
@@ -4728,7 +4753,7 @@ watch(securityTab, (tab) => {
                   <strong>下一层关联</strong>
                   <div v-for="relation in runtimeRelationNavigator[runtimeRelationNavigator.length - 1].relations" :key="relation.relationCode" class="model-migration-change">
                     <span>{{ relation.relationCode }} · 模型 #{{ relation.targetModelId }}</span>
-                    <button class="text-button" type="button" :disabled="Boolean(runtimeRelationNavigatorBusy)" @click="openRuntimeNestedRelation(runtimeRelationNavigator[runtimeRelationNavigator.length - 1], relation)">{{ runtimeRelationNavigatorBusy.endsWith(':' + relation.relationCode) ? '读取中…' : '打开关联记录' }}</button>
+                    <button class="text-button" type="button" :disabled="Boolean(runtimeRelationNavigatorBusy) || runtimeRelationNavigator.length >= runtimeRelationNavigatorMaxDepth" @click="openRuntimeNestedRelation(runtimeRelationNavigator[runtimeRelationNavigator.length - 1], relation)">{{ runtimeRelationNavigatorBusy.endsWith(':' + relation.relationCode) ? '读取中…' : '打开关联记录' }}</button>
                   </div>
                 </div>
                 <p v-else class="muted">该模型没有配置下一层关联。</p>
