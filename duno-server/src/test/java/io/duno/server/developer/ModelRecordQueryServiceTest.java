@@ -28,8 +28,11 @@ class ModelRecordQueryServiceTest {
 
     @Test
     void relationOptionsRejectsInvalidModelAndRelationCodeBeforeDatabaseAccess() {
-        assertThrows(IllegalArgumentException.class, () -> service.relationOptions(0, "customer"));
-        assertThrows(IllegalArgumentException.class, () -> service.relationOptions(1, "Invalid-Code"));
+        assertThrows(IllegalArgumentException.class, () -> service.relationOptions(0, "customer", "", 1, 50));
+        assertThrows(IllegalArgumentException.class, () -> service.relationOptions(1, "Invalid-Code", "", 1, 50));
+        assertThrows(IllegalArgumentException.class, () -> service.relationOptions(1, "customer", "x".repeat(101), 1, 50));
+        assertThrows(IllegalArgumentException.class, () -> service.relationOptions(1, "customer", "", 0, 50));
+        assertThrows(IllegalArgumentException.class, () -> service.relationOptions(1, "customer", "", 1, 101));
         verifyNoInteractions(jdbc, authorization, dataScopes);
     }
 
