@@ -30,8 +30,8 @@ const loginLoading = ref(false)
 const loginError = ref('')
 const loginMessage = ref('')
 const activeSection = ref('overview')
-type NavigationItem = { id: string; label: string; icon: string; pageKey: string; parentId: number | null; sortOrder: number }
-const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', parentId: null, sortOrder: 10 }])
+type NavigationItem = { id: string; label: string; icon: string; pageKey: string; componentKey: string; parentId: number | null; sortOrder: number }
+const sections = ref<NavigationItem[]>([{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', componentKey: 'overview', parentId: null, sortOrder: 10 }])
 const navigationPermissions = ref<string[]>([])
 const navigationLoading = ref(false)
 const hasPermission = (code: string) => navigationPermissions.value.includes(code)
@@ -47,6 +47,11 @@ const canManageRoles = computed(() => hasPermission('security.role.manage'))
 const canReadMenus = computed(() => navigationPermissions.value.includes('security.menu.read'))
 const canManageMenus = computed(() => navigationPermissions.value.includes('security.menu.manage'))
 const title = computed(() => sections.value.find((item) => item.id === activeSection.value)?.label ?? '总览')
+const activeComponent = computed(() => sections.value.find((item) => item.id === activeSection.value)?.componentKey ?? 'overview')
+function navigateToComponent(componentKey: string) {
+  const destination = sections.value.find((item) => item.componentKey === componentKey)
+  if (destination) activeSection.value = destination.id
+}
 const keyword = ref('')
 const status = ref('')
 const page = ref(0)
@@ -138,9 +143,11 @@ async function loadNavigation() {
     if (!navigationPermissions.value.includes('security.menu.read') && securityTab.value === 'menus') {
       securityTab.value = navigationPermissions.value.includes('security.role.read') ? 'roles' : 'mfa'
     }
-    if (navigationPermissions.value.includes('security.menu.read')) await loadMenuCatalog()
+    if (navigationPermissions.value.includes('security.menu.read')) {
+      await Promise.all([loadMenuCatalog(), loadPageRegistry()])
+    }
   } catch {
-    sections.value = [{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', parentId: null, sortOrder: 10 }]
+    sections.value = [{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', componentKey: 'overview', parentId: null, sortOrder: 10 }]
     navigationPermissions.value = []
     activeSection.value = 'overview'
   } finally {
@@ -162,6 +169,63 @@ async function loadMenuCatalog() {
   } finally {
     menuLoading.value = false
   }
+}
+async function loadPageRegistry() {
+  if (!canReadMenus.value || pageRegistryLoading.value) return
+  pageRegistryLoading.value = true
+  pageRegistryError.value = ''
+  try {
+    const response = await fetch('/api/v1/system/pages', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    const body = await response.json() as ApiEnvelope<PageRegistryRecord[]>
+    if (!response.ok || !body.success) throw new Error(body.message || '页面注册表读取失败。')
+    pageRegistry.value = body.data
+  } catch (cause) {
+    pageRegistryError.value = cause instanceof Error ? cause.message : '页面注册表读取失败。'
+  } finally {
+    pageRegistryLoading.value = false
+  }
+}
+async function savePageRegistry(url: string, method: string, payload: unknown, success: string) {
+  pageRegistryError.value = ''
+  pageRegistryMessage.value = ''
+  try {
+    const headers = await csrfHeaders()
+    const response = await fetch(url, { method, credentials: 'same-origin', headers, body: JSON.stringify(payload) })
+    const body = await response.json() as ApiEnvelope<PageRegistryRecord>
+    if (!response.ok || !body.success) throw new Error(body.message || '页面注册操作失败。')
+    pageRegistryMessage.value = success
+    await loadPageRegistry()
+    await loadNavigation()
+  } catch (cause) {
+    pageRegistryError.value = cause instanceof Error ? cause.message : '页面注册操作失败。'
+  }
+}
+async function createPageRegistration() {
+  if (!canManageMenus.value) return
+  const pageKey = window.prompt('页面标识（小写字母开头，仅允许字母、数字、下划线和短横线）')?.trim()
+  if (!pageKey) return
+  const routePath = window.prompt('站内路由路径（必须以 /app/ 开头）', `/app/${pageKey}`)?.trim()
+  if (!routePath) return
+  const componentKey = window.prompt('选择已打包页面组件：overview / identity / security / developer / backups / audit', 'developer')?.trim()
+  if (!componentKey) return
+  const label = window.prompt('页面名称')?.trim()
+  if (!label) return
+  await savePageRegistry('/api/v1/system/pages', 'POST', { pageKey, routePath, componentKey, label }, '页面注册已创建。')
+}
+async function editPageRegistration(page: PageRegistryRecord) {
+  if (!canManageMenus.value) return
+  const routePath = window.prompt('站内路由路径', page.routePath)?.trim()
+  if (!routePath) return
+  const label = window.prompt('页面名称', page.label)?.trim()
+  if (!label || (routePath === page.routePath && label === page.label)) return
+  await savePageRegistry(`/api/v1/system/pages/${encodeURIComponent(page.pageKey)}`, 'PUT',
+    { expectedVersion: page.version, routePath, label }, '页面注册已更新。')
+}
+async function togglePageRegistration(page: PageRegistryRecord) {
+  if (!canManageMenus.value) return
+  const status = page.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'
+  await savePageRegistry(`/api/v1/system/pages/${encodeURIComponent(page.pageKey)}/status`, 'PATCH',
+    { expectedVersion: page.version, status }, status === 'ACTIVE' ? '页面注册已启用。' : '页面注册已停用。')
 }
 async function createMenuItem() {
   if (!canManageMenus.value) return
@@ -462,14 +526,20 @@ async function disablePosition(position: Position) {
 
 
 type MfaStatus = { enabled: boolean; confirmed: boolean; pending: boolean; pendingExpiresAt: string | null }
-const securityTab = ref<'roles' | 'menus' | 'mfa' | 'sessions'>('roles')
-type MenuRecord = { id: number; code: string; parentId: number | null; label: string; icon: string; pageKey: string; requiredPermissionCode: string | null; requiredPermissionCodes: string[]; permissionMatchMode: 'ANY' | 'ALL'; sortOrder: number; status: 'ACTIVE' | 'DISABLED'; version: number }
+const securityTab = ref<'roles' | 'menus' | 'pages' | 'mfa' | 'sessions'>('roles')
+type MenuRecord = { id: number; code: string; parentId: number | null; label: string; icon: string; pageKey: string; componentKey: string; requiredPermissionCode: string | null; requiredPermissionCodes: string[]; permissionMatchMode: 'ANY' | 'ALL'; sortOrder: number; status: 'ACTIVE' | 'DISABLED'; version: number }
+type PageRegistryRecord = { pageKey: string; routePath: string; componentKey: string; label: string; status: 'ACTIVE' | 'DISABLED'; version: number }
+const pageRegistry = ref<PageRegistryRecord[]>([])
+const pageRegistryLoading = ref(false)
+const pageRegistryError = ref('')
+const pageRegistryMessage = ref('')
 const menuRecords = ref<MenuRecord[]>([])
 const menuLoading = ref(false)
 const menuError = ref('')
 const menuMessage = ref('')
-const availableMenuPageKeys = computed(() => ['overview', 'identity', 'security', 'developer', 'backups', 'audit']
-  .filter((pageKey) => !menuRecords.value.some((item) => item.pageKey === pageKey)))
+const availableMenuPageKeys = computed(() => pageRegistry.value
+  .filter((page) => page.status === 'ACTIVE' && !menuRecords.value.some((item) => item.pageKey === page.pageKey))
+  .map((page) => page.pageKey))
 type MenuTreeRow = MenuRecord & { depth: number; parentLabel: string | null }
 const menuTreeRows = computed<MenuTreeRow[]>(() => {
   const children = new Map<number | null, MenuRecord[]>()
@@ -3110,13 +3180,13 @@ watch(securityTab, (tab) => {
         <h1>{{ title }}</h1>
         <p class="lead">让安全能力成为默认能力，让复杂管理保持清晰简单。</p>
 
-        <template v-if="activeSection === 'overview'">
+        <template v-if="activeComponent === 'overview'">
           <div class="welcome-card">
             <div>
               <div class="welcome-label">欢迎使用 Duno 盾诺</div>
               <h2>安全、清晰、可验证。</h2>
               <p>这里是企业安全管理的统一入口。身份与组织服务端已具备用户、角色、部门、岗位管理能力，用户目录现已开始接入真实 API。</p>
-              <button class="welcome-action" type="button" @click="activeSection = 'identity'">进入身份管理 <span>→</span></button>
+              <button class="welcome-action" type="button" @click="navigateToComponent('identity')">进入身份管理 <span>→</span></button>
             </div>
             <div class="shield-art" aria-hidden="true"><span>盾</span></div>
           </div>
@@ -3129,7 +3199,7 @@ watch(securityTab, (tab) => {
           </div>
         </template>
 
-        <template v-else-if="activeSection === 'identity'">
+        <template v-else-if="activeComponent === 'identity'">
           <div class="page-toolbar">
             <div><h2>用户目录</h2><p>查询用户身份、组织归属与账号状态。敏感凭据不会通过此接口返回。</p></div>
             <div class="toolbar-actions"><button class="primary-button" type="button" :disabled="loading" @click="loadUsers">刷新列表</button><button v-if="canManageUsers" class="primary-button" type="button" @click="showCreateUser">新建用户</button></div>
@@ -3262,10 +3332,11 @@ watch(securityTab, (tab) => {
           </template>
         </template>
 
-        <template v-else-if="activeSection === 'security'">
+        <template v-else-if="activeComponent === 'security'">
           <div class="security-tabs" role="tablist" aria-label="安全中心功能">
             <button v-if="canReadRoles" type="button" role="tab" :aria-selected="securityTab === 'roles'" :class="{ active: securityTab === 'roles' }" @click="securityTab = 'roles'">角色与权限</button>
             <button v-if="canReadMenus" type="button" role="tab" :aria-selected="securityTab === 'menus'" :class="{ active: securityTab === 'menus' }" @click="securityTab = 'menus'; loadMenuCatalog()">菜单管理</button>
+            <button v-if="canReadMenus" type="button" role="tab" :aria-selected="securityTab === 'pages'" :class="{ active: securityTab === 'pages' }" @click="securityTab = 'pages'; loadPageRegistry()">页面注册</button>
             <button type="button" role="tab" :aria-selected="securityTab === 'mfa'" :class="{ active: securityTab === 'mfa' }" @click="securityTab = 'mfa'">多因素认证</button>
             <button type="button" role="tab" :aria-selected="securityTab === 'sessions'" :class="{ active: securityTab === 'sessions' }" @click="securityTab = 'sessions'">登录会话</button>
           </div>
@@ -3342,7 +3413,24 @@ watch(securityTab, (tab) => {
               </tr>
               <tr v-if="!menuRecords.length"><td colspan="6" class="empty-state">暂无菜单配置。</td></tr>
             </tbody></table></div>
-            <div v-if="canManageMenus" class="page-toolbar"><p>当前仅允许注册页面标识：overview、identity、security、developer、backups、audit。</p><button class="primary-button" type="button" :disabled="!availableMenuPageKeys.length" @click="createMenuItem">新增菜单</button></div>
+            <div v-if="canManageMenus" class="page-toolbar"><p>新增菜单必须引用已启用的页面注册项；组件仍受安全白名单约束。</p><button class="primary-button" type="button" :disabled="!availableMenuPageKeys.length" @click="createMenuItem">新增菜单</button></div>
+          </template>
+          <template v-else-if="securityTab === 'pages' && canReadMenus">
+            <div class="page-toolbar">
+              <div><h2>安全页面注册表</h2><p>数据库只登记站内路径与已打包组件标识；不支持外部 URL、任意脚本或运行时远程组件。</p></div>
+              <button class="primary-button" type="button" :disabled="pageRegistryLoading" @click="loadPageRegistry">{{ pageRegistryLoading ? '正在加载…' : '刷新注册表' }}</button>
+            </div>
+            <div v-if="pageRegistryError" class="feedback error-feedback" role="alert"><strong>页面注册操作失败</strong><p>{{ pageRegistryError }}</p></div>
+            <div v-if="pageRegistryMessage" class="action-success" role="status">{{ pageRegistryMessage }}</div>
+            <div class="table-scroll"><table><thead><tr><th>页面标识</th><th>名称</th><th>站内路径</th><th>组件白名单</th><th>状态</th><th>操作</th></tr></thead><tbody>
+              <tr v-for="pageItem in pageRegistry" :key="pageItem.pageKey">
+                <td><strong>{{ pageItem.pageKey }}</strong></td><td>{{ pageItem.label }}</td><td><code>{{ pageItem.routePath }}</code></td><td>{{ pageItem.componentKey }}</td>
+                <td><span class="user-status" :class="pageItem.status.toLowerCase()">{{ pageItem.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td>
+                <td><button v-if="canManageMenus && pageItem.status === 'ACTIVE'" class="text-button" type="button" @click="editPageRegistration(pageItem)">编辑</button><button v-if="canManageMenus" class="text-button" type="button" @click="togglePageRegistration(pageItem)">{{ pageItem.status === 'ACTIVE' ? '停用' : '启用' }}</button></td>
+              </tr>
+              <tr v-if="!pageRegistry.length"><td colspan="6" class="empty-state">暂无页面注册。</td></tr>
+            </tbody></table></div>
+            <div v-if="canManageMenus" class="page-toolbar"><p>新增页面只能选择当前前端已打包的六种组件；一个组件可被多个独立页面标识复用。</p><button class="primary-button" type="button" @click="createPageRegistration">注册页面</button></div>
           </template>
           <template v-else-if="securityTab === 'mfa'">
             <div class="page-toolbar">
@@ -3442,7 +3530,7 @@ watch(securityTab, (tab) => {
           </template>
         </template>
 
-        <template v-else-if="activeSection === 'audit'">
+        <template v-else-if="activeComponent === 'audit'">
           <div class="page-toolbar">
             <div><h2>安全审计事件</h2><p>按事件类型、操作者、关联用户和发生时间检索安全操作记录。审计详情仅向具备审计读取权限的账号开放。</p></div>
             <button class="primary-button" type="button" :disabled="auditLoading" @click="loadAuditEvents()">{{ auditLoading ? '正在加载…' : '刷新事件' }}</button><button class="secondary-button" type="button" :disabled="auditExportLoading" @click="exportAuditEvents">{{ auditExportLoading ? '正在导出…' : '导出筛选结果 CSV' }}</button><button class="back-button" type="button" :disabled="chainVerifyLoading" @click="verifyAuditChain">{{ chainVerifyLoading ? '正在核验…' : '核验审计链' }}</button>
@@ -3481,7 +3569,7 @@ watch(securityTab, (tab) => {
           </div>
           <p class="security-note">此处为只读检索界面，不提供审计记录修改或删除操作。审计哈希链支持独立完整性核验；筛选结果按发生时间倒序排列。</p>
         </template>
-        <template v-else-if="activeSection === 'developer'">
+        <template v-else-if="activeComponent === 'developer'">
           <div class="page-toolbar">
             <div><h2>数据模型草稿</h2><p>定义业务实体和字段。当前阶段仅保存模型元数据，不会直接执行建表或修改业务数据。</p></div>
             <div class="toolbar-actions">
@@ -4210,7 +4298,7 @@ watch(securityTab, (tab) => {
           <p class="security-note">模型编码和字段编码只允许安全标识符；系统字段不可覆盖；字段数量上限为100。模型编辑需要独立的 developer.model.manage 权限，读取使用 developer.model.read。</p>
         </template>
 
-        <template v-else-if="activeSection === 'backups'">
+        <template v-else-if="activeComponent === 'backups'">
           <div class="page-toolbar">
             <div><h2>PostgreSQL 备份与隔离恢复</h2><p>查看备份文件、执行进度与恢复证据。恢复操作只创建隔离目标库，不会覆盖当前业务数据库。</p></div>
             <div class="toolbar-actions">
@@ -4470,7 +4558,7 @@ watch(securityTab, (tab) => {
         <div v-else class="placeholder-card">
           <span class="placeholder-icon">◇</span><h2>{{ title }}模块正在建设</h2>
           <p>该模块尚未接入完整业务流程，当前不会展示虚假的功能入口。</p>
-          <button type="button" class="back-button" @click="activeSection = 'overview'">返回总览</button>
+          <button type="button" class="back-button" @click="navigateToComponent('overview')">返回总览</button>
         </div>
       </section>
     </main>
