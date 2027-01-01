@@ -1530,6 +1530,10 @@ async function loadCleanupAuthorizations() {
     const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-execution-authorizations', {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
+    if (response.status === 403) {
+      if (modelDraftId.value === modelId) cleanupAuthorizations.value = []
+      return
+    }
     const body = await response.json() as ApiEnvelope<CleanupExecutionAuthorization[]>
     if (!response.ok || !body.success) throw new Error(body.message || '读取清理执行授权失败。')
     if (modelDraftId.value === modelId) cleanupAuthorizations.value = body.data
@@ -1569,6 +1573,10 @@ async function loadCleanupTasks() {
     const response = await fetch('/api/v1/developer/models/' + modelId + '/cleanup-tasks', {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
+    if (response.status === 403) {
+      if (modelDraftId.value === modelId) cleanupTasks.value = []
+      return
+    }
     const body = await response.json() as ApiEnvelope<CleanupTaskSummary[]>
     if (!response.ok || !body.success) throw new Error(body.message || '读取清理准备任务失败。')
     if (modelDraftId.value === modelId) cleanupTasks.value = body.data
@@ -3469,7 +3477,9 @@ watch(securityTab, (tab) => {
                     </div>
                     <p v-else class="role-detail-empty">尚无清理前复核记录。</p>
                     <div v-if="selectedCleanupBatch.decision === 'APPROVED'
-                      && cleanupPreflights[0]?.status === 'READY_FOR_REVIEW'" class="model-editor-actions">
+                      && cleanupPreflights[0]?.status === 'READY_FOR_REVIEW'
+                      && !cleanupAuthorizations.some(item => item.cleanupBatchId === selectedCleanupBatch.id)"
+                      class="model-editor-actions">
                       <button class="secondary-button" type="button"
                         :disabled="cleanupAuthorizationBusy !== null"
                         @click="authorizeCleanupBatch(selectedCleanupBatch.id)">
