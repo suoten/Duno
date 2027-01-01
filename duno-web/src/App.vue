@@ -169,7 +169,7 @@ async function loadNavigation() {
       syncRouteFromLocation()
     }
   } catch {
-    sections.value = [{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', componentKey: 'overview', modelId: null, parentId: null, sortOrder: 10 }]
+    sections.value = [{ id: 'overview', label: '总览', icon: '◫', pageKey: 'overview', componentKey: 'overview', modelId: null, routePath: '/app/overview', parentId: null, sortOrder: 10 }]
     navigationPermissions.value = []
     activeSection.value = 'overview'
   } finally {
