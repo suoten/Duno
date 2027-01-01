@@ -1511,8 +1511,10 @@ type RuntimeRecordPage = { modelId: number; modelCode: string; releaseNumber: nu
 type RuntimeRelationOptions = { relationCode: string; targetModelId: number; targetFieldCode: string; labelFieldCode: string | null; page: number; pageSize: number; total: number; options: { value: unknown; label: string }[] }
 type RuntimeRelationRecord = { relationCode: string; targetModelId: number; targetRecord: Record<string, unknown> | null; redactedFields: string[] }
 type RuntimeRelationNavigatorNode = {
-  modelId: number; modelName: string; recordId: number; record: Record<string, unknown>; redactedFields: string[]
+  modelId: number; modelName: string; releaseNumber: number; recordId: number
+  record: Record<string, unknown>; redactedFields: string[]
   fields: ModelCrudContract['fields']; relations: ModelCrudContract['relations']
+  contract: ModelCrudContract
 }
 const runtimeRecordPage = ref<RuntimeRecordPage | null>(null)
 const runtimeRecordPageLoading = ref(false)
@@ -1539,6 +1541,19 @@ const runtimeRelationNavigatorMaxDepth = 12
 const runtimeRelationNavigatorLoading = ref(false)
 const runtimeRelationNavigatorError = ref('')
 const runtimeRelationNavigatorBusy = ref('')
+const runtimeRelationEditor = ref<{
+  modelId: number; releaseNumber: number; recordId: number; expectedVersion: number
+  nodeKey: string; record: Record<string, unknown>; contract: ModelCrudContract
+  values: Record<string, unknown>
+} | null>(null)
+const runtimeRelationEditorLoading = ref(false)
+const runtimeRelationEditorSaving = ref(false)
+const runtimeRelationEditorError = ref('')
+const runtimeRelationEditorCanUpdate = computed(() => {
+  const contract = runtimeRelationEditor.value?.contract
+  const permission = contract?.operations.find(item => item.operation === 'UPDATE')?.requiredPermission
+  return Boolean(permission && hasPermission(permission))
+})
 const runtimeRecordOperation = (name: string) => modelCrudContract.value?.operations.find(item => item.operation === name)
 const runtimeCan = (name: string) => {
   const permission = runtimeRecordOperation(name)?.requiredPermission
@@ -2409,10 +2424,11 @@ async function loadRuntimeRelationNavigatorNode(modelId: number, record: Record<
       || latestPath.length !== expectedPath.length
       || latestPath.some((key, index) => key !== expectedPath[index])) return
   runtimeRelationNavigator.value = [...runtimeRelationNavigator.value, {
-    modelId, modelName: contractBody.data.modelName || modelNameFallback, recordId, record, redactedFields,
+    modelId, modelName: contractBody.data.modelName || modelNameFallback,
+    releaseNumber: release.releaseNumber, recordId, record, redactedFields,
     fields: contractBody.data.fields.filter(field =>
       field.readPermission === null || hasPermission(field.readPermission) || redactedFields.includes(field.fieldCode)),
-    relations: contractBody.data.relations,
+    relations: contractBody.data.relations, contract: contractBody.data,
   }]
 }
 async function openRuntimeRelatedRecord(detail: RuntimeRelationRecord) {
@@ -2477,12 +2493,120 @@ function navigateRuntimeRelationAncestor(index: number) {
   runtimeRelationNavigatorError.value = ''
   runtimeRelationNavigatorBusy.value = ''
 }
+async function openRuntimeRelationRecordEditor(node: RuntimeRelationNavigatorNode) {
+  if (runtimeRelationEditorLoading.value || runtimeRelationEditorSaving.value) return
+  const updatePermission = node.contract.operations.find(item => item.operation === 'UPDATE')?.requiredPermission
+  const readPermission = node.contract.operations.find(item => item.operation === 'READ')?.requiredPermission
+  if (!updatePermission || !hasPermission(updatePermission) || !readPermission || !hasPermission(readPermission)) {
+    runtimeRelationNavigatorError.value = '当前账号没有该关联模型记录的读取或更新权限。'
+    return
+  }
+  runtimeRelationEditorLoading.value = true
+  runtimeRelationEditorError.value = ''
+  runtimeRelationEditor.value = null
+  const nodeKey = node.modelId + ':' + node.recordId
+  try {
+    const response = await fetch('/api/v1/developer/models/' + node.modelId + '/records/' + node.recordId, {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<Record<string, unknown>>
+    if (!response.ok || !body.success) throw new Error(body.message || '关联记录详情读取失败。')
+    const expectedVersion = Number(body.data.version)
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+      throw new Error('关联记录缺少有效版本号，已停止编辑。')
+    }
+    const relationFields = new Set(node.contract.relations.map(relation => relation.sourceFieldCode))
+    const writableFields = node.contract.fields.filter(field =>
+      !relationFields.has(field.fieldCode)
+      && (field.readPermission === null || hasPermission(field.readPermission))
+      && (field.writePermission === null || hasPermission(field.writePermission)))
+    const values = Object.fromEntries(writableFields.map(field => [
+      field.fieldCode, body.data[field.fieldCode] ?? '',
+    ]))
+    runtimeRelationEditor.value = {
+      modelId: node.modelId, releaseNumber: node.releaseNumber, recordId: node.recordId,
+      expectedVersion, nodeKey, record: body.data, contract: node.contract, values,
+    }
+  } catch (cause) {
+    runtimeRelationEditorError.value = cause instanceof Error ? cause.message : '关联记录详情读取失败。'
+  } finally {
+    runtimeRelationEditorLoading.value = false
+  }
+}
+function setRuntimeRelationEditorValue(fieldCode: string, value: unknown) {
+  if (!runtimeRelationEditor.value) return
+  runtimeRelationEditor.value = {
+    ...runtimeRelationEditor.value,
+    values: { ...runtimeRelationEditor.value.values, [fieldCode]: value },
+  }
+}
+async function saveRuntimeRelationRecord() {
+  const editor = runtimeRelationEditor.value
+  if (!editor || runtimeRelationEditorSaving.value || !runtimeRelationEditorCanUpdate.value) return
+  const updatePermission = editor.contract.operations.find(item => item.operation === 'UPDATE')?.requiredPermission
+  if (!updatePermission || !hasPermission(updatePermission)) {
+    runtimeRelationEditorError.value = '当前账号已不具备该模型的更新权限。'
+    return
+  }
+  const relationFields = new Set(editor.contract.relations.map(relation => relation.sourceFieldCode))
+  const writableFields = editor.contract.fields.filter(field =>
+    !relationFields.has(field.fieldCode)
+    && (field.readPermission === null || hasPermission(field.readPermission))
+    && (field.writePermission === null || hasPermission(field.writePermission)))
+  const values: Record<string, unknown> = {}
+  try {
+    for (const field of writableFields) {
+      if (Object.prototype.hasOwnProperty.call(editor.values, field.fieldCode)) {
+        values[field.fieldCode] = runtimePayloadValue(field, editor.values[field.fieldCode])
+      }
+    }
+  } catch (cause) {
+    runtimeRelationEditorError.value = cause instanceof Error ? cause.message : '字段值无效。'
+    return
+  }
+  if (!Object.keys(values).length) {
+    runtimeRelationEditorError.value = '没有可提交的普通字段；关联字段仍需通过具备权限的关联选择器维护。'
+    return
+  }
+  runtimeRelationEditorSaving.value = true
+  runtimeRelationEditorError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + editor.modelId + '/records/' + editor.recordId, {
+      method: 'PUT', credentials: 'same-origin',
+      headers: { ...await csrfHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedVersion: editor.expectedVersion, values }),
+    })
+    const body = await response.json() as ApiEnvelope<{ recordId: number; version: number }>
+    if (!response.ok || !body.success) throw new Error(body.message || '关联记录更新失败。')
+    const nextRecord = { ...editor.record, ...values, version: body.data.version }
+    const nodeIndex = runtimeRelationNavigator.value.findIndex(node =>
+      node.modelId + ':' + node.recordId === editor.nodeKey)
+    if (nodeIndex >= 0) {
+      runtimeRelationNavigator.value = runtimeRelationNavigator.value.map((node, index) =>
+        index === nodeIndex ? { ...node, record: nextRecord } : node)
+    }
+    runtimeRelationEditor.value = null
+    dataModelMessage.value = '关联记录 #' + body.data.recordId + ' 已更新至版本 v' + body.data.version + '。'
+  } catch (cause) {
+    runtimeRelationEditorError.value = cause instanceof Error ? cause.message : '关联记录更新失败。'
+  } finally {
+    runtimeRelationEditorSaving.value = false
+  }
+}
+function closeRuntimeRelationRecordEditor() {
+  if (runtimeRelationEditorSaving.value) return
+  runtimeRelationEditor.value = null
+  runtimeRelationEditorError.value = ''
+}
 function closeRuntimeRelationNavigator() {
+  if (runtimeRelationEditorSaving.value) return
   runtimeRelationNavigatorGeneration.value += 1
   runtimeRelationNavigator.value = []
   runtimeRelationNavigatorError.value = ''
   runtimeRelationNavigatorBusy.value = ''
   runtimeRelationNavigatorLoading.value = false
+  runtimeRelationEditor.value = null
+  runtimeRelationEditorError.value = ''
 }
 async function loadRuntimeRecordPage(page: number, modelId = modelDraftId.value, releaseNumber = runtimeRecordRelease.value) {
   if (modelId === null || releaseNumber === null) return
@@ -4772,6 +4896,14 @@ watch(securityTab, (tab) => {
               <p v-if="runtimeRelationNavigatorLoading" class="muted">正在读取…</p>
               <p v-if="runtimeRelationNavigatorError" class="danger-text">{{ runtimeRelationNavigatorError }}</p>
               <template v-if="runtimeRelationNavigator.length">
+                <div class="model-editor-footer">
+                  <span class="muted">发布版本 v{{ runtimeRelationNavigator[runtimeRelationNavigator.length - 1].releaseNumber }}</span>
+                  <button class="text-button" type="button"
+                    :disabled="runtimeRelationEditorLoading || !runtimeRelationNavigator[runtimeRelationNavigator.length - 1].contract.operations.some(item => item.operation === 'UPDATE' && hasPermission(item.requiredPermission))"
+                    @click="openRuntimeRelationRecordEditor(runtimeRelationNavigator[runtimeRelationNavigator.length - 1])">
+                    {{ runtimeRelationEditorLoading ? '读取编辑数据…' : '编辑此记录' }}
+                  </button>
+                </div>
                 <div class="model-migration-changes">
                   <div v-for="field in runtimeRelationNavigator[runtimeRelationNavigator.length - 1].fields" :key="field.fieldCode" class="model-migration-change">
                     <strong>{{ field.fieldName }}</strong>
@@ -4787,6 +4919,43 @@ watch(securityTab, (tab) => {
                 </div>
                 <p v-else class="muted">该模型没有配置下一层关联。</p>
               </template>
+              <form v-if="runtimeRelationEditor" class="runtime-record-editor" @submit.prevent="saveRuntimeRelationRecord">
+                <div class="model-fields-heading">
+                  <div><strong>独立编辑关联记录 #{{ runtimeRelationEditor.recordId }}</strong>
+                    <span>模型 {{ runtimeRelationEditor.contract.modelCode }} · 发布版本 v{{ runtimeRelationEditor.releaseNumber }} · 记录版本 v{{ runtimeRelationEditor.expectedVersion }}</span>
+                  </div>
+                  <button class="text-button" type="button" :disabled="runtimeRelationEditorSaving" @click="closeRuntimeRelationRecordEditor">关闭编辑</button>
+                </div>
+                <label v-for="field in runtimeRelationEditor.contract.fields.filter(field =>
+                  !runtimeRelationEditor.contract.relations.some(relation => relation.sourceFieldCode === field.fieldCode)
+                  && (field.readPermission === null || hasPermission(field.readPermission))
+                  && (field.writePermission === null || hasPermission(field.writePermission)))" :key="field.fieldCode">
+                  {{ field.fieldName }}
+                  <input v-if="field.sourceType === 'STRING' || field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' || field.sourceType === 'DATE' || field.sourceType === 'DATETIME'"
+                    :value="String(runtimeRelationEditor.values[field.fieldCode] ?? '')"
+                    @input="setRuntimeRelationEditorValue(field.fieldCode, ($event.target as HTMLInputElement).value)"
+                    :type="field.sourceType === 'INTEGER' || field.sourceType === 'DECIMAL' ? 'number' : field.sourceType === 'DATE' ? 'date' : field.sourceType === 'DATETIME' ? 'datetime-local' : 'text'"
+                    :maxlength="field.maxLength ?? undefined">
+                  <textarea v-else-if="field.sourceType === 'TEXT'" :value="String(runtimeRelationEditor.values[field.fieldCode] ?? '')"
+                    @input="setRuntimeRelationEditorValue(field.fieldCode, ($event.target as HTMLTextAreaElement).value)" rows="3"></textarea>
+                  <input v-else-if="field.sourceType === 'BOOLEAN'" type="checkbox"
+                    :checked="runtimeRelationEditor.values[field.fieldCode] === true"
+                    @change="setRuntimeRelationEditorValue(field.fieldCode, ($event.target as HTMLInputElement).checked)">
+                </label>
+                <p v-if="runtimeRelationEditor.contract.relations.length" class="security-note">
+                  关联字段未在此简化编辑器中提交，避免跨模型选择器状态串用；其他字段采用部分更新，不会覆盖未提交的关联字段。
+                </p>
+                <p v-if="runtimeRelationEditorError" class="danger-text" role="alert">{{ runtimeRelationEditorError }}</p>
+                <div class="model-editor-footer">
+                  <span>服务端仍会重新校验模型权限、行级数据范围、字段权限及记录版本。</span>
+                  <div>
+                    <button class="back-button" type="button" :disabled="runtimeRelationEditorSaving" @click="closeRuntimeRelationRecordEditor">取消</button>
+                    <button class="primary-button" type="submit" :disabled="runtimeRelationEditorSaving || !runtimeRelationEditorCanUpdate">
+                      {{ runtimeRelationEditorSaving ? '保存中…' : '保存关联记录' }}
+                    </button>
+                  </div>
+                </div>
+              </form>
             </section>
           </div>
           <div v-if="modelCrudContract" class="model-preview-backdrop" role="presentation" @click.self="modelCrudContract = null">
