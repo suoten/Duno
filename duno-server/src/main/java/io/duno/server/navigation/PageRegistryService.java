@@ -17,7 +17,7 @@ public class PageRegistryService {
     private static final Pattern KEY = Pattern.compile("[a-z][a-z0-9_-]{1,63}");
     private static final Pattern ROUTE = Pattern.compile("/app/[a-z][a-z0-9/_-]{1,140}");
     private static final Set<String> COMPONENTS =
-            Set.of("overview", "identity", "security", "developer", "backups", "audit");
+            Set.of("overview", "identity", "security", "developer", "backups", "audit", "model-records");
 
     private final JdbcTemplate jdbc;
     private final PermissionAuthorizationService authorization;
@@ -31,10 +31,10 @@ public class PageRegistryService {
     public List<PageRecord> list() {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_READ);
         return jdbc.query("""
-                SELECT page_key, route_path, component_key, page_label, status, row_version
+                SELECT page_key, route_path, component_key, model_id, page_label, status, row_version
                   FROM duno_page_registry ORDER BY page_key
                 """, (rs, n) -> new PageRecord(rs.getString("page_key"), rs.getString("route_path"),
-                rs.getString("component_key"), rs.getString("page_label"), rs.getString("status"),
+                rs.getString("component_key"), (Long) rs.getObject("model_id"), rs.getString("page_label"), rs.getString("status"),
                 rs.getLong("row_version")));
     }
 
@@ -45,9 +45,9 @@ public class PageRegistryService {
         validate(body);
         String actor = actorName();
         jdbc.update("""
-                INSERT INTO duno_page_registry(page_key, route_path, component_key, page_label)
-                VALUES (?, ?, ?, ?)
-                """, body.pageKey(), body.routePath(), body.componentKey(), body.label().trim());
+                INSERT INTO duno_page_registry(page_key, route_path, component_key, model_id, page_label)
+                VALUES (?, ?, ?, ?, ?)
+                """, body.pageKey(), body.routePath(), body.componentKey(), body.modelId(), body.label().trim());
         audit(actor, "PAGE_REGISTRY_CREATED", body.pageKey(), body.routePath(), body.componentKey());
         return find(body.pageKey());
     }
@@ -108,6 +108,21 @@ public class PageRegistryService {
         }
         validateRoute(body.routePath());
         if (!COMPONENTS.contains(body.componentKey())) throw new IllegalArgumentException("页面组件不在安全白名单中");
+        if ("model-records".equals(body.componentKey())) {
+            authorization.requireCurrentUserPermission(PermissionCodes.Developer.MODEL_READ);
+            if (body.modelId() == null || body.modelId() < 1) {
+                throw new IllegalArgumentException("模型数据页面必须绑定有效模型");
+            }
+            Integer published = jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM duno_data_model
+                     WHERE id = ? AND published_version > 0
+                    """, Integer.class, body.modelId());
+            if (published == null || published != 1) {
+                throw new IllegalArgumentException("只能为至少发布过一个版本的数据模型注册业务数据页面");
+            }
+        } else if (body.modelId() != null) {
+            throw new IllegalArgumentException("只有 model-records 页面组件可以绑定数据模型");
+        }
         if (body.label() == null || body.label().isBlank() || body.label().length() > 128) {
             throw new IllegalArgumentException("页面名称无效");
         }
@@ -123,7 +138,7 @@ public class PageRegistryService {
 
     private PageRecord find(String key) {
         return jdbc.queryForObject("""
-                SELECT page_key, route_path, component_key, page_label, status, row_version
+                SELECT page_key, route_path, component_key, model_id, page_label, status, row_version
                   FROM duno_page_registry WHERE page_key = ?
                 """, (rs, n) -> new PageRecord(rs.getString("page_key"), rs.getString("route_path"),
                 rs.getString("component_key"), rs.getString("page_label"), rs.getString("status"),
@@ -148,8 +163,17 @@ public class PageRegistryService {
         return auth.getName();
     }
 
-    public record PageWrite(String pageKey, String routePath, String componentKey, String label) { }
+    public record PageWrite(String pageKey, String routePath, String componentKey, Long modelId, String label) {
+        public PageWrite(String pageKey, String routePath, String componentKey, String label) {
+            this(pageKey, routePath, componentKey, null, label);
+        }
+    }
     public record PageUpdate(String routePath, String label) { }
-    public record PageRecord(String pageKey, String routePath, String componentKey,
-                             String label, String status, long version) { }
+    public record PageRecord(String pageKey, String routePath, String componentKey, Long modelId,
+                             String label, String status, long version) {
+        public PageRecord(String pageKey, String routePath, String componentKey,
+                          String label, String status, long version) {
+            this(pageKey, routePath, componentKey, null, label, status, version);
+        }
+    }
 }
