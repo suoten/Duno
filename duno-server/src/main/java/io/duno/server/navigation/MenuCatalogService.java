@@ -36,15 +36,15 @@ public class MenuCatalogService {
     @Transactional(readOnly = true)
     public MenuCatalog visibleMenus() {
         List<MenuRecord> active = jdbc.query("""
-                SELECT id, menu_code, parent_id, menu_label, icon_code, page_key,
-                       required_permission_code, sort_order, status, row_version
-                  FROM duno_menu_item
-                 WHERE status = 'ACTIVE'
-                 ORDER BY sort_order, id
-                """, (rs, n) -> new MenuRecord(rs.getLong("id"), rs.getString("menu_code"),
-                (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
-                rs.getString("page_key"), rs.getString("required_permission_code"),
-                rs.getInt("sort_order"), rs.getString("status"), rs.getLong("row_version")));
+                SELECT m.id, m.menu_code, m.parent_id, m.menu_label, m.icon_code, m.page_key,
+                       m.required_permission_code, m.sort_order, m.status, m.row_version,
+                       m.permission_match_mode,
+                       COALESCE((SELECT string_agg(r.permission_code, ',' ORDER BY r.permission_code)
+                                   FROM duno_menu_permission_requirement r WHERE r.menu_id = m.id), '') AS required_permission_codes
+                  FROM duno_menu_item m
+                 WHERE m.status = 'ACTIVE'
+                 ORDER BY m.sort_order, m.id
+                """, (rs, n) -> mapMenuRecord(rs));
         List<String> candidates = new ArrayList<>(List.of(
                 PermissionCodes.Identity.USER_READ, PermissionCodes.Identity.USER_MANAGE,
                 PermissionCodes.Identity.USER_UNLOCK, PermissionCodes.Identity.DEPARTMENT_READ,
@@ -55,8 +55,7 @@ public class MenuCatalogService {
                 PermissionCodes.Developer.MODEL_READ, PermissionCodes.Developer.MODEL_MANAGE,
                 PermissionCodes.Audit.EVENT_READ, PermissionCodes.Audit.EVENT_EXPORT,
                 PermissionCodes.Audit.CHAIN_VERIFY));
-        active.stream().map(MenuRecord::requiredPermissionCode)
-                .filter(code -> code != null && !code.isBlank())
+        active.stream().flatMap(item -> item.requiredPermissionCodes().stream())
                 .filter(code -> !candidates.contains(code)).forEach(candidates::add);
         Set<String> granted = candidates.isEmpty() ? Set.of() : authorization.currentUserPermissions(candidates);
         Map<Long, MenuRecord> byId = new HashMap<>();
@@ -77,8 +76,11 @@ public class MenuCatalogService {
                                Set<Long> visible, Set<Long> visiting) {
         if (visible.contains(item.id())) return true;
         if (!visiting.add(item.id())) return false;
-        boolean permitted = item.requiredPermissionCode() == null
-                || granted.contains(item.requiredPermissionCode());
+        List<String> requirements = item.requiredPermissionCodes();
+        boolean permitted = requirements.isEmpty()
+                || ("ALL".equals(item.permissionMatchMode())
+                    ? granted.containsAll(requirements)
+                    : requirements.stream().anyMatch(granted::contains));
         boolean parentVisible = item.parentId() == null;
         if (item.parentId() != null) {
             MenuRecord parent = byId.get(item.parentId());
@@ -93,14 +95,14 @@ public class MenuCatalogService {
     public List<MenuRecord> listAll() {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_READ);
         return jdbc.query("""
-                SELECT id, menu_code, parent_id, menu_label, icon_code, page_key,
-                       required_permission_code, sort_order, status, row_version
-                  FROM duno_menu_item
-                 ORDER BY sort_order, id
-                """, (rs, n) -> new MenuRecord(rs.getLong("id"), rs.getString("menu_code"),
-                (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
-                rs.getString("page_key"), rs.getString("required_permission_code"),
-                rs.getInt("sort_order"), rs.getString("status"), rs.getLong("row_version")));
+                SELECT m.id, m.menu_code, m.parent_id, m.menu_label, m.icon_code, m.page_key,
+                       m.required_permission_code, m.sort_order, m.status, m.row_version,
+                       m.permission_match_mode,
+                       COALESCE((SELECT string_agg(r.permission_code, ',' ORDER BY r.permission_code)
+                                   FROM duno_menu_permission_requirement r WHERE r.menu_id = m.id), '') AS required_permission_codes
+                  FROM duno_menu_item m
+                 ORDER BY m.sort_order, m.id
+                """, (rs, n) -> mapMenuRecord(rs));
     }
 
     @Transactional
@@ -108,17 +110,20 @@ public class MenuCatalogService {
         authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
         lockMenuCatalog();
         validate(body);
-        validatePermissionReference(body.requiredPermissionCode());
+        List<String> requirements = permissionCodes(body);
+        validatePermissionReferences(requirements, body.permissionMatchMode());
         Long parentId = resolveParent(body.parentCode(), null);
         String actor = actorName();
         Long id = jdbc.queryForObject("""
                 INSERT INTO duno_menu_item
                     (menu_code, parent_id, menu_label, icon_code, page_key,
-                     required_permission_code, sort_order)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                     required_permission_code, permission_match_mode, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """, Long.class, body.code(), parentId, body.label().trim(), body.icon(),
-                body.pageKey(), body.requiredPermissionCode(), body.sortOrder());
+                body.pageKey(), requirements.isEmpty() ? null : requirements.get(0),
+                body.permissionMatchMode(), body.sortOrder());
+        replacePermissionRequirements(id, requirements);
         audit(actor, "MENU_ITEM_CREATED", body.code());
         return findById(id);
     }
@@ -136,12 +141,14 @@ public class MenuCatalogService {
         int changed = jdbc.update("""
                 UPDATE duno_menu_item
                    SET parent_id = ?, menu_label = ?, icon_code = ?, page_key = ?,
-                       required_permission_code = ?, sort_order = ?,
+                       required_permission_code = ?, permission_match_mode = ?, sort_order = ?,
                        row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
                  WHERE id = ? AND row_version = ?
                 """, parentId, body.label().trim(), body.icon(), body.pageKey(),
-                body.requiredPermissionCode(), body.sortOrder(), currentId, expectedVersion);
+                requirements.isEmpty() ? null : requirements.get(0), body.permissionMatchMode(),
+                body.sortOrder(), currentId, expectedVersion);
         if (changed != 1) throw new IllegalStateException("菜单已被其他管理员修改，请刷新后重试");
+        replacePermissionRequirements(currentId, requirements);
         audit(actorName(), "MENU_ITEM_UPDATED", menuCode);
         return findById(currentId);
     }
@@ -167,12 +174,42 @@ public class MenuCatalogService {
         jdbc.execute("SELECT pg_advisory_xact_lock(108, 1)");
     }
 
-    private void validatePermissionReference(String permissionCode) {
-        if (permissionCode == null) return;
-        Boolean exists = jdbc.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM duno_permission WHERE permission_code = ?)",
-                Boolean.class, permissionCode);
-        if (!Boolean.TRUE.equals(exists)) throw new IllegalArgumentException("菜单所需权限编码不存在");
+    private List<String> permissionCodes(MenuWrite body) {
+        if (body.requiredPermissionCodes() != null) {
+            return body.requiredPermissionCodes().stream().filter(code -> code != null && !code.isBlank())
+                    .map(String::trim).distinct().sorted().toList();
+        }
+        return body.requiredPermissionCode() == null || body.requiredPermissionCode().isBlank()
+                ? List.of() : List.of(body.requiredPermissionCode().trim());
+    }
+
+    private void validatePermissionReferences(List<String> codes, String matchMode) {
+        if (!Set.of("ANY", "ALL").contains(matchMode)) throw new IllegalArgumentException("权限匹配模式无效");
+        if (codes.size() > 20) throw new IllegalArgumentException("单个菜单最多配置20项权限");
+        if (!codes.isEmpty()) {
+            Integer found = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM duno_permission WHERE permission_code = ANY (?)",
+                    Integer.class, jdbc.getDataSource().getConnection().createArrayOf("varchar", codes.toArray()));
+            if (found == null || found != codes.size()) throw new IllegalArgumentException("菜单所需权限编码包含不存在的项目");
+        }
+    }
+
+    private void replacePermissionRequirements(long menuId, List<String> codes) {
+        jdbc.update("DELETE FROM duno_menu_permission_requirement WHERE menu_id = ?", menuId);
+        for (String code : codes) {
+            jdbc.update("INSERT INTO duno_menu_permission_requirement(menu_id, permission_code) VALUES (?, ?)",
+                    menuId, code);
+        }
+    }
+
+    private MenuRecord mapMenuRecord(java.sql.ResultSet rs) throws java.sql.SQLException {
+        String joined = rs.getString("required_permission_codes");
+        List<String> codes = joined == null || joined.isBlank() ? List.of() : List.of(joined.split(","));
+        return new MenuRecord(rs.getLong("id"), rs.getString("menu_code"),
+                (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
+                rs.getString("page_key"), rs.getString("required_permission_code"), codes,
+                rs.getString("permission_match_mode"), rs.getInt("sort_order"),
+                rs.getString("status"), rs.getLong("row_version"));
     }
 
     private Long resolveParent(String parentCode, Long currentId) {
@@ -212,9 +249,12 @@ public class MenuCatalogService {
 
     private MenuRecord findById(long id) {
         return jdbc.queryForObject("""
-                SELECT id, menu_code, parent_id, menu_label, icon_code, page_key,
-                       required_permission_code, sort_order, status, row_version
-                  FROM duno_menu_item WHERE id = ?
+                SELECT m.id, m.menu_code, m.parent_id, m.menu_label, m.icon_code, m.page_key,
+                       m.required_permission_code, m.sort_order, m.status, m.row_version,
+                       m.permission_match_mode,
+                       COALESCE((SELECT string_agg(r.permission_code, ',' ORDER BY r.permission_code)
+                                   FROM duno_menu_permission_requirement r WHERE r.menu_id = m.id), '') AS required_permission_codes
+                  FROM duno_menu_item m WHERE m.id = ?
                 """, (rs, n) -> new MenuRecord(rs.getLong("id"), rs.getString("menu_code"),
                 (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
                 rs.getString("page_key"), rs.getString("required_permission_code"),
@@ -240,9 +280,15 @@ public class MenuCatalogService {
     }
 
     public record MenuWrite(String code, String parentCode, String label, String icon,
-                            String pageKey, String requiredPermissionCode, int sortOrder) { }
+                            String pageKey, String requiredPermissionCode,
+                            List<String> requiredPermissionCodes, String permissionMatchMode, int sortOrder) {
+        public MenuWrite(String code, String parentCode, String label, String icon,
+                         String pageKey, String requiredPermissionCode, int sortOrder) {
+            this(code, parentCode, label, icon, pageKey, requiredPermissionCode, null, "ANY", sortOrder);
+        }
+    }
     public record MenuRecord(long id, String code, Long parentId, String label, String icon,
-                             String pageKey, String requiredPermissionCode, int sortOrder,
-                             String status, long version) { }
+                             String pageKey, String requiredPermissionCode, List<String> requiredPermissionCodes,
+                             String permissionMatchMode, int sortOrder, String status, long version) { }
     public record MenuCatalog(List<NavigationService.NavigationItem> sections, Set<String> grantedPermissionCodes) { }
 }
