@@ -297,12 +297,24 @@ public class MenuCatalogService {
         if (body.label() == null || body.label().isBlank() || body.label().length() > 128) throw new IllegalArgumentException("菜单名称无效");
         if (body.icon() == null || body.icon().length() > 64) throw new IllegalArgumentException("菜单图标编码无效");
         if (body.pageKey() == null || body.pageKey().isBlank()) throw new IllegalArgumentException("页面标识无效");
-        Integer registeredPage = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM duno_page_registry
-                 WHERE page_key = ? AND status = 'ACTIVE'
-                """, Integer.class, body.pageKey());
-        if (registeredPage == null || registeredPage != 1) {
+        List<String> modelCodes = jdbc.query("""
+                SELECT model.model_code
+                  FROM duno_page_registry page
+                  LEFT JOIN duno_data_model model ON model.id = page.model_id
+                 WHERE page.page_key = ? AND page.status = 'ACTIVE'
+                """, (rs, n) -> rs.getString(1), body.pageKey());
+        if (modelCodes.isEmpty()) {
             throw new IllegalArgumentException("页面标识尚未注册或已停用");
+        }
+        if (modelCodes.get(0) != null) {
+            String modelRead = PermissionCodes.DataModel.permissionCode(
+                    modelCodes.get(0), PermissionCodes.DataModel.Action.READ);
+            List<String> configured = permissionCodes(body);
+            if (!"ALL".equals(body.permissionMatchMode())
+                    || !configured.contains(PermissionCodes.Developer.MODEL_READ)
+                    || !configured.contains(modelRead)) {
+                throw new IllegalArgumentException("模型业务数据菜单必须使用 ALL 模式，同时要求 developer.model.read 和模型 READ 权限");
+            }
         }
         if (body.sortOrder() < 0 || body.sortOrder() > 100000) throw new IllegalArgumentException("菜单排序值无效");
         if (body.requiredPermissionCode() != null && body.requiredPermissionCode().isBlank()) throw new IllegalArgumentException("权限编码无效");
