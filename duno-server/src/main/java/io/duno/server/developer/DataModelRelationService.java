@@ -213,6 +213,12 @@ public class DataModelRelationService {
         return List.copyOf(differences);
     }
 
+    static void validateSetNullCompatibility(boolean sourceFieldRequired, String onDelete, String onUpdate) {
+        if (sourceFieldRequired && ("SET NULL".equals(onDelete) || "SET NULL".equals(onUpdate))) {
+            throw new IllegalArgumentException("必填源字段不能配置 SET NULL");
+        }
+    }
+
     static boolean hasUniqueRelationSourceFields(List<RelationDefinition> relations) {
         if (relations == null) return false;
         Set<String> sourceFields = new HashSet<>();
@@ -245,10 +251,9 @@ public class DataModelRelationService {
                     + ":" + relation.targetFieldCode())) {
                 throw new IllegalArgumentException("模型关系编码或字段映射重复");
             }
-            if ("SET NULL".equals(relation.onDelete()) || "SET NULL".equals(relation.onUpdate())) {
-                Boolean required = "id".equals(relation.sourceFieldCode()) || fieldRequired(sourceModelId, relation.sourceFieldCode());
-                if (required) throw new IllegalArgumentException("必填源字段不能配置 SET NULL");
-            }
+            boolean sourceFieldRequired = "id".equals(relation.sourceFieldCode())
+                    || fieldRequired(sourceModelId, relation.sourceFieldCode());
+            validateSetNullCompatibility(sourceFieldRequired, relation.onDelete(), relation.onUpdate());
             FieldShape source = field(sourceModelId, relation.sourceFieldCode(), false);
             FieldShape target = field(relation.targetModelId(), relation.targetFieldCode(), true);
             if (!compatibleFieldShapes(source.type(), source.length(), target.type(), target.length())) {
