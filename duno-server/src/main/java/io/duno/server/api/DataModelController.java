@@ -159,6 +159,34 @@ public class DataModelController {
                 traceId(request));
     }
 
+    @GetMapping("/{modelId}/cleanup-batches")
+    public ApiResponse<java.util.List<ModelRecordQueryService.CleanupBatch>> cleanupBatches(
+            @PathVariable @Min(1) long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.cleanupBatches(modelId), traceId(request));
+    }
+
+    @PostMapping("/{modelId}/cleanup-batches/current")
+    public ApiResponse<ModelRecordQueryService.CleanupBatch> createCleanupBatch(
+            @PathVariable @Min(1) long modelId, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.createCleanupBatch(modelId), traceId(request));
+    }
+
+    @PostMapping("/cleanup-batches/{cleanupBatchId}/approve")
+    public ApiResponse<ModelRecordQueryService.CleanupBatchDecision> approveCleanupBatch(
+            @PathVariable @Min(1) long cleanupBatchId,
+            @Valid @RequestBody MigrationDecisionRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.decideCleanupBatch(cleanupBatchId, "APPROVED",
+                body.note() == null ? "" : body.note()), traceId(request));
+    }
+
+    @PostMapping("/cleanup-batches/{cleanupBatchId}/reject")
+    public ApiResponse<ModelRecordQueryService.CleanupBatchDecision> rejectCleanupBatch(
+            @PathVariable @Min(1) long cleanupBatchId,
+            @Valid @RequestBody MigrationDecisionRequest body, HttpServletRequest request) {
+        return ApiResponse.ok(recordQueries.decideCleanupBatch(cleanupBatchId, "REJECTED",
+                body.note() == null ? "" : body.note()), traceId(request));
+    }
+
     @GetMapping("/{modelId}/records/{recordId}")
     public ApiResponse<java.util.Map<String, Object>> record(
             @PathVariable @Min(1) long modelId, @PathVariable @Min(1) long recordId,
