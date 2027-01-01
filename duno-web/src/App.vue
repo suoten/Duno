@@ -164,7 +164,15 @@ async function createMenuItem() {
   const pageKey = window.prompt(`选择未占用页面标识：${availableMenuPageKeys.value.join(' / ')}`)?.trim()
   if (!pageKey) return
   const parentCode = window.prompt('父级菜单编码（留空表示顶级菜单）')?.trim() || null
-  const requiredPermissionCode = window.prompt('所需权限编码（留空表示所有已登录用户可见）')?.trim() || null
+  const requiredPermissionCodes = (window.prompt('所需权限编码，多个用逗号分隔；留空表示所有已登录用户可见') ?? '')
+    .split(',').map((code) => code.trim()).filter(Boolean)
+  const permissionMatchMode = requiredPermissionCodes.length
+    ? window.prompt('权限匹配模式：ANY=满足任意一项，ALL=必须全部满足', 'ANY')?.trim().toUpperCase() || 'ANY'
+    : 'ANY'
+  if (!['ANY', 'ALL'].includes(permissionMatchMode) || requiredPermissionCodes.length > 20) {
+    menuError.value = '权限匹配模式无效，或权限数量超过20项。'
+    return
+  }
   const sortOrder = Number(window.prompt('排序值（0–100000）', '100') ?? '100')
   if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 100000) {
     menuError.value = '排序值必须是 0 到 100000 的整数。'
@@ -172,7 +180,8 @@ async function createMenuItem() {
   }
   await saveMenuItem('/api/v1/system/menus', 'POST', {
     code, parentCode, label, icon: '▦', pageKey,
-    requiredPermissionCode, sortOrder,
+    requiredPermissionCode: requiredPermissionCodes[0] ?? null,
+    requiredPermissionCodes, permissionMatchMode, sortOrder,
   })
 }
 async function editMenuItem(item: MenuRecord) {
@@ -181,16 +190,28 @@ async function editMenuItem(item: MenuRecord) {
   if (!label) return
   const currentParent = item.parentId ? menuRecords.value.find((candidate) => candidate.id === item.parentId)?.code ?? '' : ''
   const parentCode = window.prompt('父级菜单编码（留空表示顶级菜单）', currentParent)?.trim() || null
-  const requiredPermissionCode = window.prompt('所需权限编码（留空表示所有已登录用户可见）', item.requiredPermissionCode ?? '')?.trim() || null
+  const requiredPermissionCodes = (window.prompt('所需权限编码，多个用逗号分隔；留空表示所有已登录用户可见', item.requiredPermissionCodes.join(', ')) ?? '')
+    .split(',').map((code) => code.trim()).filter(Boolean)
+  const permissionMatchMode = requiredPermissionCodes.length
+    ? window.prompt('权限匹配模式：ANY=满足任意一项，ALL=必须全部满足', item.permissionMatchMode)?.trim().toUpperCase() || item.permissionMatchMode
+    : 'ANY'
+  if (!['ANY', 'ALL'].includes(permissionMatchMode) || requiredPermissionCodes.length > 20) {
+    menuError.value = '权限匹配模式无效，或权限数量超过20项。'
+    return
+  }
   const sortOrder = Number(window.prompt('排序值（0–100000）', String(item.sortOrder)) ?? String(item.sortOrder))
   if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 100000) {
     menuError.value = '排序值必须是 0 到 100000 的整数。'
     return
   }
-  if (label === item.label && parentCode === currentParent && requiredPermissionCode === item.requiredPermissionCode && sortOrder === item.sortOrder) return
+  if (label === item.label && parentCode === currentParent
+      && requiredPermissionCodes.join('|') === item.requiredPermissionCodes.join('|')
+      && permissionMatchMode === item.permissionMatchMode && sortOrder === item.sortOrder) return
   await saveMenuItem(`/api/v1/system/menus/${encodeURIComponent(item.code)}`, 'PUT', {
     expectedVersion: item.version, code: item.code, parentCode, label,
-    icon: item.icon, pageKey: item.pageKey, requiredPermissionCode, sortOrder,
+    icon: item.icon, pageKey: item.pageKey,
+    requiredPermissionCode: requiredPermissionCodes[0] ?? null,
+    requiredPermissionCodes, permissionMatchMode, sortOrder,
   })
 }
 async function toggleMenuItem(item: MenuRecord) {
@@ -411,7 +432,7 @@ async function disablePosition(position: Position) {
 
 type MfaStatus = { enabled: boolean; confirmed: boolean; pending: boolean; pendingExpiresAt: string | null }
 const securityTab = ref<'roles' | 'menus' | 'mfa' | 'sessions'>('roles')
-type MenuRecord = { id: number; code: string; parentId: number | null; label: string; icon: string; pageKey: string; requiredPermissionCode: string | null; sortOrder: number; status: 'ACTIVE' | 'DISABLED'; version: number }
+type MenuRecord = { id: number; code: string; parentId: number | null; label: string; icon: string; pageKey: string; requiredPermissionCode: string | null; requiredPermissionCodes: string[]; permissionMatchMode: 'ANY' | 'ALL'; sortOrder: number; status: 'ACTIVE' | 'DISABLED'; version: number }
 const menuRecords = ref<MenuRecord[]>([])
 const menuLoading = ref(false)
 const menuError = ref('')
@@ -3259,7 +3280,7 @@ watch(securityTab, (tab) => {
             <div class="table-scroll"><table><thead><tr><th>菜单</th><th>页面</th><th>所需权限</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>
               <tr v-for="item in menuRecords" :key="item.code">
                 <td><strong>{{ item.label }}</strong><div class="muted">{{ item.code }} · #{{ item.id }}</div></td>
-                <td>{{ item.pageKey }}</td><td>{{ item.requiredPermissionCode || '登录可见' }}</td><td>{{ item.sortOrder }}</td>
+                <td>{{ item.pageKey }}</td><td>{{ item.requiredPermissionCodes.length ? item.requiredPermissionCodes.join(item.permissionMatchMode === 'ALL' ? ' + ' : ' / ') : '登录可见' }}<div v-if="item.requiredPermissionCodes.length" class="muted">{{ item.permissionMatchMode === 'ALL' ? '必须全部满足' : '满足任意一项' }}</div></td><td>{{ item.sortOrder }}</td>
                 <td><span class="user-status" :class="item.status.toLowerCase()">{{ item.status === 'ACTIVE' ? '启用' : '已停用' }}</span></td>
                 <td><button v-if="canManageMenus" class="text-button" type="button" @click="editMenuItem(item)">编辑</button><button v-if="canManageMenus" class="text-button" type="button" @click="toggleMenuItem(item)">{{ item.status === 'ACTIVE' ? '停用' : '启用' }}</button></td>
               </tr>
