@@ -304,7 +304,7 @@ public class ModelRecordQueryService {
                 """,
                 "DATA_MODEL_SENSITIVE_FIELDS_READ",
                 context.scope().actorId(), context.scope().actorId(),
-                context.contract().releaseNumber() < 1 ? 0L : context.scope().actorId(),
+                context.modelId(),
                 context.contract().modelCode(), context.contract().releaseNumber(),
                 context.contract().releaseSha256(), recordId, operation, fieldsJson, resultCount);
     }
@@ -384,7 +384,7 @@ public class ModelRecordQueryService {
         }
         ReleaseContract contract = loadLatestRelease(modelId, modelCode, releaseNumber.intValue());
         verifyPhysicalTable(contract);
-        return new ModelContext(contract, dataScopes.currentUserScope());
+        return new ModelContext(modelId, contract, dataScopes.currentUserScope());
     }
 
     private ReleaseContract loadLatestRelease(long modelId, String modelCode, int releaseNumber) {
@@ -712,7 +712,7 @@ public class ModelRecordQueryService {
     }
 
     record FieldReadSelection(List<DataModelDraftService.FieldDefinition> fields, List<String> redactedFields) { }
-    private record ModelContext(ReleaseContract contract, UserDataScopeService.UserScope scope) { }
+    private record ModelContext(long modelId, ReleaseContract contract, UserDataScopeService.UserScope scope) { }
     private record ReleaseContract(String modelCode, int releaseNumber, String tableName,
                                    String releaseSha256,
                                    List<DataModelDraftService.FieldDefinition> fields,
