@@ -1,0 +1,200 @@
+package io.duno.server.navigation;
+
+import io.duno.server.identity.PermissionAuthorizationService;
+import io.duno.server.identity.PermissionCodes;
+import io.duno.server.identity.IdentityAccessDeniedException;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/** Database-backed menu catalog with server-side permission filtering and audited writes. */
+@Service
+public class MenuCatalogService {
+    private static final Pattern CODE = Pattern.compile("[a-z][a-z0-9_.-]{1,63}");
+    private static final Set<String> PAGE_KEYS = Set.of(
+            "overview", "identity", "security", "developer", "backups", "audit");
+
+    private final JdbcTemplate jdbc;
+    private final PermissionAuthorizationService authorization;
+
+    public MenuCatalogService(JdbcTemplate jdbc, PermissionAuthorizationService authorization) {
+        this.jdbc = jdbc;
+        this.authorization = authorization;
+    }
+
+    @Transactional(readOnly = true)
+    public MenuCatalog visibleMenus() {
+        List<MenuRecord> active = jdbc.query("""
+                SELECT id, menu_code, parent_id, menu_label, icon_code, page_key,
+                       required_permission_code, sort_order, status, row_version
+                  FROM duno_menu_item
+                 WHERE status = 'ACTIVE'
+                 ORDER BY sort_order, id
+                """, (rs, n) -> new MenuRecord(rs.getLong("id"), rs.getString("menu_code"),
+                (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
+                rs.getString("page_key"), rs.getString("required_permission_code"),
+                rs.getInt("sort_order"), rs.getString("status"), rs.getLong("row_version")));
+        List<String> candidates = active.stream().map(MenuRecord::requiredPermissionCode)
+                .filter(code -> code != null && !code.isBlank()).distinct().toList();
+        Set<String> granted = candidates.isEmpty() ? Set.of() : authorization.currentUserPermissions(candidates);
+        Set<String> visibleCodes = new HashSet<>();
+        List<NavigationService.NavigationItem> items = new ArrayList<>();
+        for (MenuRecord item : active) {
+            boolean permissionVisible = item.requiredPermissionCode() == null
+                    || granted.contains(item.requiredPermissionCode());
+            boolean parentVisible = item.parentId() == null || active.stream()
+                    .filter(parent -> parent.id() == item.parentId())
+                    .anyMatch(parent -> visibleCodes.contains(parent.menuCode()));
+            if (permissionVisible && parentVisible) {
+                visibleCodes.add(item.menuCode());
+                items.add(new NavigationService.NavigationItem(item.menuCode(), item.label(), item.icon(),
+                        item.pageKey(), item.parentId(), item.sortOrder()));
+            }
+        }
+        return new MenuCatalog(List.copyOf(items), granted);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MenuRecord> listAll() {
+        authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_READ);
+        return jdbc.query("""
+                SELECT id, menu_code, parent_id, menu_label, icon_code, page_key,
+                       required_permission_code, sort_order, status, row_version
+                  FROM duno_menu_item
+                 ORDER BY sort_order, id
+                """, (rs, n) -> new MenuRecord(rs.getLong("id"), rs.getString("menu_code"),
+                (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
+                rs.getString("page_key"), rs.getString("required_permission_code"),
+                rs.getInt("sort_order"), rs.getString("status"), rs.getLong("row_version")));
+    }
+
+    @Transactional
+    public MenuRecord create(MenuWrite body) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
+        validate(body);
+        Long parentId = resolveParent(body.parentCode(), null);
+        String actor = actorName();
+        Long id = jdbc.queryForObject("""
+                INSERT INTO duno_menu_item
+                    (menu_code, parent_id, menu_label, icon_code, page_key,
+                     required_permission_code, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                RETURNING id
+                """, Long.class, body.code(), parentId, body.label().trim(), body.icon(),
+                body.pageKey(), body.requiredPermissionCode(), body.sortOrder());
+        audit(actor, "MENU_ITEM_CREATED", body.code());
+        return findById(id);
+    }
+
+    @Transactional
+    public MenuRecord update(String menuCode, long expectedVersion, MenuWrite body) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
+        validate(body);
+        if (menuCode == null || !CODE.matcher(menuCode).matches()) throw new IllegalArgumentException("菜单编码无效");
+        Long currentId = findId(menuCode);
+        Long parentId = resolveParent(body.parentCode(), currentId);
+        int changed = jdbc.update("""
+                UPDATE duno_menu_item
+                   SET parent_id = ?, menu_label = ?, icon_code = ?, page_key = ?,
+                       required_permission_code = ?, sort_order = ?,
+                       row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND row_version = ?
+                """, parentId, body.label().trim(), body.icon(), body.pageKey(),
+                body.requiredPermissionCode(), body.sortOrder(), currentId, expectedVersion);
+        if (changed != 1) throw new IllegalStateException("菜单已被其他管理员修改，请刷新后重试");
+        audit(actorName(), "MENU_ITEM_UPDATED", menuCode);
+        return findById(currentId);
+    }
+
+    @Transactional
+    public MenuRecord changeStatus(String menuCode, long expectedVersion, String status) {
+        authorization.requireCurrentUserPermission(PermissionCodes.Security.MENU_MANAGE);
+        if (!Set.of("ACTIVE", "DISABLED").contains(status)) throw new IllegalArgumentException("菜单状态无效");
+        Long id = findId(menuCode);
+        int changed = jdbc.update("""
+                UPDATE duno_menu_item
+                   SET status = ?, row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ? AND row_version = ?
+                """, status, id, expectedVersion);
+        if (changed != 1) throw new IllegalStateException("菜单已被其他管理员修改，请刷新后重试");
+        audit(actorName(), status.equals("ACTIVE") ? "MENU_ITEM_ENABLED" : "MENU_ITEM_DISABLED", menuCode);
+        return findById(id);
+    }
+
+    private Long resolveParent(String parentCode, Long currentId) {
+        if (parentCode == null || parentCode.isBlank()) return null;
+        Long parentId = findId(parentCode);
+        if (currentId != null && parentId.equals(currentId)) throw new IllegalArgumentException("菜单不能将自身设为父级");
+        Long cursor = parentId;
+        Set<Long> visited = new HashSet<>();
+        while (cursor != null && visited.add(cursor)) {
+            if (currentId != null && cursor.equals(currentId)) throw new IllegalArgumentException("菜单层级不能形成循环");
+            cursor = jdbc.queryForObject("SELECT parent_id FROM duno_menu_item WHERE id = ?",
+                    (rs, n) -> (Long) rs.getObject(1), cursor);
+        }
+        if (cursor != null) throw new IllegalStateException("现有菜单层级包含循环，拒绝修改");
+        return parentId;
+    }
+
+    private void validate(MenuWrite body) {
+        if (body == null || body.code() == null || !CODE.matcher(body.code()).matches()) throw new IllegalArgumentException("菜单编码无效");
+        if (body.label() == null || body.label().isBlank() || body.label().length() > 128) throw new IllegalArgumentException("菜单名称无效");
+        if (body.icon() == null || body.icon().length() > 64) throw new IllegalArgumentException("菜单图标编码无效");
+        if (!PAGE_KEYS.contains(body.pageKey())) throw new IllegalArgumentException("页面标识尚未注册");
+        if (body.sortOrder() < 0 || body.sortOrder() > 100000) throw new IllegalArgumentException("菜单排序值无效");
+        if (body.requiredPermissionCode() != null && body.requiredPermissionCode().isBlank()) throw new IllegalArgumentException("权限编码无效");
+    }
+
+    private Long findId(String code) {
+        try {
+            return jdbc.queryForObject("SELECT id FROM duno_menu_item WHERE menu_code = ?", Long.class, code);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new IllegalArgumentException("菜单不存在");
+        }
+    }
+
+    private MenuRecord findById(long id) {
+        return jdbc.queryForObject("""
+                SELECT id, menu_code, parent_id, menu_label, icon_code, page_key,
+                       required_permission_code, sort_order, status, row_version
+                  FROM duno_menu_item WHERE id = ?
+                """, (rs, n) -> new MenuRecord(rs.getLong("id"), rs.getString("menu_code"),
+                (Long) rs.getObject("parent_id"), rs.getString("menu_label"), rs.getString("icon_code"),
+                rs.getString("page_key"), rs.getString("required_permission_code"),
+                rs.getInt("sort_order"), rs.getString("status"), rs.getLong("row_version")), id);
+    }
+
+    private void audit(String actorName, String event, String menuCode) {
+        Long actorId = jdbc.queryForObject("SELECT id FROM duno_user WHERE username = ? AND status = 'ACTIVE'",
+                Long.class, actorName);
+        jdbc.update("""
+                INSERT INTO duno_security_event (event_type, actor_user_id, detail_json)
+                VALUES (?, ?, jsonb_build_object('menuCode', ?))
+                """, event, actorId, menuCode);
+    }
+
+    private static String actorName() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth.getName() == null
+                || auth.getName().isBlank() || "anonymousUser".equals(auth.getName())) {
+            throw new IdentityAccessDeniedException("需要有效的登录身份");
+        }
+        return auth.getName();
+    }
+
+    public record MenuWrite(String code, String parentCode, String label, String icon,
+                            String pageKey, String requiredPermissionCode, int sortOrder) { }
+    public record MenuRecord(long id, String code, Long parentId, String label, String icon,
+                             String pageKey, String requiredPermissionCode, int sortOrder,
+                             String status, long version) { }
+    public record MenuCatalog(List<NavigationService.NavigationItem> sections, Set<String> grantedPermissionCodes) { }
+}
