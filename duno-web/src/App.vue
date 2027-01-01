@@ -1046,6 +1046,12 @@ type DeletedModelRecord = { recordId: number; recordVersion: number; deletedAt: 
 type DeletedModelRecordPage = { modelId: number; modelCode: string; releaseNumber: number; page: number; pageSize: number; total: number; records: DeletedModelRecord[] }
 type RecordLifecycleHistoryEvent = { eventId: number; eventType: string; actorUserId: number | null; occurredAt: string; recordVersion: number; chainPosition: number; eventHash: string }
 type RecordLifecycleHistoryPage = { modelId: number; recordId: number; page: number; pageSize: number; total: number; events: RecordLifecycleHistoryEvent[] }
+type DeletedRetentionPreview = {
+  modelId: number; modelCode: string; releaseNumber: number; minimumAgeDays: number
+  page: number; pageSize: number; total: number; previewOnly: boolean; executionStatus: string
+  candidates: { recordId: number; recordVersion: number; deletedAt: string; deletedBy: number
+    stateVersion: number; auditEventId: number; auditEventHash: string }[]
+}
 type ModelCrudContract = {
   modelId: number; modelCode: string; modelName: string; releaseNumber: number
   tableName: string; releaseSha256: string; basePath: string
@@ -1119,6 +1125,9 @@ const deletedModelRestoreBusy = ref<number | null>(null)
 const lifecycleHistoryRecordId = ref<number | null>(null)
 const lifecycleHistory = ref<RecordLifecycleHistoryPage | null>(null)
 const lifecycleHistoryLoading = ref(false)
+const deletedRetentionPreview = ref<DeletedRetentionPreview | null>(null)
+const deletedRetentionPreviewLoading = ref(false)
+const deletedRetentionMinimumAgeDays = ref(90)
 const modelReleaseDdlPlan = ref<ModelReleaseDdlPlan | null>(null)
 const modelReleaseDdlPlanLoading = ref<number | null>(null)
 const modelCrudContract = ref<ModelCrudContract | null>(null)
@@ -1199,6 +1208,8 @@ async function openDataModel(modelId: number) {
   lifecycleHistoryRecordId.value = null
   lifecycleHistory.value = null
   lifecycleHistoryLoading.value = false
+  deletedRetentionPreview.value = null
+  deletedRetentionPreviewLoading.value = false
   modelMigrationTaskManifestBindings.value = {}
   modelReleaseDdlPlan.value = null
   modelReleaseDdlPlanLoading.value = null
@@ -1271,6 +1282,29 @@ async function loadDeletedModelRecords(page = 1) {
     dataModelError.value = cause instanceof Error ? cause.message : '已删除记录暂时不可用。'
   } finally {
     deletedModelRecordsLoading.value = false
+  }
+}
+async function previewDeletedRecordRetention(page = 1) {
+  if (modelDraftId.value === null || deletedRetentionPreviewLoading.value) return
+  const modelId = modelDraftId.value
+  const minimumAgeDays = deletedRetentionMinimumAgeDays.value
+  deletedRetentionPreviewLoading.value = true
+  dataModelError.value = ''
+  try {
+    const response = await fetch('/api/v1/developer/models/' + modelId
+      + '/records/deleted/retention-preview?minimumAgeDays=' + minimumAgeDays
+      + '&page=' + page + '&pageSize=20', {
+      credentials: 'same-origin', headers: { Accept: 'application/json' },
+    })
+    const body = await response.json() as ApiEnvelope<DeletedRetentionPreview>
+    if (!response.ok || !body.success) throw new Error(body.message || '保留期限预览失败。')
+    if (modelDraftId.value !== modelId) return
+    deletedRetentionPreview.value = body.data
+  } catch (cause) {
+    deletedRetentionPreview.value = null
+    dataModelError.value = cause instanceof Error ? cause.message : '保留期限预览暂时不可用。'
+  } finally {
+    deletedRetentionPreviewLoading.value = false
   }
 }
 async function loadRecordLifecycleHistory(recordId: number, page = 1) {
@@ -2866,11 +2900,49 @@ watch(securityTab, (tab) => {
               <div v-if="modelReleases.length" class="model-release-history">
                 <div class="model-fields-heading">
                   <div><strong>已删除记录 / 回收站</strong><span>仅显示记录 ID、版本、删除时间与操作者，不读取业务字段</span></div>
-                  <button class="secondary-button" type="button"
-                    :disabled="deletedModelRecordsLoading"
-                    @click="loadDeletedModelRecords(1)">
-                    {{ deletedModelRecordsLoading ? '读取中…' : '查看已删除记录' }}
-                  </button>
+                  <div class="model-editor-actions">
+                    <label class="inline-field">保留期限
+                      <select v-model.number="deletedRetentionMinimumAgeDays">
+                        <option :value="30">30 天</option>
+                        <option :value="90">90 天</option>
+                        <option :value="180">180 天</option>
+                        <option :value="365">365 天</option>
+                      </select>
+                    </label>
+                    <button class="secondary-button" type="button"
+                      :disabled="deletedRetentionPreviewLoading"
+                      @click="previewDeletedRecordRetention(1)">
+                      {{ deletedRetentionPreviewLoading ? '分析中…' : '预览清理候选' }}
+                    </button>
+                    <button class="secondary-button" type="button"
+                      :disabled="deletedModelRecordsLoading"
+                      @click="loadDeletedModelRecords(1)">
+                      {{ deletedModelRecordsLoading ? '读取中…' : '查看已删除记录' }}
+                    </button>
+                  </div>
+                </div>
+                <div v-if="deletedRetentionPreview" class="security-event-list">
+                  <div class="model-fields-heading">
+                    <div><strong>保留期限预览</strong><span>超过 {{ deletedRetentionPreview.minimumAgeDays }} 天且审计证据完整的已删除记录</span></div>
+                    <strong>{{ deletedRetentionPreview.total }} 条候选</strong>
+                  </div>
+                  <p class="role-detail-empty">只读预览：未删除任何业务记录、状态数据或审计事件。候选资格不代表已获清理审批。</p>
+                  <div v-for="candidate in deletedRetentionPreview.candidates" :key="candidate.recordId" class="model-release-row">
+                    <div><strong>记录 #{{ candidate.recordId }}</strong><small>记录版本 v{{ candidate.recordVersion }} · 状态版本 v{{ candidate.stateVersion }}</small></div>
+                    <div><span>{{ new Date(candidate.deletedAt).toLocaleString() }}</span><small>删除操作者用户 ID：{{ candidate.deletedBy }}</small></div>
+                    <div><span>审计事件 #{{ candidate.auditEventId }}</span><code :title="candidate.auditEventHash">{{ candidate.auditEventHash.slice(0, 16) }}…</code></div>
+                  </div>
+                  <div class="model-editor-footer">
+                    <span>第 {{ deletedRetentionPreview.page }} 页 · 仅展示生命周期元数据</span>
+                    <div>
+                      <button class="back-button" type="button"
+                        :disabled="deletedRetentionPreviewLoading || deletedRetentionPreview.page <= 1"
+                        @click="previewDeletedRecordRetention(deletedRetentionPreview.page - 1)">上一页</button>
+                      <button class="back-button" type="button"
+                        :disabled="deletedRetentionPreviewLoading || deletedRetentionPreview.page * deletedRetentionPreview.pageSize >= deletedRetentionPreview.total"
+                        @click="previewDeletedRecordRetention(deletedRetentionPreview.page + 1)">下一页</button>
+                    </div>
+                  </div>
                 </div>
                 <template v-if="deletedModelRecords">
                   <div v-if="deletedModelRecords.records.length" class="security-event-list">
