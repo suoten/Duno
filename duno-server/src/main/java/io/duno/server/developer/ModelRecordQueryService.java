@@ -397,6 +397,10 @@ public class ModelRecordQueryService {
     public CleanupBatch createCleanupBatch(long modelId) {
         lockModelRow(modelId);
         ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        if (!context.scope().all() && ((!context.scope().department() && !context.scope().departmentTree())
+                || context.scope().departmentId() == null)) {
+            throw new IdentityAccessDeniedException("仅 SELF 数据范围无法安全建立独立清理审批，请先配置部门或全部数据范围");
+        }
         RetentionPolicyReference policy = latestApprovedRetentionPolicy(modelId);
         if (policy == null) throw new IllegalStateException("该模型尚无已批准的保留期限策略");
         List<DeletedRetentionCandidate> candidates = queryRetentionCandidates(context,
@@ -414,12 +418,15 @@ public class ModelRecordQueryService {
         Long batchId = jdbc.queryForObject("""
                 INSERT INTO duno_data_model_cleanup_batch
                     (model_id, retention_policy_version_id, release_number, release_sha256,
-                     minimum_age_days, candidate_snapshot, snapshot_sha256, candidate_count, requested_by)
-                VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
+                     minimum_age_days, candidate_snapshot, snapshot_sha256, candidate_count, requested_by,
+                     requester_department_id, requester_scope_all, requester_scope_department,
+                     requester_scope_department_tree)
+                VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """, Long.class, modelId, policy.id(), context.contract().releaseNumber(),
                 context.contract().releaseSha256(), policy.minimumAgeDays(), snapshot, digest,
-                candidates.size(), context.scope().actorId());
+                candidates.size(), context.scope().actorId(), context.scope().departmentId(),
+                context.scope().all(), context.scope().department(), context.scope().departmentTree());
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('DATA_MODEL_CLEANUP_BATCH_REQUESTED', ?, ?, jsonb_build_object(
@@ -443,6 +450,8 @@ public class ModelRecordQueryService {
                     SELECT b.id, b.model_id, b.retention_policy_version_id, p.version AS policy_version,
                            b.release_number, b.release_sha256, b.minimum_age_days, b.snapshot_sha256,
                            b.candidate_count, b.requested_by, b.requested_at,
+                           b.requester_department_id, b.requester_scope_all, b.requester_scope_department,
+                           b.requester_scope_department_tree,
                            d.decision, d.decided_by, d.decided_at, b.candidate_snapshot::text AS candidate_snapshot
                       FROM duno_data_model_cleanup_batch b
                       JOIN duno_data_model_retention_policy_version p ON p.id = b.retention_policy_version_id
@@ -452,6 +461,7 @@ public class ModelRecordQueryService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("清理批次不存在");
         }
+        requireSameCleanupScope(row, context.scope());
         String snapshot = stringValue(row.get("candidate_snapshot"));
         String digest = stringValue(row.get("snapshot_sha256")).trim();
         if (!digest.equals(sha256(canonicalCandidateSnapshot(snapshot)))) throw new IllegalStateException("清理候选快照摘要校验失败");
@@ -502,7 +512,9 @@ public class ModelRecordQueryService {
             batch = jdbc.queryForMap("""
                     SELECT b.id, b.model_id, b.retention_policy_version_id, b.release_number,
                            b.release_sha256, b.minimum_age_days, b.candidate_snapshot::text AS candidate_snapshot,
-                           b.snapshot_sha256, b.candidate_count, b.requested_by
+                           b.snapshot_sha256, b.candidate_count, b.requested_by,
+                           b.requester_department_id, b.requester_scope_all, b.requester_scope_department,
+                           b.requester_scope_department_tree
                       FROM duno_data_model_cleanup_batch b
                      WHERE b.id = ? AND b.model_id = ?
                      FOR UPDATE
@@ -510,6 +522,7 @@ public class ModelRecordQueryService {
         } catch (EmptyResultDataAccessException missing) {
             throw new IllegalArgumentException("清理批次不存在");
         }
+        requireSameCleanupScope(batch, context.scope());
         long proposer = ((Number) batch.get("requested_by")).longValue();
         if (context.scope().actorId() == proposer) throw new IllegalStateException("清理批次申请人不能审批自己的批次");
         Boolean decided = jdbc.queryForObject("""
@@ -568,11 +581,18 @@ public class ModelRecordQueryService {
                 SELECT b.id, b.model_id, b.retention_policy_version_id, p.version AS policy_version,
                        b.release_number, b.release_sha256, b.minimum_age_days, b.snapshot_sha256,
                        b.candidate_count, b.requested_by, b.requested_at,
+                       b.requester_department_id, b.requester_scope_all, b.requester_scope_department,
+                       b.requester_scope_department_tree,
                        d.decision, d.decided_by, d.decided_at, b.candidate_snapshot::text AS candidate_snapshot
                   FROM duno_data_model_cleanup_batch b
                   JOIN duno_data_model_retention_policy_version p ON p.id = b.retention_policy_version_id
                   LEFT JOIN duno_data_model_cleanup_batch_decision d ON d.cleanup_batch_id = b.id
                  WHERE b.model_id = ?
+                   AND ((b.requester_scope_all = TRUE AND ? = TRUE)
+                     OR (b.requester_scope_all = FALSE AND ? = FALSE
+                         AND b.requester_department_id IS NOT DISTINCT FROM ?
+                         AND b.requester_scope_department = ?
+                         AND b.requester_scope_department_tree = ?))
                  ORDER BY b.requested_at DESC, b.id DESC LIMIT 50
                 """, (rs, rowNum) -> {
             List<DeletedRetentionCandidate> candidates;
@@ -590,7 +610,8 @@ public class ModelRecordQueryService {
                     rs.getObject("requested_at", OffsetDateTime.class), rs.getString("decision"),
                     rs.getObject("decided_by", Long.class), rs.getObject("decided_at", OffsetDateTime.class),
                     List.of());
-        }, modelId);
+        }, modelId, context.scope().all(), context.scope().all(), context.scope().departmentId(),
+                context.scope().department(), context.scope().departmentTree());
         jdbc.update("""
                 INSERT INTO duno_security_event (event_type, actor_user_id, subject_user_id, detail_json)
                 VALUES ('DATA_MODEL_CLEANUP_BATCHES_LISTED', ?, ?, jsonb_build_object(
@@ -618,6 +639,23 @@ public class ModelRecordQueryService {
                  ORDER BY p.version DESC LIMIT 1
                 """, rs -> rs.next() ? new RetentionPolicyReference(
                 rs.getLong("id"), rs.getLong("version"), rs.getInt("minimum_age_days")) : null, modelId);
+    }
+
+    private static void requireSameCleanupScope(
+            Map<String, Object> batch, UserDataScopeService.UserScope scope) {
+        boolean all = Boolean.TRUE.equals(batch.get("requester_scope_all"));
+        if (all) {
+            if (!scope.all()) throw new IdentityAccessDeniedException("当前账户数据范围与清理批次不一致");
+            return;
+        }
+        Object department = batch.get("requester_department_id");
+        Long departmentId = department instanceof Number number ? number.longValue() : null;
+        boolean departmentScope = Boolean.TRUE.equals(batch.get("requester_scope_department"));
+        boolean treeScope = Boolean.TRUE.equals(batch.get("requester_scope_department_tree"));
+        if (scope.all() || !java.util.Objects.equals(departmentId, scope.departmentId())
+                || departmentScope != scope.department() || treeScope != scope.departmentTree()) {
+            throw new IdentityAccessDeniedException("当前账户数据范围与清理批次不一致");
+        }
     }
 
     private String canonicalCandidateSnapshot(String snapshot) {
