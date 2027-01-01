@@ -349,6 +349,21 @@ public class ModelRecordQueryService {
     }
 
     @Transactional
+    public DeletedRetentionPreview previewDeletedRetentionUsingPolicy(long modelId, int page, int pageSize) {
+        ModelContext context = resolveContext(modelId, PermissionCodes.DataModel.Action.DELETE);
+        Integer days = jdbc.query("""
+                SELECT p.minimum_age_days
+                  FROM duno_data_model_retention_policy_version p
+                  JOIN duno_data_model_retention_policy_approval a
+                    ON a.policy_version_id = p.id AND a.decision = 'APPROVED'
+                 WHERE p.model_id = ?
+                 ORDER BY p.version DESC LIMIT 1
+                """, rs -> rs.next() ? rs.getInt(1) : null, modelId);
+        if (days == null) throw new IllegalStateException("该模型尚无已批准的保留期限策略");
+        return previewDeletedRetention(modelId, days, page, pageSize);
+    }
+
+    @Transactional
     public RecordLifecycleHistoryPage lifecycleHistory(long modelId, long recordId, int page, int pageSize) {
         validateRecordIds(modelId, recordId);
         validatePage(modelId, page, pageSize);
