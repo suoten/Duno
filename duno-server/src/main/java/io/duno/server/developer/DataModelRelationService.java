@@ -213,7 +213,20 @@ public class DataModelRelationService {
         return List.copyOf(differences);
     }
 
+    static boolean hasUniqueRelationSourceFields(List<RelationDefinition> relations) {
+        if (relations == null) return false;
+        Set<String> sourceFields = new HashSet<>();
+        for (RelationDefinition relation : relations) {
+            if (relation == null || relation.sourceFieldCode() == null
+                    || !sourceFields.add(relation.sourceFieldCode())) return false;
+        }
+        return true;
+    }
+
     private void validate(long sourceModelId, List<RelationDefinition> relations) {
+        if (!hasUniqueRelationSourceFields(relations)) {
+            throw new IllegalArgumentException("一个关联源字段只能指向一个目标字段");
+        }
         Set<String> codes = new HashSet<>();
         Set<String> pairs = new HashSet<>();
         for (RelationDefinition relation : relations) {
