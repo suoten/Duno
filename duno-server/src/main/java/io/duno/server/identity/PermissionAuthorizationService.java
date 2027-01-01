@@ -61,6 +61,32 @@ public class PermissionAuthorizationService {
     }
 
     /**
+     * Returns the complete permission set granted to the authenticated principal.
+     * This is a UI capability projection only; every protected operation must still
+     * perform its own server-side authorization check.
+     */
+    @Transactional(readOnly = true)
+    public Set<String> currentUserPermissions() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken
+                || authentication.getName() == null || authentication.getName().isBlank()) {
+            return Set.of();
+        }
+        return Set.copyOf(jdbc.queryForList("""
+                SELECT DISTINCT p.permission_code
+                  FROM duno_user u
+                  JOIN duno_user_role ur ON ur.user_id = u.id
+                  JOIN duno_role r ON r.id = ur.role_id
+                  JOIN duno_role_permission rp ON rp.role_id = r.id
+                  JOIN duno_permission p ON p.id = rp.permission_id
+                 WHERE u.username = ?
+                   AND u.status = 'ACTIVE'
+                   AND r.status = 'ACTIVE'
+                """, String.class, authentication.getName()));
+    }
+
+    /**
      * Returns only the requested permission codes currently granted to the authenticated user.
      * The candidate set is supplied by trusted server code and all values remain SQL parameters.
      */
