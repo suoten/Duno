@@ -1521,6 +1521,7 @@ const runtimeRecordPageLoading = ref(false)
 const runtimeRecordError = ref('')
 const runtimeRecordRelease = ref<number | null>(null)
 const runtimeRecordEditorOpen = ref(false)
+const runtimeRecordEditorGeneration = ref(0)
 const runtimeRecordEditing = ref<Record<string, unknown> | null>(null)
 const runtimeRecordExpectedVersion = ref<number | null>(null)
 const runtimeRecordValues = ref<Record<string, unknown>>({})
@@ -1602,6 +1603,7 @@ async function copyModelPreview() {
 }
 
 function resetModelDraft() {
+  runtimeRecordEditorGeneration.value += 1
   runtimeRelationDetailsGeneration.value += 1
   runtimeExpandedRelationRecordId.value = null
   runtimeRelationDetails.value = {}
@@ -1685,6 +1687,7 @@ async function openRegisteredModelPage(item: NavigationItem) {
   await openRuntimeRecords(releaseNumber)
 }
 async function openDataModel(modelId: number) {
+  runtimeRecordEditorGeneration.value += 1
   runtimeRelationDetailsGeneration.value += 1
   runtimeExpandedRelationRecordId.value = null
   runtimeRelationDetails.value = {}
@@ -2909,6 +2912,7 @@ async function loadRuntimeRecordPage(page: number, modelId = modelDraftId.value,
 }
 function startRuntimeRecordCreate() {
   if (!runtimeCan('CREATE')) return
+  runtimeRecordEditorGeneration.value += 1
   runtimeRecordEditing.value = null
   runtimeRecordExpectedVersion.value = null
   runtimeRecordValues.value = {}
@@ -2917,18 +2921,23 @@ function startRuntimeRecordCreate() {
 }
 async function startRuntimeRecordEdit(record: Record<string, unknown>) {
   if (!runtimeCan('UPDATE') || !runtimeCan('READ') || modelDraftId.value === null) return
+  const modelId = modelDraftId.value
+  const generation = ++runtimeRecordEditorGeneration.value
   const recordId = Number(record.id)
   if (!Number.isSafeInteger(recordId) || recordId < 1) {
     runtimeRecordError.value = '记录缺少有效 ID，无法编辑。'
     return
   }
+  runtimeRecordEditorOpen.value = false
+  runtimeRecordEditing.value = null
   runtimeRecordError.value = ''
   try {
-    const response = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/records/' + recordId, {
+    const response = await fetch('/api/v1/developer/models/' + modelId + '/records/' + recordId, {
       credentials: 'same-origin', headers: { Accept: 'application/json' },
     })
     const body = await response.json() as ApiEnvelope<Record<string, unknown>>
     if (!response.ok || !body.success) throw new Error(body.message || '业务记录详情读取失败。')
+    if (generation !== runtimeRecordEditorGeneration.value || modelDraftId.value !== modelId) return
     runtimeRecordEditing.value = body.data
     runtimeRecordExpectedVersion.value = Number(body.data.version)
     runtimeRecordValues.value = Object.fromEntries(runtimeVisibleFields.value
@@ -2936,13 +2945,14 @@ async function startRuntimeRecordEdit(record: Record<string, unknown>) {
       .map(field => [field.fieldCode, body.data[field.fieldCode] ?? '']))
     const relations = modelCrudContract.value?.relations ?? []
     const relationResults = await Promise.allSettled(relations.map(async relation => {
-      const relationResponse = await fetch('/api/v1/developer/models/' + modelDraftId.value + '/records/' + recordId + '/relations/' + encodeURIComponent(relation.relationCode), {
+      const relationResponse = await fetch('/api/v1/developer/models/' + modelId + '/records/' + recordId + '/relations/' + encodeURIComponent(relation.relationCode), {
         credentials: 'same-origin', headers: { Accept: 'application/json' },
       })
       const relationBody = await relationResponse.json() as ApiEnvelope<RuntimeRelationRecord>
       if (!relationResponse.ok || !relationBody.success) throw new Error(relationBody.message || '当前关联记录读取失败。')
       return [relation, relationBody.data] as const
     }))
+    if (generation !== runtimeRecordEditorGeneration.value || modelDraftId.value !== modelId) return
     const options = { ...runtimeRelationOptions.value }
     relationResults.forEach(result => {
       if (result.status !== 'fulfilled') return
@@ -2974,10 +2984,13 @@ async function startRuntimeRecordEdit(record: Record<string, unknown>) {
         : { relationCode: relation.relationCode, targetModelId: relation.targetModelId,
             targetFieldCode: relation.targetFieldCode, labelFieldCode: null, page: 1, pageSize: 50, total: 1, options: [fallback] }
     }
+    if (generation !== runtimeRecordEditorGeneration.value || modelDraftId.value !== modelId) return
     runtimeRelationOptions.value = options
     runtimeRecordEditorOpen.value = true
   } catch (cause) {
-    runtimeRecordError.value = cause instanceof Error ? cause.message : '业务记录详情读取失败。'
+    if (generation === runtimeRecordEditorGeneration.value && modelDraftId.value === modelId) {
+      runtimeRecordError.value = cause instanceof Error ? cause.message : '业务记录详情读取失败。'
+    }
   }
 }
 function setRuntimeRecordValue(fieldCode: string, value: unknown) {
@@ -3075,6 +3088,15 @@ async function softDeleteRuntimeRecord(record: Record<string, unknown>) {
 }
 function closeRuntimeRecordEditor() {
   if (runtimeRecordSaving.value) return
+  runtimeRecordEditorGeneration.value += 1
+  runtimeRecordEditorOpen.value = false
+  runtimeRecordEditing.value = null
+  runtimeRecordValues.value = {}
+}
+function closeRuntimeRecordWorkbench() {
+  runtimeRecordEditorGeneration.value += 1
+  runtimeRecordRelease.value = null
+  runtimeRecordPage.value = null
   runtimeRecordEditorOpen.value = false
   runtimeRecordEditing.value = null
   runtimeRecordValues.value = {}
@@ -5134,12 +5156,12 @@ watch(securityTab, (tab) => {
               </div>
             </section>
           </div>
-          <div v-if="runtimeRecordRelease !== null" class="model-preview-backdrop" role="presentation" @click.self="runtimeRecordRelease = null; runtimeRecordPage = null; runtimeRecordEditorOpen = false">
+          <div v-if="runtimeRecordRelease !== null" class="model-preview-backdrop" role="presentation" @click.self="closeRuntimeRecordWorkbench()">
             <section class="model-preview-dialog runtime-record-dialog" role="dialog" aria-modal="true" aria-labelledby="runtime-record-title">
               <div class="model-preview-heading">
                 <div><span class="detail-kicker">RUNTIME CRUD</span><h2 id="runtime-record-title">业务数据 · {{ modelDraftName }}</h2>
                   <p>发布版本 v{{ runtimeRecordRelease }} · 当前页面按服务端 CRUD 权限契约控制字段与操作。</p></div>
-                <button class="text-button" type="button" aria-label="关闭业务数据" @click="runtimeRecordRelease = null; runtimeRecordPage = null; runtimeRecordEditorOpen = false">关闭</button>
+                <button class="text-button" type="button" aria-label="关闭业务数据" @click="closeRuntimeRecordWorkbench()">关闭</button>
               </div>
               <div v-if="runtimeRecordError" class="feedback error-feedback" role="alert"><strong>业务数据操作未完成</strong><p>{{ runtimeRecordError }}</p></div>
               <div class="model-fields-heading">
